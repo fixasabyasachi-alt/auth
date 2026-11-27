@@ -83,6 +83,37 @@ def rate_limit_response(retry_after: int):
     return resp
 
 
+def is_cors_allowed(origin: str) -> bool:
+    if not origin:
+        return True
+    origin_clean = origin.rstrip("/").lower()
+    allowed = {a.rstrip("/").lower() for a in CORS_ORIGINS if a}
+    allowed.add(request.host_url.rstrip("/").lower())
+    allowed.add(request.host_url.replace("http://", "https://").rstrip("/").lower())
+
+    fwd_host = request.headers.get("X-Forwarded-Host", "").lower().strip()
+    if fwd_host:
+        allowed.add(f"https://{fwd_host}")
+        allowed.add(f"http://{fwd_host}")
+
+    if origin_clean in allowed:
+        return True
+
+    try:
+        parsed = urlparse(origin_clean)
+        hostname = (parsed.hostname or "").lower()
+        if (
+            hostname.endswith(".vercel.app")
+            or hostname.endswith(".onrender.com")
+            or hostname.endswith("elitereselling.online")
+            or hostname in ("localhost", "127.0.0.1")
+        ):
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def origin_allowed() -> bool:
     """Reject cross-site state-changing requests from unknown origins."""
     if request.method in ("GET", "HEAD", "OPTIONS"):
@@ -90,11 +121,7 @@ def origin_allowed() -> bool:
     origin = request.headers.get("Origin")
     if not origin:
         return True  # server-to-server / loaders send no Origin
-    host = request.host_url.rstrip("/")
-    allowed = set(CORS_ORIGINS)
-    allowed.add(host)
-    allowed.add(request.host_url.replace("http://", "https://").rstrip("/"))
-    return origin.rstrip("/") in {a.rstrip("/") for a in allowed}
+    return is_cors_allowed(origin)
 
 
 def _is_public_ip(ip: str) -> bool:
