@@ -101,6 +101,7 @@ def create_app():
 
     @app.errorhandler(500)
     def internal_error(_error):
+        app.logger.exception("Internal server error")
         if request.path.startswith("/api/") or request.method == "POST":
             return jsonify({"success": False, "message": "Internal server error"}), 500
         return "Internal Server Error", 500
@@ -110,6 +111,7 @@ def create_app():
         from werkzeug.exceptions import HTTPException
         if isinstance(_error, HTTPException):
             return _error
+        app.logger.exception("Unhandled exception")
         if request.path.startswith("/api/") or request.method == "POST":
             return jsonify({"success": False, "message": "Internal server error"}), 500
         return "Internal Server Error", 500
