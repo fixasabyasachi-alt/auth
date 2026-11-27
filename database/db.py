@@ -32,6 +32,11 @@ def add_days(days: int) -> str:
 
 
 def _ensure_column(conn: sqlite3.Connection, table: str, col: str, typedef: str) -> None:
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+    if not exists:
+        return
     cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
     if col not in cols:
         safe_typedef = typedef.upper().replace("UNIQUE", "").replace("PRIMARY KEY", "").strip() or "TEXT"
