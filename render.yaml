@@ -26,11 +26,11 @@ services:
       - key: MONGODB_URI_4
         sync: false
       - key: PUBLIC_BASE_URL
-        value: https://auth-peach-gamma.vercel.app
+        value: https://elite-auth.vercel.app
       - key: FRONTEND_URL
-        value: https://auth-peach-gamma.vercel.app
+        value: https://elite-auth.vercel.app
       - key: CORS_ORIGINS
-        value: https://auth-peach-gamma.vercel.app,https://auth-fixasabyasachi-5563s-projects.vercel.app
+        value: https://elite-auth.vercel.app,https://auth-peach-gamma.vercel.app,https://auth-fixasabyasachi-5563s-projects.vercel.app
       - key: SESSION_COOKIE_SECURE
         value: "1"
       - key: SESSION_COOKIE_SAMESITE
