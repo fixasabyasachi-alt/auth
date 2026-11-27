@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "version": 2,
+  "public": false,
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "https://REPLACE-WITH-RENDER-URL.onrender.com/$1"
+    }
+  ]
+}

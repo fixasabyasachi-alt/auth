@@ -1,0 +1,37 @@
+services:
+  - type: web
+    name: elite-auth-api
+    runtime: python
+    plan: free
+    region: singapore
+    autoDeploy: true
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 120 --access-logfile - --error-logfile -
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: MONGODB_DB_NAME
+        value: elite_auth
+      - key: MONGODB_MIRROR_WRITES
+        value: "1"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: MONGODB_URI_1
+        sync: false
+      - key: MONGODB_URI_2
+        sync: false
+      - key: MONGODB_URI_3
+        sync: false
+      - key: MONGODB_URI_4
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: SESSION_COOKIE_SECURE
+        value: "1"
+      - key: SESSION_COOKIE_SAMESITE
+        value: "Lax"

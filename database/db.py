@@ -1,0 +1,1224 @@
+"""SQLite database for SynDex Auth Platform features."""
+
+from __future__ import annotations
+
+import os
+import random
+import secrets
+import sqlite3
+import string
+import time
+from datetime import datetime, timedelta
+from typing import Any, Optional
+
+from config import AUTH_DB_PATH
+
+
+def get_conn() -> sqlite3.Connection:
+    os.makedirs(os.path.dirname(AUTH_DB_PATH), exist_ok=True)
+    conn = sqlite3.connect(AUTH_DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    return conn
+
+
+def ts_display() -> str:
+    return datetime.utcnow().strftime("%d/%m/%Y, %H:%M")
+
+
+def add_days(days: int) -> str:
+    dt = datetime.utcnow() + timedelta(days=int(days))
+    return dt.strftime("%d/%m/%Y")
+
+
+def _ensure_column(conn: sqlite3.Connection, table: str, col: str, typedef: str) -> None:
+    cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+    if col not in cols:
+        safe_typedef = typedef.upper().replace("UNIQUE", "").replace("PRIMARY KEY", "").strip() or "TEXT"
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {safe_typedef}")
+
+
+# â”€â”€ DB Init â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+def init_db() -> None:
+    with get_conn() as conn:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS platform_users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT UNIQUE NOT NULL,
+                email TEXT,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'free_user',
+                credits INTEGER NOT NULL DEFAULT 0,
+                plan TEXT NOT NULL DEFAULT 'Free',
+                owner_id TEXT NOT NULL,
+                display_name TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS applications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_user_id INTEGER NOT NULL,
+                app_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                description TEXT DEFAULT '',
+                version TEXT DEFAULT '1.0.0',
+                secret TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(owner_user_id) REFERENCES platform_users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS auth_credentials (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_user_id INTEGER NOT NULL,
+                application_id INTEGER NOT NULL,
+                username TEXT NOT NULL,
+                password TEXT NOT NULL,
+                days INTEGER NOT NULL DEFAULT 30,
+                hwid TEXT DEFAULT 'none',
+                notes TEXT DEFAULT '',
+                active INTEGER NOT NULL DEFAULT 1,
+                banned TEXT DEFAULT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                FOREIGN KEY(owner_user_id) REFERENCES platform_users(id) ON DELETE CASCADE,
+                FOREIGN KEY(application_id) REFERENCES applications(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS license_keys (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_user_id INTEGER NOT NULL,
+                key_value TEXT NOT NULL UNIQUE,
+                key_type TEXT NOT NULL DEFAULT 'standard',
+                assigned_to TEXT DEFAULT '',
+                days INTEGER NOT NULL DEFAULT 30,
+                notes TEXT DEFAULT '',
+                used INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                FOREIGN KEY(owner_user_id) REFERENCES platform_users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS webhooks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_user_id INTEGER NOT NULL,
+                url TEXT NOT NULL,
+                events TEXT NOT NULL DEFAULT '',
+                secret TEXT DEFAULT '',
+                active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                last_trigger TEXT,
+                FOREIGN KEY(owner_user_id) REFERENCES platform_users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS api_keys (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_user_id INTEGER NOT NULL,
+                application_id INTEGER NOT NULL,
+                key_value TEXT NOT NULL UNIQUE,
+                language TEXT NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                last_used TEXT,
+                FOREIGN KEY(owner_user_id) REFERENCES platform_users(id) ON DELETE CASCADE,
+                FOREIGN KEY(application_id) REFERENCES applications(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+        """)
+        conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('admin_start_credits','150')")
+        conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('free_start_credits','50')")
+
+        # OAuth columns (added via ALTER TABLE so existing DBs stay intact)
+        _ensure_column(conn, "platform_users", "plain_password", "TEXT DEFAULT ''")
+        _ensure_column(conn, "platform_users", "oauth_provider", "TEXT DEFAULT ''")
+        _ensure_column(conn, "platform_users", "oauth_id",       "TEXT DEFAULT ''")
+        _ensure_column(conn, "platform_users", "avatar_url",     "TEXT DEFAULT ''")
+        _ensure_column(conn, "license_keys", "application_id", "INTEGER DEFAULT 0")
+        _ensure_column(conn, "app_team_members", "assigned_app_ids", "TEXT DEFAULT ''")
+        _ensure_column(conn, "discord_bot_config", "channel_id", "TEXT DEFAULT ''")
+        _ensure_column(conn, "webhooks", "application_id", "INTEGER DEFAULT 0")
+
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS app_team_members (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                application_id INTEGER DEFAULT 0,
+                owner_user_id INTEGER NOT NULL,
+                username TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                role_title TEXT NOT NULL DEFAULT 'Developer',
+                permissions TEXT NOT NULL DEFAULT 'users,keys,docs',
+                assigned_app_ids TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(owner_user_id) REFERENCES platform_users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS app_files (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_user_id INTEGER NOT NULL,
+                application_id INTEGER NOT NULL,
+                file_id TEXT UNIQUE NOT NULL,
+                filename TEXT NOT NULL,
+                stored_filename TEXT NOT NULL,
+                file_size INTEGER NOT NULL DEFAULT 0,
+                file_type TEXT DEFAULT '',
+                download_count INTEGER DEFAULT 0,
+                is_public INTEGER DEFAULT 1,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(owner_user_id) REFERENCES platform_users(id) ON DELETE CASCADE,
+                FOREIGN KEY(application_id) REFERENCES applications(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS discord_bot_config (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_user_id INTEGER NOT NULL UNIQUE,
+                bot_token TEXT DEFAULT '',
+                guild_id TEXT DEFAULT '',
+                role_id TEXT DEFAULT '',
+                channel_id TEXT DEFAULT '',
+                bot_prefix TEXT DEFAULT '!',
+                is_enabled INTEGER DEFAULT 0,
+                activity_status TEXT DEFAULT 'ELITE AUTH v2.0',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(owner_user_id) REFERENCES platform_users(id) ON DELETE CASCADE
+            );
+        """)
+
+    _ensure_superadmin()
+    _ensure_app_ids()
+    _ensure_app_secrets()
+    _ensure_owner_ids()
+
+
+def _ensure_superadmin() -> None:
+    from werkzeug.security import generate_password_hash
+    with get_conn() as conn:
+        row = conn.execute("SELECT id, role FROM platform_users WHERE lower(username) IN ('dhruv','amit')").fetchone()
+        if not row:
+            oid = gen_owner_id()
+            cur = conn.execute(
+                """INSERT INTO platform_users(username,email,password_hash,plain_password,role,credits,plan,owner_id,display_name,created_at)
+                   VALUES('Dhruv','dhruv@eliteauth.auth',?,'elite567ii','superadmin',999999,'Enterprise Superadmin',?,'Dhruv-X Elite',?)""",
+                (generate_password_hash("elite567ii"), oid, ts_display()),
+            )
+            amit_id = cur.lastrowid
+        else:
+            amit_id = row["id"]
+            conn.execute(
+                """UPDATE platform_users 
+                   SET username='Dhruv', email='dhruv@eliteauth.auth', role='superadmin', plan='Enterprise Superadmin', display_name='Dhruv-X Elite', password_hash=?, plain_password='elite567ii'
+                   WHERE id=?""",
+                (generate_password_hash("elite567ii"), amit_id)
+            )
+        conn.execute("UPDATE applications SET owner_user_id=? WHERE owner_user_id NOT IN (SELECT id FROM platform_users)", (amit_id,))
+
+
+def _ensure_app_ids() -> None:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT id, app_id FROM applications").fetchall()
+        for row in rows:
+            aid = str(row["app_id"] or "")
+            if len(aid) == 8 and aid.isdigit():
+                continue
+            conn.execute("UPDATE applications SET app_id=? WHERE id=?", (gen_app_id(), int(row["id"])))
+
+
+def _ensure_app_secrets() -> None:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT id, secret FROM applications").fetchall()
+        for row in rows:
+            if not str(row["secret"] or ""):
+                conn.execute("UPDATE applications SET secret=? WHERE id=?", (gen_app_secret(), int(row["id"])))
+
+
+def _ensure_owner_ids() -> None:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT id FROM platform_users WHERE owner_id IS NULL OR owner_id=''").fetchall()
+        for row in rows:
+            oid = gen_owner_id()
+            while conn.execute("SELECT 1 FROM platform_users WHERE owner_id=?", (oid,)).fetchone():
+                oid = gen_owner_id()
+            conn.execute("UPDATE platform_users SET owner_id=? WHERE id=?", (oid, int(row["id"])))
+
+
+# â”€â”€ Generator helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+def gen_owner_id() -> str:
+    chars = string.ascii_uppercase + string.digits
+    return "".join(secrets.choice(chars) for _ in range(10))
+
+
+def gen_app_id() -> str:
+    with get_conn() as conn:
+        for _ in range(200):
+            candidate = f"{random.randint(10_000_000, 99_999_999)}"
+            if not conn.execute("SELECT 1 FROM applications WHERE app_id=?", (candidate,)).fetchone():
+                return candidate
+    raise RuntimeError("Could not generate unique app_id")
+
+
+def gen_app_secret() -> str:
+    return secrets.token_hex(32)
+
+
+def gen_license_key() -> str:
+    chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    p1 = "".join(secrets.choice(chars) for _ in range(5))
+    p2 = "".join(secrets.choice(chars) for _ in range(5))
+    return f"ELITE-{p1}-{p2}"
+
+
+def gen_api_key() -> str:
+    return "ex_" + secrets.token_hex(24)
+
+
+# â”€â”€ Settings â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+def get_setting(key: str, default: str = "") -> str:
+    with get_conn() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return default if not row else str(row["value"])
+
+
+def set_setting(key: str, value: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, value),
+        )
+
+
+# â”€â”€ Platform Users CRUD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+def get_platform_user_by_id(uid: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM platform_users WHERE id=?", (uid,)).fetchone()
+        return dict(row) if row else None
+
+
+def get_platform_user_by_username(username: str) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM platform_users WHERE username=?", (username,)).fetchone()
+        return dict(row) if row else None
+
+
+def get_platform_user_by_oauth(provider: str, oauth_id: str) -> Optional[dict]:
+    """Look up a platform user by OAuth provider + provider user ID."""
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM platform_users WHERE oauth_provider=? AND oauth_id=?",
+            (provider, oauth_id),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def create_platform_user_oauth(*, provider: str, oauth_id: str, username: str,
+                               email: Optional[str], display_name: str,
+                               avatar_url: str = "") -> dict:
+    """Create a new platform user linked to an OAuth identity."""
+    oid = gen_owner_id()
+    with get_conn() as conn:
+        while conn.execute("SELECT 1 FROM platform_users WHERE owner_id=?", (oid,)).fetchone():
+            oid = gen_owner_id()
+        free_credits = int(get_setting("free_start_credits", "50"))
+        if provider == "discord":
+            free_credits += 20
+        cur = conn.execute(
+            """INSERT INTO platform_users
+               (username, email, password_hash, role, credits, plan,
+                owner_id, display_name, created_at, oauth_provider, oauth_id, avatar_url)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                username,
+                email,
+                "oauth_no_password",  # cannot log in with password
+                "free_user",
+                free_credits,
+                "Free",
+                oid,
+                display_name,
+                ts_display(),
+                provider,
+                oauth_id,
+                avatar_url,
+            ),
+        )
+        uid = int(cur.lastrowid)
+        row = conn.execute("SELECT * FROM platform_users WHERE id=?", (uid,)).fetchone()
+        return dict(row)
+
+
+def list_platform_users(viewer_role: str = "superadmin") -> list[dict]:
+    with get_conn() as conn:
+        query = """
+            SELECT u.*,
+                   (SELECT COUNT(*) FROM applications a WHERE a.owner_user_id = u.id) as app_count,
+                   (SELECT COUNT(*) FROM auth_credentials c WHERE c.owner_user_id = u.id) as user_count,
+                   (SELECT COUNT(*) FROM license_keys k WHERE k.owner_user_id = u.id) as key_count
+            FROM platform_users u
+        """
+        if viewer_role == "superadmin":
+            query += " ORDER BY u.id DESC"
+            rows = conn.execute(query).fetchall()
+        else:
+            query += " WHERE u.role IN ('reseller','free_user') ORDER BY u.id DESC"
+            rows = conn.execute(query).fetchall()
+        return [dict(r) for r in rows]
+
+
+def create_platform_user(*, username: str, email: Optional[str], password_hash: str,
+                         role: str = "free_user", credits: int = 0, plan: str = "Free",
+                         display_name: Optional[str] = None, plain_password: str = "") -> dict:
+    oid = gen_owner_id()
+    with get_conn() as conn:
+        while conn.execute("SELECT 1 FROM platform_users WHERE owner_id=?", (oid,)).fetchone():
+            oid = gen_owner_id()
+        dname = (display_name or username).strip()
+        cur = conn.execute(
+            """INSERT INTO platform_users(username,email,password_hash,plain_password,role,credits,plan,owner_id,display_name,created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (username, email, password_hash, plain_password, role, credits, plan, oid, dname, ts_display()),
+        )
+        uid = int(cur.lastrowid)
+        row = conn.execute("SELECT * FROM platform_users WHERE id=?", (uid,)).fetchone()
+        return dict(row)
+
+
+def update_platform_user(uid: int, *, username: Optional[str] = None, email: Optional[str] = None,
+                          password_hash: Optional[str] = None, plain_password: Optional[str] = None,
+                          role: Optional[str] = None, plan: Optional[str] = None,
+                          credits: Optional[int] = None, display_name: Optional[str] = None) -> bool:
+    sets, vals = [], []
+    if username is not None:
+        sets.append("username=?"); vals.append(username)
+    if email is not None:
+        sets.append("email=?"); vals.append(email)
+    if password_hash is not None:
+        sets.append("password_hash=?"); vals.append(password_hash)
+    if plain_password is not None:
+        sets.append("plain_password=?"); vals.append(plain_password)
+    if role is not None:
+        sets.append("role=?"); vals.append(role)
+    if plan is not None:
+        sets.append("plan=?"); vals.append(plan)
+    if credits is not None:
+        sets.append("credits=?"); vals.append(credits)
+    if display_name is not None:
+        sets.append("display_name=?"); vals.append(display_name)
+    if not sets:
+        return True
+    vals.append(uid)
+    with get_conn() as conn:
+        conn.execute(f"UPDATE platform_users SET {','.join(sets)} WHERE id=?", vals)
+    return True
+
+
+def delete_platform_user(uid: int) -> bool:
+    with get_conn() as conn:
+        u = conn.execute("SELECT username, role FROM platform_users WHERE id=?", (uid,)).fetchone()
+        if not u:
+            return False
+        if u["role"] == "superadmin" or u["username"] == "Dhruv":
+            raise ValueError("Superadmin root account is protected and cannot be deleted.")
+        conn.execute("DELETE FROM platform_users WHERE id=?", (uid,))
+        return True
+
+
+def update_credits(uid: int, new_credits: int) -> None:
+    with get_conn() as conn:
+        conn.execute("UPDATE platform_users SET credits=? WHERE id=?", (new_credits, uid))
+
+
+# â”€â”€ Applications CRUD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+def list_applications(owner_user_id: int, role: str, all_users: bool = False) -> list[dict]:
+    with get_conn() as conn:
+        if role == "superadmin" and all_users:
+            rows = conn.execute(
+                """SELECT a.*, u.username as owner_username, u.owner_id as owner_oid
+                   FROM applications a JOIN platform_users u ON u.id=a.owner_user_id
+                   ORDER BY a.id DESC""").fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT a.*, u.username as owner_username, u.owner_id as owner_oid
+                   FROM applications a JOIN platform_users u ON u.id=a.owner_user_id
+                   WHERE a.owner_user_id=? ORDER BY a.id DESC""", (owner_user_id,)).fetchall()
+        result = []
+        for r in rows:
+            d = dict(r)
+            with get_conn() as c2:
+                cnt = c2.execute("SELECT COUNT(*) as n FROM auth_credentials WHERE application_id=?", (d["id"],)).fetchone()
+                d["credential_count"] = cnt["n"] if cnt else 0
+            result.append(d)
+        return result
+
+
+def create_application(*, owner_user_id: int, name: str, description: str = "", version: str = "1.0.0") -> dict:
+    app_id = gen_app_id()
+    secret = gen_app_secret()
+    with get_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO applications(owner_user_id,app_id,name,description,version,secret,created_at) VALUES(?,?,?,?,?,?,?)",
+            (owner_user_id, app_id, name, description, version, secret, ts_display()),
+        )
+        rid = int(cur.lastrowid)
+        row = conn.execute("SELECT * FROM applications WHERE id=?", (rid,)).fetchone()
+        return dict(row)
+
+
+get_application_by_id = None
+def get_application(app_pk: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM applications WHERE id=?", (app_pk,)).fetchone()
+        return dict(row) if row else None
+
+get_application_by_id = get_application
+
+def get_application_by_app_id(app_id: str) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM applications WHERE app_id=?", (app_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def delete_application(app_pk: int, owner_user_id: int, role: str) -> bool:
+    with get_conn() as conn:
+        if role != "superadmin":
+            row = conn.execute("SELECT id FROM applications WHERE id=? AND owner_user_id=?", (app_pk, owner_user_id)).fetchone()
+            if not row:
+                return False
+        conn.execute("DELETE FROM applications WHERE id=?", (app_pk,))
+        return True
+
+
+def update_application_settings(app_pk: int, owner_user_id: int, role: str, **kwargs: Any) -> bool:
+    if role != "superadmin":
+        with get_conn() as conn:
+            if not conn.execute("SELECT id FROM applications WHERE id=? AND owner_user_id=?", (app_pk, owner_user_id)).fetchone():
+                return False
+    allowed = {"version", "description", "name"}
+    sets, vals = [], []
+    for k, v in kwargs.items():
+        if k in allowed:
+            sets.append(f"{k}=?"); vals.append(v)
+    if not sets:
+        return True
+    vals.append(app_pk)
+    with get_conn() as conn:
+        conn.execute(f"UPDATE applications SET {','.join(sets)} WHERE id=?", vals)
+    return True
+
+
+def find_app_by_ownerid_and_name(ownerid: str, name: str) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute(
+            """SELECT a.*, u.owner_id, u.username AS owner_username
+               FROM applications a JOIN platform_users u ON u.id=a.owner_user_id
+               WHERE (u.owner_id=? OR a.app_id=? OR CAST(a.id AS TEXT)=? OR CAST(u.id AS TEXT)=?) AND lower(a.name)=lower(?)
+               ORDER BY a.id DESC""",
+            (str(ownerid), str(ownerid), str(ownerid), str(ownerid), name),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+# â”€â”€ Auth Credentials CRUD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+def list_auth_credentials(owner_user_id: int, role: str, application_id: Optional[int] = None) -> list[dict]:
+    with get_conn() as conn:
+        if application_id:
+            rows = conn.execute(
+                """SELECT c.*, a.name as app_name FROM auth_credentials c
+                   JOIN applications a ON a.id=c.application_id
+                   WHERE c.owner_user_id=? AND c.application_id=? ORDER BY c.id DESC""",
+                (owner_user_id, application_id)
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT c.*, a.name as app_name FROM auth_credentials c
+                   JOIN applications a ON a.id=c.application_id
+                   WHERE c.owner_user_id=? ORDER BY c.id DESC""",
+                (owner_user_id,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def create_auth_credential(*, owner_user_id: int, application_id: int, username: str,
+                            password: str, days: int, hwid: str = "none", notes: str = "") -> int:
+    expires_at = add_days(days)
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO auth_credentials(owner_user_id,application_id,username,password,days,hwid,notes,active,created_at,expires_at)
+               VALUES(?,?,?,?,?,?,?,1,?,?)""",
+            (owner_user_id, application_id, username, password, days, hwid, notes, ts_display(), expires_at),
+        )
+        return int(cur.lastrowid)
+
+
+def toggle_auth_credential(cred_id: int, owner_user_id: int, role: str) -> bool:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM auth_credentials WHERE id=?", (cred_id,)).fetchone()
+        if not row:
+            return False
+        if role != "superadmin" and int(row["owner_user_id"]) != owner_user_id:
+            return False
+        new_active = 0 if int(row["active"]) else 1
+        conn.execute("UPDATE auth_credentials SET active=? WHERE id=?", (new_active, cred_id))
+        return True
+
+
+def extend_auth_credential(cred_id: int, owner_user_id: int, role: str, extra_days: int) -> bool:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM auth_credentials WHERE id=?", (cred_id,)).fetchone()
+        if not row:
+            return False
+        if role != "superadmin" and int(row["owner_user_id"]) != owner_user_id:
+            return False
+        cur_exp = row["expires_at"]
+        base_dt = datetime.utcnow()
+        if cur_exp:
+            for fmt in ("%d/%m/%Y", "%d/%m/%Y, %H:%M", "%Y-%m-%dT%H:%M:%SZ"):
+                try:
+                    dt = datetime.strptime(str(cur_exp), fmt)
+                    if dt > base_dt:
+                        base_dt = dt
+                    break
+                except ValueError:
+                    continue
+        new_dt = base_dt + timedelta(days=int(extra_days))
+        new_expires = new_dt.strftime("%d/%m/%Y")
+        new_days = max(0, int(row["days"] or 0) + int(extra_days))
+        conn.execute("UPDATE auth_credentials SET expires_at=?, days=? WHERE id=?", (new_expires, new_days, cred_id))
+        return True
+
+
+def ban_auth_credential(cred_id: int, owner_user_id: int, role: str, reason: str = "") -> bool:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM auth_credentials WHERE id=?", (cred_id,)).fetchone()
+        if not row:
+            return False
+        if role != "superadmin" and int(row["owner_user_id"]) != owner_user_id:
+            return False
+        banned_val = reason if reason else ts_display()
+        if row["banned"]:
+            conn.execute("UPDATE auth_credentials SET banned=NULL, active=1 WHERE id=?", (cred_id,))
+        else:
+            conn.execute("UPDATE auth_credentials SET banned=?, active=0 WHERE id=?", (banned_val, cred_id))
+        return True
+
+
+def delete_auth_credential(cred_id: int, owner_user_id: int, role: str) -> bool:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM auth_credentials WHERE id=?", (cred_id,)).fetchone()
+        if not row:
+            return False
+        if role != "superadmin" and int(row["owner_user_id"]) != owner_user_id:
+            return False
+        conn.execute("DELETE FROM auth_credentials WHERE id=?", (cred_id,))
+        return True
+
+
+def get_credential_by_login(application_id: int, username: str, password: str) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM auth_credentials WHERE application_id=? AND username=? AND password=?",
+            (application_id, username, password),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def get_credential_by_username(application_id: int, username: str) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM auth_credentials WHERE application_id=? AND username=?",
+            (application_id, username),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def update_credential_hwid(cred_id: int, hwid: str) -> None:
+    with get_conn() as conn:
+        conn.execute("UPDATE auth_credentials SET hwid=? WHERE id=?", (hwid, cred_id))
+
+
+# â”€â”€ License Keys CRUD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+def list_license_keys(owner_user_id: Optional[int] = None, role: str = "", application_id: Optional[int] = None) -> list[dict]:
+    with get_conn() as conn:
+        if application_id:
+            if owner_user_id is not None:
+                rows = conn.execute("SELECT * FROM license_keys WHERE owner_user_id=? AND application_id=? ORDER BY id DESC", (owner_user_id, application_id)).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM license_keys WHERE application_id=? ORDER BY id DESC", (application_id,)).fetchall()
+        else:
+            if owner_user_id is not None:
+                rows = conn.execute("SELECT * FROM license_keys WHERE owner_user_id=? ORDER BY id DESC", (owner_user_id,)).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM license_keys ORDER BY id DESC").fetchall()
+        return [dict(r) for r in rows]
+
+
+def create_license_key(*, owner_user_id: int, application_id: int = 0, key_type: str = "standard",
+                       assigned_to: str = "", days: int = 30, notes: str = "") -> dict:
+    kv = gen_license_key()
+    expires_at = add_days(days)
+    with get_conn() as conn:
+        # Ensure unique key
+        while conn.execute("SELECT 1 FROM license_keys WHERE key_value=?", (kv,)).fetchone():
+            kv = gen_license_key()
+        cur = conn.execute(
+            """INSERT INTO license_keys(owner_user_id,application_id,key_value,key_type,assigned_to,days,notes,used,created_at,expires_at)
+               VALUES(?,?,?,?,?,?,?,0,?,?)""",
+            (owner_user_id, application_id, kv, key_type, assigned_to, days, notes, ts_display(), expires_at),
+        )
+        rid = int(cur.lastrowid)
+        row = conn.execute("SELECT * FROM license_keys WHERE id=?", (rid,)).fetchone()
+        return dict(row)
+
+
+def delete_license_key(key_id: int) -> None:
+    with get_conn() as conn:
+        conn.execute("DELETE FROM license_keys WHERE id=?", (key_id,))
+
+
+def get_license_key_by_value(key_value: str, owner_user_id: Optional[int] = None) -> Optional[dict]:
+    with get_conn() as conn:
+        if owner_user_id is not None:
+            row = conn.execute(
+                "SELECT * FROM license_keys WHERE key_value=? AND owner_user_id=?",
+                (key_value, owner_user_id),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT * FROM license_keys WHERE key_value=?",
+                (key_value,),
+            ).fetchone()
+        return dict(row) if row else None
+
+
+def mark_key_used(key_id: int, assigned_to: str) -> None:
+    with get_conn() as conn:
+        conn.execute("UPDATE license_keys SET used=1, assigned_to=? WHERE id=?", (assigned_to, key_id))
+
+
+def extend_license_key(key_id: int, owner_user_id: int, role: str, extra_days: int) -> bool:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM license_keys WHERE id=?", (key_id,)).fetchone()
+        if not row:
+            return False
+        if role != "superadmin" and int(row["owner_user_id"]) != owner_user_id:
+            return False
+        cur_exp = row["expires_at"]
+        base_dt = datetime.utcnow()
+        if cur_exp:
+            for fmt in ("%d/%m/%Y", "%d/%m/%Y, %H:%M", "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%S"):
+                try:
+                    dt = datetime.strptime(str(cur_exp), fmt)
+                    if dt > base_dt:
+                        base_dt = dt
+                    break
+                except ValueError:
+                    continue
+        new_dt = base_dt + timedelta(days=int(extra_days))
+        new_expires = new_dt.strftime("%d/%m/%Y")
+        new_days = max(0, int(row["days"] or 0) + int(extra_days))
+        conn.execute("UPDATE license_keys SET expires_at=?, days=? WHERE id=?", (new_expires, new_days, key_id))
+        return True
+
+
+# â”€â”€ Webhooks CRUD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+def list_webhooks(owner_user_id: int, role: str, application_id: int | None = None) -> list[dict]:
+    with get_conn() as conn:
+        if application_id is not None:
+            rows = conn.execute(
+                "SELECT * FROM webhooks WHERE application_id=? ORDER BY id DESC",
+                (int(application_id),),
+            ).fetchall()
+        elif role == "superadmin":
+            rows = conn.execute("SELECT * FROM webhooks ORDER BY id DESC").fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM webhooks WHERE owner_user_id=? ORDER BY id DESC",
+                (owner_user_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def list_active_webhooks_for_app(application_id: int) -> list[dict]:
+    """Webhooks that should receive events for a specific application."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM webhooks WHERE application_id=? AND active=1 ORDER BY id ASC",
+            (int(application_id),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_webhook(wh_id: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM webhooks WHERE id=?", (int(wh_id),)).fetchone()
+        return dict(row) if row else None
+
+
+def create_webhook(*, owner_user_id: int, url: str, events: str, secret: str = "",
+                   application_id: int = 0) -> int:
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO webhooks(owner_user_id,application_id,url,events,secret,active,created_at,last_trigger)
+               VALUES(?,?,?,?,?,1,?,NULL)""",
+            (owner_user_id, int(application_id or 0), url, events, secret, ts_display()),
+        )
+        return int(cur.lastrowid)
+
+
+def touch_webhook(wh_id: int) -> None:
+    with get_conn() as conn:
+        conn.execute("UPDATE webhooks SET last_trigger=? WHERE id=?", (ts_display(), int(wh_id)))
+
+
+def toggle_webhook(wh_id: int, active: bool) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("UPDATE webhooks SET active=? WHERE id=?", (1 if active else 0, int(wh_id)))
+        return cur.rowcount > 0
+
+
+def delete_webhook(wh_id: int, owner_user_id: int, role: str) -> bool:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM webhooks WHERE id=?", (wh_id,)).fetchone()
+        if not row:
+            return False
+        if role != "superadmin" and int(row["owner_user_id"]) != owner_user_id:
+            return False
+        conn.execute("DELETE FROM webhooks WHERE id=?", (wh_id,))
+        return True
+
+
+# â”€â”€ API Keys (Developer & External Websites) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+def gen_developer_api_key() -> str:
+    return "ex_live_" + secrets.token_hex(20)
+
+
+def list_developer_api_keys(owner_user_id: int) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT k.*, a.name AS app_name 
+               FROM api_keys k 
+               LEFT JOIN applications a ON a.id = k.application_id 
+               WHERE k.owner_user_id = ? AND k.active = 1 
+               ORDER BY k.id DESC""",
+            (owner_user_id,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def create_developer_api_key(owner_user_id: int, application_id: Optional[int] = None, name: str = "Master API Key") -> dict:
+    key_val = gen_developer_api_key()
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO api_keys(owner_user_id, application_id, key_value, language, active, created_at)
+               VALUES(?, ?, ?, ?, 1, ?)""",
+            (owner_user_id, application_id, key_val, name, ts_display())
+        )
+        row = conn.execute("SELECT * FROM api_keys WHERE id=?", (cur.lastrowid,)).fetchone()
+        return dict(row)
+
+
+def delete_developer_api_key(key_id: int, owner_user_id: int, role: str = "") -> bool:
+    with get_conn() as conn:
+        if role == "superadmin":
+            conn.execute("DELETE FROM api_keys WHERE id=?", (key_id,))
+        else:
+            conn.execute("DELETE FROM api_keys WHERE id=? AND owner_user_id=?", (key_id, owner_user_id))
+        return True
+
+
+def get_or_create_app_api_key(owner_user_id: int, application_id: int) -> dict:
+    """Fetch or generate a dedicated active REST API key for this specific application."""
+    with get_conn() as conn:
+        row = conn.execute(
+            """SELECT k.*, a.name AS app_name 
+               FROM api_keys k 
+               LEFT JOIN applications a ON a.id = k.application_id 
+               WHERE k.owner_user_id = ? AND k.application_id = ? AND k.active = 1 
+               ORDER BY k.id DESC LIMIT 1""",
+            (owner_user_id, application_id)
+        ).fetchone()
+        if row:
+            return dict(row)
+
+    key_val = gen_developer_api_key()
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO api_keys(owner_user_id, application_id, key_value, language, active, created_at)
+               VALUES(?, ?, ?, 'REST API', 1, ?)""",
+            (owner_user_id, application_id, key_val, ts_display())
+        )
+        row = conn.execute(
+            """SELECT k.*, a.name AS app_name 
+               FROM api_keys k 
+               LEFT JOIN applications a ON a.id = k.application_id 
+               WHERE k.id = ?""",
+            (cur.lastrowid,)
+        ).fetchone()
+        return dict(row)
+
+
+def regenerate_app_api_key(owner_user_id: int, application_id: int) -> dict:
+    """Deactivate existing keys for this application and generate a fresh REST API key."""
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE api_keys SET active = 0 WHERE owner_user_id = ? AND application_id = ?",
+            (owner_user_id, application_id)
+        )
+    key_val = gen_developer_api_key()
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO api_keys(owner_user_id, application_id, key_value, language, active, created_at)
+               VALUES(?, ?, ?, 'REST API', 1, ?)""",
+            (owner_user_id, application_id, key_val, ts_display())
+        )
+        row = conn.execute(
+            """SELECT k.*, a.name AS app_name 
+               FROM api_keys k 
+               LEFT JOIN applications a ON a.id = k.application_id 
+               WHERE k.id = ?""",
+            (cur.lastrowid,)
+        ).fetchone()
+        return dict(row)
+
+
+def authenticate_api_key(token: str) -> Optional[dict]:
+    """Verify an API key or Owner ID provided by an external website."""
+    if not token:
+        return None
+    token = token.strip()
+    with get_conn() as conn:
+        # 1. Try matching explicit api_keys table
+        row = conn.execute(
+            """SELECT k.*, u.username, u.role, u.credits, u.owner_id AS user_owner_id,
+                      a.name AS app_name, a.secret AS app_secret, a.version AS app_version
+               FROM api_keys k
+               JOIN platform_users u ON u.id = k.owner_user_id
+               LEFT JOIN applications a ON a.id = k.application_id
+               WHERE k.key_value = ? AND k.active = 1""",
+            (token,)
+        ).fetchone()
+        if row:
+            # Update last used timestamp
+            conn.execute("UPDATE api_keys SET last_used = ? WHERE id = ?", (ts_display(), row["id"]))
+            return dict(row)
+
+        # 2. Try matching platform_users.owner_id
+        user_row = conn.execute(
+            """SELECT id, username, role, credits, owner_id AS user_owner_id 
+               FROM platform_users 
+               WHERE owner_id = ?""",
+            (token,)
+        ).fetchone()
+        if user_row:
+            d = dict(user_row)
+            d["owner_user_id"] = d["id"]
+            d["application_id"] = None
+            return d
+
+    return None
+
+
+def get_or_create_api_key(owner_user_id: int, application_id: int, language: str) -> str:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT key_value FROM api_keys WHERE owner_user_id=? AND application_id=? AND language=? AND active=1",
+            (owner_user_id, application_id, language),
+        ).fetchone()
+        if row:
+            return str(row["key_value"])
+    kv = gen_api_key()
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO api_keys(owner_user_id,application_id,key_value,language,active,created_at) VALUES(?,?,?,?,1,?)",
+            (owner_user_id, application_id, kv, language, ts_display()),
+        )
+    return kv
+
+
+# â”€â”€ is_expired helper â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+def is_expired(value: Optional[str]) -> bool:
+    if not value:
+        return False
+    for fmt in ("%d/%m/%Y", "%d/%m/%Y, %H:%M", "%Y-%m-%dT%H:%M:%SZ"):
+        try:
+            dt = datetime.strptime(str(value), fmt)
+            return dt < datetime.utcnow()
+        except ValueError:
+            continue
+    return False
+
+
+# â”€â”€ App Team Members CRUD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+def list_app_team_members(application_id: int) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, application_id, owner_user_id, username, role_title, permissions, created_at FROM app_team_members WHERE application_id=? ORDER BY id DESC",
+            (application_id,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_team_member_by_username(username: str) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM app_team_members WHERE username=?", (username,)).fetchone()
+        return dict(row) if row else None
+
+
+def get_team_member_by_id(member_id: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM app_team_members WHERE id=?", (member_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def create_app_team_member(*, application_id: int, owner_user_id: int, username: str, password_hash: str, role_title: str = "Developer", permissions: str = "users,keys,docs") -> dict:
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO app_team_members(application_id, owner_user_id, username, password_hash, role_title, permissions, created_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            (application_id, owner_user_id, username, password_hash, role_title, permissions, ts_display())
+        )
+        rid = int(cur.lastrowid)
+        row = conn.execute("SELECT id, application_id, owner_user_id, username, role_title, permissions, created_at FROM app_team_members WHERE id=?", (rid,)).fetchone()
+        return dict(row)
+
+
+def update_app_team_member(member_id: int, *, password_hash: Optional[str] = None, role_title: Optional[str] = None, permissions: Optional[str] = None) -> bool:
+    with get_conn() as conn:
+        updates = []
+        params = []
+        if password_hash is not None and password_hash:
+            updates.append("password_hash=?")
+            params.append(password_hash)
+        if role_title is not None:
+            updates.append("role_title=?")
+            params.append(role_title)
+        if permissions is not None:
+            updates.append("permissions=?")
+            params.append(permissions)
+        if not updates:
+            return False
+        params.append(member_id)
+        conn.execute(f"UPDATE app_team_members SET {', '.join(updates)} WHERE id=?", params)
+        return True
+
+
+def delete_app_team_member(member_id: int) -> bool:
+    with get_conn() as conn:
+        conn.execute("DELETE FROM app_team_members WHERE id=?", (member_id,))
+        return True
+
+
+def list_owner_team_members(owner_user_id: int, role: str) -> list[dict]:
+    with get_conn() as conn:
+        if role == "superadmin":
+            rows = conn.execute(
+                "SELECT id, application_id, owner_user_id, username, role_title, permissions, assigned_app_ids, created_at FROM app_team_members ORDER BY id DESC"
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id, application_id, owner_user_id, username, role_title, permissions, assigned_app_ids, created_at FROM app_team_members WHERE owner_user_id=? ORDER BY id DESC",
+                (owner_user_id,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def create_team_member(*, owner_user_id: int, username: str, password_hash: str, role_title: str = "Developer", permissions: str = "users,keys,docs", assigned_app_ids: str = "all", application_id: int = 0) -> dict:
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO app_team_members(application_id, owner_user_id, username, password_hash, role_title, permissions, assigned_app_ids, created_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            (application_id, owner_user_id, username, password_hash, role_title, permissions, assigned_app_ids, ts_display())
+        )
+        rid = int(cur.lastrowid)
+        row = conn.execute("SELECT id, application_id, owner_user_id, username, role_title, permissions, assigned_app_ids, created_at FROM app_team_members WHERE id=?", (rid,)).fetchone()
+        return dict(row)
+
+
+def update_team_member(member_id: int, *, password_hash: Optional[str] = None, role_title: Optional[str] = None, permissions: Optional[str] = None, assigned_app_ids: Optional[str] = None) -> bool:
+    with get_conn() as conn:
+        updates = []
+        params = []
+        if password_hash is not None and password_hash:
+            updates.append("password_hash=?")
+            params.append(password_hash)
+        if role_title is not None:
+            updates.append("role_title=?")
+            params.append(role_title)
+        if permissions is not None:
+            updates.append("permissions=?")
+            params.append(permissions)
+        if assigned_app_ids is not None:
+            updates.append("assigned_app_ids=?")
+            params.append(assigned_app_ids)
+        if not updates:
+            return False
+        params.append(member_id)
+        conn.execute(f"UPDATE app_team_members SET {', '.join(updates)} WHERE id=?", params)
+        return True
+
+
+def delete_team_member(member_id: int) -> bool:
+    with get_conn() as conn:
+        conn.execute("DELETE FROM app_team_members WHERE id=?", (member_id,))
+        return True
+
+
+# â”€â”€ Application Files (DLLs, EXEs, Loaders, Configs) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+def create_app_file(
+    *,
+    owner_user_id: int,
+    application_id: int,
+    filename: str,
+    stored_filename: str,
+    file_size: int,
+    file_type: str = "",
+    file_id: Optional[str] = None,
+    is_public: int = 1,
+) -> dict:
+    if not file_id:
+        file_id = "f_" + secrets.token_hex(6)
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT INTO app_files (
+                owner_user_id, application_id, file_id, filename,
+                stored_filename, file_size, file_type, download_count,
+                is_public, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)""",
+            (
+                owner_user_id,
+                application_id,
+                file_id,
+                filename,
+                stored_filename,
+                file_size,
+                file_type,
+                is_public,
+                ts_display(),
+            ),
+        )
+    return get_app_file_by_file_id(file_id)
+
+
+def list_user_files(owner_user_id: int, role: str) -> list[dict]:
+    with get_conn() as conn:
+        query = """
+            SELECT f.*, COALESCE(a.name, 'Unknown App') AS app_name
+            FROM app_files f
+            LEFT JOIN applications a ON f.application_id = a.id
+            WHERE f.owner_user_id = ?
+            ORDER BY f.id DESC
+        """
+        rows = conn.execute(query, (owner_user_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+
+def list_app_files(application_id: int) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM app_files WHERE application_id=? ORDER BY id DESC",
+            (application_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_app_file_by_id(file_id_num: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM app_files WHERE id=?",
+            (file_id_num,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def get_app_file_by_file_id(file_id: str) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM app_files WHERE file_id=?",
+            (file_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def increment_file_downloads(file_id: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE app_files SET download_count = download_count + 1 WHERE file_id=?",
+            (file_id,),
+        )
+
+
+def delete_app_file(file_id_num: int) -> Optional[dict]:
+    file_info = get_app_file_by_id(file_id_num)
+    if not file_info:
+        return None
+    with get_conn() as conn:
+        conn.execute("DELETE FROM app_files WHERE id=?", (file_id_num,))
+    return file_info
+
+
+# â”€â”€ Discord Bot Configuration â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+def get_discord_bot_config(owner_user_id: int) -> dict:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM discord_bot_config WHERE owner_user_id=?",
+            (owner_user_id,),
+        ).fetchone()
+        if row:
+            d = dict(row)
+            if "channel_id" not in d or d["channel_id"] is None:
+                d["channel_id"] = ""
+            return d
+        return {
+            "owner_user_id": owner_user_id,
+            "bot_token": "",
+            "guild_id": "",
+            "role_id": "",
+            "channel_id": "",
+            "bot_prefix": "!",
+            "is_enabled": 0,
+            "activity_status": "ELITE AUTH v2.0",
+            "created_at": ts_display(),
+            "updated_at": ts_display(),
+        }
+
+
+def save_discord_bot_config(
+    *,
+    owner_user_id: int,
+    bot_token: str,
+    guild_id: str = "",
+    role_id: str = "",
+    channel_id: str = "",
+    bot_prefix: str = "!",
+    is_enabled: int = 0,
+    activity_status: str = "ELITE AUTH v2.0",
+) -> dict:
+    with get_conn() as conn:
+        existing = conn.execute(
+            "SELECT id FROM discord_bot_config WHERE owner_user_id=?",
+            (owner_user_id,),
+        ).fetchone()
+        now = ts_display()
+        if existing:
+            conn.execute(
+                """UPDATE discord_bot_config SET
+                   bot_token=?, guild_id=?, role_id=?, channel_id=?, bot_prefix=?,
+                   is_enabled=?, activity_status=?, updated_at=?
+                   WHERE owner_user_id=?""",
+                (bot_token, guild_id, role_id, channel_id, bot_prefix, is_enabled, activity_status, now, owner_user_id),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO discord_bot_config (
+                   owner_user_id, bot_token, guild_id, role_id, channel_id, bot_prefix,
+                   is_enabled, activity_status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (owner_user_id, bot_token, guild_id, role_id, channel_id, bot_prefix, is_enabled, activity_status, now, now),
+            )
+    return get_discord_bot_config(owner_user_id)

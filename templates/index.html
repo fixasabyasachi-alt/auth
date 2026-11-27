@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>ELITE AUTH | Fastest , Secured , Powerful</title>
+<meta name="description" content="Manage your developer account, generate license keys, set up HWID locks, and integrate ELITE AUTH Platform - Fastest, Secured, Powerful licensing tool."/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;600;700&family=Outfit:wght@300;400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet"/>
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}?v=6.0"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/lighting.css') }}?v=1.0"/>
+<style>
+html,body{width:100%;overflow-x:hidden}
+/* HERO split layout */
+.ah-hero{
+  width:100%;min-height:calc(100vh - 64px);
+  display:flex;align-items:center;justify-content:center;
+  position:relative;overflow:hidden;padding:60px 32px;
+  background:
+    radial-gradient(ellipse 80% 60% at 30% 40%, rgba(200,16,46,0.12), transparent 65%),
+    radial-gradient(ellipse 60% 50% at 80% 60%, rgba(200,16,46,0.07), transparent 60%),
+    var(--bg);
+}
+.ah-hero-glow{
+  position:absolute;top:-80px;left:50%;transform:translateX(-50%);
+  width:1000px;height:650px;
+  background:radial-gradient(ellipse,rgba(200,16,46,0.13) 0%,transparent 68%);
+  pointer-events:none;z-index:0;
+}
+.ah-hero-grid{
+  position:absolute;inset:0;z-index:0;
+  background-image:
+    linear-gradient(rgba(200,16,46,.04) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(200,16,46,.04) 1px,transparent 1px);
+  background-size:44px 44px;
+}
+.ah-hero-inner{
+  position:relative;z-index:1;
+  width:100%;max-width:1400px;margin:0 auto;
+  display:grid;grid-template-columns:1fr 1fr;
+  gap:48px;align-items:center;
+  box-sizing:border-box;
+}
+/* LEFT */
+.ah-left{text-align:left}
+.ah-badge{
+  display:inline-flex;align-items:center;gap:7px;margin-bottom:22px;
+  background:rgba(200,16,46,.1);border:1px solid rgba(200,16,46,.3);
+  color:var(--red);font-size:11px;font-weight:700;letter-spacing:1.8px;
+  padding:6px 16px;border-radius:100px;text-transform:uppercase;
+}
+.ah-title{
+  font-family:var(--font-head);font-size:clamp(32px,4vw,58px);
+  font-weight:700;letter-spacing:1.5px;line-height:1.1;
+  color:#fff;margin-bottom:20px;
+}
+.ah-sub{font-size:15px;color:#999;line-height:1.75;margin-bottom:36px;max-width:480px}
+.ah-btns{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:44px}
+.ah-stats{display:flex;gap:0;align-items:center}
+/* RIGHT mockup */
+.ah-right{display:flex;align-items:center;justify-content:center}
+.ah-mockup{
+  position:relative;
+  background:linear-gradient(180deg,#131316,#0d0d10);
+  border:1px solid rgba(200,16,46,.24);
+  border-radius:18px;overflow:hidden;width:100%;max-width:420px;
+  box-shadow:0 30px 90px rgba(0,0,0,.85),0 0 46px rgba(200,16,46,.18),inset 0 1px 0 rgba(255,255,255,.06);
+  animation:ahFade .7s .2s ease both, ahFloat 7s 1.2s ease-in-out infinite;
+  transform:perspective(1000px) rotateY(-1.2deg);
+  transition:transform .35s ease, box-shadow .35s ease;
+  isolation:isolate;
+  will-change:transform;
+  --mx:50%;--my:50%;
+}
+.ah-mockup::after{
+  content:"";position:absolute;inset:0;z-index:3;pointer-events:none;border-radius:inherit;
+  background:radial-gradient(340px circle at var(--mx) var(--my),rgba(255,255,255,.10),rgba(255,255,255,0) 62%);
+  opacity:0;transition:opacity .3s ease;
+}
+.ah-mockup.tilting::after{opacity:1}
+.ah-mockup.tilting{
+  border-color:rgba(200,16,46,.55);
+  box-shadow:0 42px 120px rgba(0,0,0,.9),0 0 80px rgba(200,16,46,.35),inset 0 1px 0 rgba(255,255,255,.1);
+  transition:transform .08s linear, box-shadow .3s ease;
+}
+.ah-mockup::before{
+  content:"";position:absolute;inset:-40% -20% auto -20%;height:70%;
+  background:radial-gradient(ellipse at 60% 0%,rgba(200,16,46,.22),transparent 65%);
+  pointer-events:none;z-index:0;
+}
+.ah-mockup:hover{
+  transform:perspective(1000px) rotateY(0deg) translateY(-4px);
+  box-shadow:0 38px 110px rgba(0,0,0,.9),0 0 64px rgba(200,16,46,.3),inset 0 1px 0 rgba(255,255,255,.08);
+}
+.ah-mbar{
+  position:relative;z-index:1;
+  display:flex;align-items:center;gap:6px;
+  padding:10px 14px;background:linear-gradient(90deg,#17171b,#121216);
+  border-bottom:1px solid rgba(255,255,255,.07);
+}
+.ah-mdot{width:11px;height:11px;border-radius:50%;display:inline-block}
+.ah-mdot:nth-child(1){background:#ff5f57}
+.ah-mdot:nth-child(2){background:#ffbd2e}
+.ah-mdot:nth-child(3){background:#28c840}
+.ah-mtitle{
+  font-size:11px;margin-left:8px;font-family:monospace;font-weight:600;letter-spacing:.3px;
+  background:linear-gradient(90deg,#f8fafc,#94a3b8,#f8fafc) 0 0/200%;
+  -webkit-background-clip:text;background-clip:text;
+  -webkit-text-fill-color:transparent;color:transparent;
+  animation:ahShimmer 3s linear infinite;
+}
+@keyframes ahShimmer{to{background-position:200% 0}}
+.ah-mbody{position:relative;z-index:1;padding:18px;display:flex;flex-direction:column;gap:12px}
+.ah-mstats{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.ah-mstat{background:linear-gradient(180deg,#1c1c21,#151519);border:1px solid rgba(255,255,255,.07);border-radius:10px;padding:11px 10px;text-align:center;transition:border-color .25s ease,transform .25s ease}
+.ah-mstat:hover{border-color:rgba(200,16,46,.35);transform:translateY(-2px)}
+.ah-msl{font-size:9px;color:rgba(255,255,255,.4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+.ah-msv{font-size:20px;font-weight:700;color:var(--red);font-family:monospace}
+.ah-mcard{background:linear-gradient(180deg,#1c1c21,#151519);border:1px solid rgba(255,255,255,.07);border-radius:10px;padding:13px;display:flex;flex-direction:column;gap:8px;transition:border-color .25s ease}
+.ah-mcard:hover{border-color:rgba(255,255,255,.14)}
+.ah-mrow{display:flex;justify-content:space-between;align-items:center}
+.ah-mlabel{font-size:11px;color:rgba(255,255,255,.4)}
+.ah-mval{font-size:11px;color:rgba(255,255,255,.7);font-family:monospace}
+.ah-mbadge{font-size:10px;color:#22c55e;background:rgba(34,197,94,.1);border:1px solid rgba(34,197,94,.25);padding:2px 8px;border-radius:100px}
+@keyframes ahFloat{0%,100%{translate:0 0}50%{translate:0 -7px}}
+@keyframes ahFade{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.ah-mockup,.ah-mtitle{animation:none!important}}
+/* Responsive */
+@media(max-width:860px){
+  .ah-hero-inner{grid-template-columns:1fr}
+  .ah-right{display:none!important}
+  .ah-left{text-align:center}
+  .ah-btns{justify-content:center}
+  .ah-stats{justify-content:center}
+  .ah-sub{margin-left:auto;margin-right:auto}
+}
+@media(min-width:861px){
+  .ah-right{display:flex!important}
+}
+/* Features */
+.ah-features{width:100%;padding:64px 40px 80px;background:var(--bg)}
+.ah-feat-inner{max-width:1280px;margin:0 auto}
+.ah-feat-hdr{text-align:center;margin-bottom:46px}
+.ah-feat-label{font-size:11px;font-weight:700;letter-spacing:2.5px;color:var(--red);text-transform:uppercase;margin-bottom:10px}
+.ah-feat-title{font-family:var(--font-head);font-size:clamp(26px,4vw,42px);font-weight:700;letter-spacing:2px;color:#fff}
+.ah-feat-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:20px}
+.ah-feat-card{background:var(--bg2);border:1px solid var(--border);border-radius:12px;padding:26px;transition:transform .25s,border-color .25s,box-shadow .25s}
+.ah-feat-card:hover{transform:translateY(-5px);border-color:rgba(200,16,46,.3);box-shadow:0 12px 36px rgba(200,16,46,.13)}
+.ah-feat-ico{width:44px;height:44px;border-radius:10px;background:rgba(200,16,46,.1);border:1px solid rgba(200,16,46,.25);display:flex;align-items:center;justify-content:center;color:var(--red);margin-bottom:16px}
+.ah-feat-ico svg{width:22px;height:22px}
+.ah-feat-name{font-family:var(--font-head);font-size:18px;font-weight:700;color:#fff;margin-bottom:8px;letter-spacing:.5px}
+.ah-feat-desc{font-size:13px;color:#888;line-height:1.65}
+.ah-cta{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;margin-top:44px;background:linear-gradient(135deg,rgba(200,16,46,.12),rgba(200,16,46,.04));border:1px solid rgba(200,16,46,.25);border-radius:14px;padding:28px 32px}
+.ah-cta-title{font-family:var(--font-head);font-size:22px;font-weight:700;color:#fff;margin-bottom:5px}
+.ah-cta-sub{font-size:13px;color:#888}
+@media(max-width:600px){.ah-cta{flex-direction:column;text-align:center}}
+</style>
+</head>
+<body>
+
+<!-- NOTICE -->
+<div id="notice-bar" class="notice-bar hidden">
+  <span id="notice-text"></span>
+  <button class="notice-close" onclick="document.getElementById('notice-bar').classList.add('hidden')">×</button>
+</div>
+
+<!-- NAVBAR -->
+<nav class="navbar" id="navbar">
+  <div class="nav-inner">
+    <a href="/" class="nav-logo">
+      <img src="{{ url_for('static', filename='img/logo.png') }}?v=6.0" alt="ELITE" class="nav-logo-img"/>
+      <span class="nav-brand">ELITE <em>AUTH</em></span>
+    </a>
+    <div class="nav-links">
+      <a href="#features">Features</a>
+      <a href="/docs">Docs & SDK</a>
+      <a href="/integrate">Integrate</a>
+    </div>
+    <div class="nav-right">
+      <a href="/dashboard" class="btn-client-login" id="nav-dash-btn" style="display:none">Dashboard</a>
+      <a href="/login" class="btn-client-login" id="nav-login-btn">Sign In</a>
+      <a href="/login" class="btn-admin-login">Register</a>
+    </div>
+  </div>
+</nav>
+
+<!-- HERO -->
+<section class="ah-hero">
+  <div class="ah-hero-glow"></div>
+  <div class="ah-hero-grid"></div>
+  <div class="ah-hero-inner">
+    <!-- LEFT -->
+    <div class="ah-left">
+      <div class="ah-badge">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        Enterprise Authentication
+      </div>
+      <h1 class="ah-title">Protect Your Software<br/>with <span class="brand-highlight">ELITE AUTH</span></h1>
+      <p class="ah-sub">Professional authentication platform. License keys, HWID locking, credential management, webhooks, and multi-language SDKs — all in one dashboard.</p>
+      <div class="ah-btns">
+        <a href="/login" class="btn-hero-primary">Sign In to Dashboard →</a>
+        <a href="/docs" class="btn-hero-outline">View Documentation</a>
+      </div>
+      <div class="ah-stats">
+        <div class="stat-item"><span class="stat-num">5</span><span class="stat-label">SDK Languages</span></div>
+        <div class="stat-div"></div>
+        <div class="stat-item"><span class="stat-num">∞</span><span class="stat-label">Applications</span></div>
+        <div class="stat-div"></div>
+        <div class="stat-item"><span class="stat-num">API</span><span class="stat-label">KeyAuth Compatible</span></div>
+      </div>
+    </div>
+    <!-- RIGHT: Dashboard mockup -->
+    <div class="ah-right">
+      <div class="ah-mockup">
+        <div class="ah-mbar">
+          <span class="ah-mdot"></span><span class="ah-mdot"></span><span class="ah-mdot"></span>
+          <span class="ah-mtitle">elite auth — dashboard</span>
+        </div>
+        <div class="ah-mbody">
+          <div class="ah-mstats">
+            <div class="ah-mstat"><div class="ah-msl">Apps</div><div class="ah-msv">12</div></div>
+            <div class="ah-mstat"><div class="ah-msl">Users</div><div class="ah-msv" style="color:#22c55e">847</div></div>
+            <div class="ah-mstat"><div class="ah-msl">Keys</div><div class="ah-msv" style="color:#f59e0b">234</div></div>
+          </div>
+          <div class="ah-mcard">
+            <div class="ah-mrow"><span class="ah-mlabel">App Name</span><span class="ah-mbadge">● Active</span></div>
+            <div class="ah-mrow"><span class="ah-mlabel">App ID</span><span class="ah-mval" style="color:var(--red)">52839174</span></div>
+            <div class="ah-mrow"><span class="ah-mlabel">Secret</span><span class="ah-mval">••••••••••••••••</span></div>
+          </div>
+          <div class="ah-mcard">
+            <div class="ah-mrow"><span class="ah-mlabel">License Key</span><span style="font-size:10px;color:#f59e0b;background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.25);padding:2px 8px;border-radius:100px">Unused</span></div>
+            <div class="ah-mrow"><span class="ah-mval" style="color:var(--red);letter-spacing:0.5px;font-size:11px">ELITE-A3F2B-C9E4D</span></div>
+          </div>
+          <div class="ah-mcard">
+            <div class="ah-mrow"><span class="ah-mlabel">Last Auth</span><span class="ah-mval" style="color:#22c55e">✓ success · 2s ago</span></div>
+            <div class="ah-mrow"><span class="ah-mlabel">HWID Lock</span><span class="ah-mval">Single Device</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- FEATURES -->
+<section class="ah-features" id="features">
+  <div class="ah-feat-inner">
+    <div class="ah-feat-hdr">
+      <div class="ah-feat-label">Features</div>
+      <h2 class="ah-feat-title">Everything You Need</h2>
+    </div>
+    <div class="ah-feat-grid">
+      <div class="ah-feat-card">
+        <div class="ah-feat-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
+        <div class="ah-feat-name">Applications</div>
+        <div class="ah-feat-desc">Unique 8-digit App IDs, version control, auto-generated secrets. Full KeyAuth-compatible API at <code style="background:rgba(255,255,255,.07);padding:1px 5px;border-radius:3px;font-size:11px">POST /</code>.</div>
+      </div>
+      <div class="ah-feat-card">
+        <div class="ah-feat-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></div>
+        <div class="ah-feat-name">Auth Credentials</div>
+        <div class="ah-feat-desc">Username & password pairs per app with HWID locking, expiry dates, ban system, and instant pause/resume.</div>
+      </div>
+      <div class="ah-feat-card">
+        <div class="ah-feat-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg></div>
+        <div class="ah-feat-name">License Keys</div>
+        <div class="ah-feat-desc">Generate ELITE-XXXXX keys for self-registration. Track usage, assign to customers, set expiry periods.</div>
+      </div>
+      <div class="ah-feat-card">
+        <div class="ah-feat-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+        <div class="ah-feat-name">HWID Locking</div>
+        <div class="ah-feat-desc">Bind accounts to hardware IDs. Single-device or multi-device modes. Admin can reset locks anytime.</div>
+      </div>
+      <div class="ah-feat-card">
+        <div class="ah-feat-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg></div>
+        <div class="ah-feat-name">Multi-Language SDK</div>
+        <div class="ah-feat-desc">Ready SDKs for Python, C#, Java, C++, and Lua. Pre-configured with your API keys. Download in one click.</div>
+      </div>
+      <div class="ah-feat-card">
+        <div class="ah-feat-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg></div>
+        <div class="ah-feat-name">Webhooks</div>
+        <div class="ah-feat-desc">HTTP POST event notifications for login, register, ban, key-use. Secured with shared secret signatures.</div>
+      </div>
+    </div>
+    <div class="ah-cta">
+      <div>
+        <div class="ah-cta-title">Ready to get started?</div>
+        <div class="ah-cta-sub">Sign in and create your first protected application in minutes.</div>
+      </div>
+      <a href="/login" class="btn-hero-primary" style="font-size:14px;padding:12px 26px;white-space:nowrap">Sign In to Auth Platform →</a>
+    </div>
+  </div>
+</section>
+
+<!-- FOOTER -->
+<footer class="footer">
+  <div class="footer-inner">
+    <div class="footer-logo">
+      <img src="{{ url_for('static', filename='img/logo.png') }}?v=6.0" alt="ELITE" class="footer-logo-img"/>
+      <span class="footer-brand">ELITE <em>AUTH</em></span>
+    </div>
+    <p class="footer-copy">© 2026 ELITE. All rights reserved.</p>
+    <div class="footer-links">
+      <a href="/">← Main Site</a>
+      <a href="/auth/login">Sign In</a>
+      <a href="/login">UID Panel</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+const navbar = document.getElementById('navbar');
+window.addEventListener('scroll', () => navbar?.classList.toggle('scrolled', window.scrollY > 40));
+document.querySelectorAll('a[href^="#"]').forEach(a => {
+  a.addEventListener('click', e => {
+    const t = document.querySelector(a.getAttribute('href'));
+    if (t) { e.preventDefault(); t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  });
+});
+(async () => {
+  try {
+    const r = await fetch('/api/auth-platform/me');
+    const d = await r.json();
+    if (d.success) {
+      document.getElementById('nav-login-btn').style.display = 'none';
+      document.getElementById('nav-dash-btn').style.display = '';
+    }
+  } catch(_) {}
+  try {
+    const r = await fetch('/api/site/config');
+    const d = await r.json();
+    if (d.notice_active && d.notice) {
+      document.getElementById('notice-text').textContent = d.notice;
+      document.getElementById('notice-bar').classList.remove('hidden');
+    }
+  } catch(_) {}
+})();
+</script>
+<script>
+/* Elite-style cursor tilt for the hero dashboard mockup */
+(() => {
+  const card = document.querySelector('.ah-mockup');
+  if (!card || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const MAX = 32;
+  let px = 0, py = 0;
+  const render = () => {
+    card.style.transform =
+      `perspective(900px) rotateX(${(-py * MAX).toFixed(2)}deg) rotateY(${(px * MAX).toFixed(2)}deg) scale(1.035)`;
+  };
+  card.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') return;
+    const r = card.getBoundingClientRect();
+    px = (e.clientX - r.left) / r.width - 0.5;
+    py = (e.clientY - r.top) / r.height - 0.5;
+    card.classList.add('tilting');
+    card.style.setProperty('--mx', `${(e.clientX - r.left).toFixed(0)}px`);
+    card.style.setProperty('--my', `${(e.clientY - r.top).toFixed(0)}px`);
+    render();
+  });
+  card.addEventListener('pointerleave', () => {
+    card.classList.remove('tilting');
+    card.style.transform = '';
+    card.style.removeProperty('--mx');
+    card.style.removeProperty('--my');
+  });
+})();
+</script>
+</body>
+</html>

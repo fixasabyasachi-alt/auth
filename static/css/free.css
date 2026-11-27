@@ -1,0 +1,81 @@
+body.free-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  overflow: auto;
+}
+
+.free-wrap {
+  width: 100%;
+  max-width: 420px;
+  padding: 24px;
+}
+
+.free-card {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 32px 28px;
+  text-align: center;
+  animation: fadeUp 0.4s ease both;
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(10px);
+}
+
+.free-logo {
+  margin: 0 auto 16px;
+}
+
+.free-card h1 {
+  font-size: 22px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.free-sub {
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 24px;
+  line-height: 1.5;
+}
+
+.claim-form {
+  text-align: left;
+}
+
+.free-submit {
+  width: 100%;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+.claim-error {
+  display: none;
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  text-align: left;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  color: var(--red);
+}
+
+.claim-error.visible {
+  display: block;
+}
+
+.claim-success {
+  margin-top: 16px;
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  background: rgba(34, 197, 94, 0.1);
+  border: 1px solid rgba(34, 197, 94, 0.25);
+  color: var(--green);
+}
+
+.claim-success.hidden {
+  display: none;
+}

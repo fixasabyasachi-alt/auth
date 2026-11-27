@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>ELITE AUTH — Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}?v=6.0"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/auth-platform.css') }}?v=21.0"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/lighting.css') }}?v=1.0"/>
+<script>
+  window.ELITE_SERVER_URL = {{ server_base_url | tojson | safe }};
+  window.INITIAL_USER = {{ user | tojson | safe if user else 'null' }};
+  window.INITIAL_APPS = {{ apps | tojson | safe if apps else '[]' }};
+  // Apply saved theme immediately (default to cyber/pure black purple)
+  (function() {
+    const t = localStorage.getItem('ap-theme') || 'cyberpunk';
+    document.documentElement.className = 'theme-' + t;
+  })();
+</script>
+<style>
+  /* Local overrides and custom utilities for auth panel */
+  .ap-sb-theme-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    margin-top: 10px;
+    padding: 8px 12px;
+    background: var(--ap-bg3);
+    border: 1px solid var(--ap-border);
+    border-radius: 8px;
+    color: var(--ap-text);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .ap-sb-theme-btn:hover {
+    background: var(--ap-bg2);
+    border-color: var(--ap-border2);
+  }
+  
+  /* Collapsed sidebar transition styles */
+  .ap-sb {
+    transition: width 0.2s ease, min-width 0.2s ease;
+  }
+  .ap-sb.collapsed {
+    width: 60px;
+    min-width: 60px;
+  }
+  .ap-sb.collapsed .ap-sb-logo-name,
+  .ap-sb.collapsed .ap-sb-logo-ver,
+  .ap-sb.collapsed .ap-sb-app-selector,
+  .ap-sb.collapsed .ap-sb-collapse span,
+  .ap-sb.collapsed .ap-nav-label,
+  .ap-sb.collapsed .ap-nav-item span,
+  .ap-sb.collapsed .ap-user-row,
+  .ap-sb.collapsed #ap-theme-label {
+    display: none !important;
+  }
+  .ap-sb.collapsed .ap-nav-item {
+    justify-content: center;
+    padding: 10px;
+    border-left: none;
+  }
+  .ap-sb.collapsed .ap-sb-logo {
+    justify-content: center;
+    padding: 12px 0;
+  }
+  .ap-sb.collapsed .ap-sb-collapse {
+    justify-content: center;
+  }
+  .ap-sb.collapsed .ap-user-row {
+    padding: 4px;
+    justify-content: center;
+  }
+</style>
+</head>
+<body>
+<div class="ap-shell">
+
+  <!-- SIDEBAR -->
+  <aside class="ap-sb" id="ap-sb">
+    <div class="ap-sb-logo" style="border-bottom:none; height:auto; padding-top:20px; padding-bottom:10px;">
+      <div class="ap-sb-logo-icon" style="background:transparent; border:none; width:auto; height:38px; min-width:38px; padding:0; display:flex; align-items:center; justify-content:center;">
+        <img src="{{ url_for('static', filename='img/logo-violet.png') }}?v=6.0" alt="ELITE" style="width:auto; height:34px; max-width:100px; object-fit:contain; filter:drop-shadow(0 0 12px rgba(168,85,247,0.55));"/>
+      </div>
+      <div>
+        <div class="ap-sb-logo-name" style="font-size:14px; font-weight:800;">ELITE AUTH</div>
+        <div class="ap-sb-logo-ver">Platform v2.0</div>
+      </div>
+    </div>
+
+    <div class="ap-sb-collapse" onclick="document.getElementById('ap-sb').classList.toggle('collapsed')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+      <span>Collapse</span>
+    </div>
+
+    <!-- Main Navigation -->
+    <div class="ap-nav-section" id="ap-sb-main-nav">
+      <div class="ap-nav-label">Navigation</div>
+      <div class="ap-nav-item active" data-page="applications" id="ap-nav-apps" onclick="apNav('applications',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+        <span>Applications</span>
+      </div>
+      <div class="ap-nav-item" data-page="files" id="ap-nav-files" onclick="apNav('files',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="12" y2="18"/><line x1="15" y1="15" x2="12" y2="18"/></svg>
+        <span>Files</span>
+      </div>
+    </div>
+
+    <!-- Active Application Dynamic Workspace Navigation -->
+    <div class="ap-nav-section" id="ap-sb-app-workspace" style="display:none;">
+      <div class="ap-nav-label" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <span id="ap-sb-app-name" style="color:#c084fc; font-weight:700; max-width:130px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Active App</span>
+        <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:1px 6px; font-size:10px; color:#ef4444;" onclick="apCloseApp()">Exit</button>
+      </div>
+      <div class="ap-nav-item" data-app-tab="overview" onclick="apSwitchAppTab('overview', this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        <span>Overview</span>
+      </div>
+      <div class="ap-nav-item" data-app-tab="users" onclick="apSwitchAppTab('users', this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span>Users</span>
+      </div>
+      <div class="ap-nav-item" data-app-tab="licenses" onclick="apSwitchAppTab('licenses', this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+        <span>Licenses</span>
+      </div>
+      <div class="ap-nav-item" data-app-tab="files" onclick="apSwitchAppTab('files', this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="12" y2="18"/><line x1="15" y1="15" x2="12" y2="18"/></svg>
+        <span>Files</span>
+      </div>
+      <div class="ap-nav-item" data-app-tab="docs" onclick="apSwitchAppTab('docs', this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <span>API &amp; Docs</span>
+      </div>
+
+      <div class="ap-nav-item" data-app-tab="settings" id="ap-sb-nav-settings" onclick="apSwitchAppTab('settings', this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06-.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>App Settings</span>
+      </div>
+    </div>
+
+    <!-- System Navigation -->
+    <div class="ap-nav-section" id="ap-sb-system-nav">
+      <div class="ap-nav-label">System</div>
+      <div class="ap-nav-item" data-page="create-account" id="ap-nav-create-account" style="display:none" onclick="apNav('create-account',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+        <span>Create Account</span>
+      </div>
+      <div class="ap-nav-item" data-page="platform-users" id="ap-nav-pUsers" style="display:none" onclick="apNav('platform-users',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>
+        <span>Platform Users</span>
+      </div>
+      <div class="ap-nav-item" data-page="settings" id="ap-nav-settings" onclick="apNav('settings',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06-.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Account Settings</span>
+      </div>
+      <div class="ap-nav-item" data-page="team" id="ap-nav-team" onclick="apNav('team',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span>Team Access</span>
+      </div>
+      <div class="ap-nav-item" data-page="discord-bot" id="ap-nav-discord-bot" style="display:none" onclick="apNav('discord-bot',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6h-2a6 6 0 0 0-12 0H2a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2a6 6 0 0 0 12 0h2a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2z"/><circle cx="8" cy="12" r="1.5"/><circle cx="16" cy="12" r="1.5"/><line x1="8" y1="2" x2="8" y2="4"/><line x1="16" y1="2" x2="16" y2="4"/></svg>
+        <span>Discord Bot</span>
+      </div>
+      <div class="ap-nav-item" data-page="files" id="ap-nav-files-sys" onclick="apNav('files',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="12" y2="18"/><line x1="15" y1="15" x2="12" y2="18"/></svg>
+        <span>Files &amp; Loaders</span>
+      </div>
+      <div class="ap-nav-item" data-page="sdk" id="ap-nav-sdk" onclick="apNav('sdk',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+        <span>SDKs &amp; Loaders</span>
+      </div>
+    </div>
+    <div class="ap-sb-bottom" style="padding:10px 16px;">
+      <!-- Theme Cycler Button (Simple Dark Theme bottom section) -->
+      <button class="ap-sb-theme-btn" id="ap-theme-btn" onclick="apCycleTheme()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="12" height="12" style="color:var(--ap-blue)"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        <span id="ap-theme-label">Simple Dark Theme</span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <div class="ap-main">
+    {% if session.get('is_impersonating') %}
+    <div id="ap-impersonation-banner" style="background:linear-gradient(90deg, #9333ea, #7c3aed); color:#ffffff; padding:10px 24px; display:flex; align-items:center; justify-content:space-between; font-size:13px; font-weight:600; z-index:9999; border-bottom:1px solid rgba(255,255,255,0.2); box-shadow:0 4px 15px rgba(0,0,0,0.35);">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span style="font-size:16px;">🔑</span>
+        <span>Isolated Client Mode: Logged in as <strong>{{ session.get('username') }}</strong>. Applications &amp; data are completely isolated from Admin.</span>
+      </div>
+      <a href="/api/auth/impersonate/revert" style="background:#ffffff; color:#6b21a8; padding:5px 14px; border-radius:6px; font-weight:800; text-decoration:none; font-size:12px; box-shadow:0 2px 6px rgba(0,0,0,0.2); transition:all 0.2s;">
+        🔙 Return to Superadmin Panel
+      </a>
+    </div>
+    {% endif %}
+    <header class="ap-topbar">
+      <div class="ap-topbar-left">
+        <button class="ap-menu-btn" onclick="document.getElementById('ap-sb').classList.toggle('open')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <div>
+          <div class="ap-page-title" id="ap-page-title">Dashboard</div>
+          <div class="ap-breadcrumb">
+            <span>ELITE AUTH</span>
+            <span class="ap-bc-sep">›</span>
+            <span id="ap-bc-current">Dashboard</span>
+          </div>
+        </div>
+      </div>
+      
+      <!-- Topbar Search Box -->
+      <div class="ap-search-wrapper" style="margin-left: 20px; width: 240px; max-width: 280px;">
+        <div class="ap-search-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="12" height="12"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </div>
+        <input type="text" class="ap-search-input" id="ap-topbar-search" placeholder="Search applications..." oninput="apSearchApps(this.value)"/>
+      </div>
+
+      <div class="ap-topbar-right">
+
+        <!-- Notice Bell widget -->
+        <button class="ap-menu-btn" style="display:flex; position:relative;" onclick="apToast('You have no unread notifications.', 'info')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span style="position:absolute; top:2px; right:2px; width:6px; height:6px; background:var(--ap-red); border-radius:50%;"></span>
+        </button>
+        <!-- Superadmin / Credits display -->
+        {% if user and user.role == 'superadmin' %}
+        <div style="background:linear-gradient(135deg, rgba(147,51,234,0.25), rgba(124,58,237,0.18)); border:1px solid rgba(168,85,247,0.45); border-radius:10px; padding:6px 14px; display:flex; align-items:center; gap:7px; box-shadow:0 0 15px rgba(147,51,234,0.25);">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#c084fc" stroke-width="2.2" width="13" height="13"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+          <span style="font-size:12px; font-weight:800; color:#c084fc; letter-spacing:0.8px;">SUPERADMIN</span>
+        </div>
+        {% else %}
+        <div class="ap-credits-chip" id="ap-credits-chip-wrap" onclick="apNav('settings', document.getElementById('ap-nav-settings'))" style="cursor:pointer; display:flex; align-items:center; gap:6px;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="11" height="11"><circle cx="12" cy="12" r="10"/><path d="M12 8v4l3 3"/></svg>
+          <span id="ap-credits-val">{{ user.credits if user else 0 }}</span> credits
+        </div>
+        {% endif %}
+        
+        <!-- Initials Avatar Dropdown -->
+        <div class="ap-profile-dropdown-wrapper">
+          <div class="ap-profile-avatar" id="ap-topbar-avatar" onclick="document.getElementById('ap-profile-menu').classList.toggle('open')">{{ user.username[0]|upper if user else '?' }}</div>
+          <div class="ap-profile-menu" id="ap-profile-menu">
+            <div class="ap-profile-menu-item" style="font-weight:700; color:var(--ap-text); cursor:default; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" id="ap-menu-username">{{ user.display_name if user else 'Developer' }}</div>
+            <div class="ap-profile-menu-sep"></div>
+            <div class="ap-profile-menu-item" onclick="apNav('settings', document.getElementById('ap-nav-settings')); document.getElementById('ap-profile-menu').classList.remove('open')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              Settings
+            </div>
+            {% if not user or user.role != 'superadmin' %}
+            <div class="ap-profile-menu-item" onclick="apOpenUpgradeModal(); document.getElementById('ap-profile-menu').classList.remove('open')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+              Upgrade Plan
+            </div>
+            {% endif %}
+            <div class="ap-profile-menu-sep"></div>
+            <div class="ap-profile-menu-item" style="color:var(--ap-red)" onclick="apLogout()">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+              Sign Out
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="ap-content" id="ap-content">
+      <div class="ap-loading"><div class="ap-spinner"></div></div>
+    </main>
+
+    <!-- SynDex Bottom Watermark -->
+    <footer class="ap-watermark-footer" style="padding:14px 24px 20px; text-align:center; font-size:11.5px; color:#64748b; letter-spacing:0.4px; opacity:0.85; border-top:1px solid rgba(255,255,255,0.04); margin-top:auto; white-space:nowrap;">
+      Powered By <span style="font-weight:700; color:#ef4444;">ELITE</span> | Developed By <span style="font-weight:600; color:#94a3b8;">Dhruv-X Elite</span>
+    </footer>
+  </div>
+</div>
+
+<div id="ap-toasts"></div>
+<div class="mouse-spotlight" id="mouse-spotlight"></div>
+<canvas id="mouse-glow-canvas"></canvas>
+
+<script src="{{ url_for('static', filename='js/auth-platform.js') }}?v=37.0"></script>
+<script>
+  // Close topbar profile menu if clicking outside
+  document.addEventListener('click', function(e) {
+    const wrapper = document.querySelector('.ap-profile-dropdown-wrapper');
+    const menu = document.getElementById('ap-profile-menu');
+    if (wrapper && menu && !wrapper.contains(e.target)) {
+      menu.classList.remove('open');
+    }
+  });
+
+  // ── Delicate & Subtle Cursor Follower (No Center Dot) ──
+  (function() {
+    const spotlight = document.getElementById('mouse-spotlight');
+    const canvas = document.getElementById('mouse-glow-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    let width = canvas.width = window.innerWidth;
+    let height = canvas.height = window.innerHeight;
+
+    window.addEventListener('resize', () => {
+      width = canvas.width = window.innerWidth;
+      height = canvas.height = window.innerHeight;
+    });
+
+    // Smooth cursor follower ring (absolutely NO dot at mouse pointer)
+    let mouseX = -100, mouseY = -100;
+    let ringX = -100, ringY = -100;
+    let isMoving = false;
+    let idleTimer = null;
+
+    window.addEventListener('mousemove', (e) => {
+      mouseX = e.clientX;
+      mouseY = e.clientY;
+      isMoving = true;
+
+      if (spotlight) {
+        spotlight.style.left = mouseX + 'px';
+        spotlight.style.top = mouseY + 'px';
+      }
+
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => { isMoving = false; }, 250);
+    });
+
+    function render() {
+      ctx.clearRect(0, 0, width, height);
+
+      // Smooth soft lagging ring (very delicate, no dot inside)
+      ringX += (mouseX - ringX) * 0.18;
+      ringY += (mouseY - ringY) * 0.18;
+
+      if (mouseX > 0 && mouseY > 0 && isMoving) {
+        ctx.save();
+        ctx.shadowBlur = 6;
+        ctx.shadowColor = 'rgba(168, 85, 247, 0.35)';
+        ctx.strokeStyle = 'rgba(192, 132, 252, 0.35)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(ringX, ringY, 11, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      requestAnimationFrame(render);
+    }
+    render();
+  })();
+</script>
+</body>
+</html>

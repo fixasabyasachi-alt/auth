@@ -1,0 +1,194 @@
+"""
+MongoDB persistence for the auth database.
+
+The app keeps using SQLite for fast local queries; this service keeps a
+consistent snapshot of the whole database in MongoDB GridFS on the primary
+cluster and mirrors it to the backup clusters. On startup, if the local
+database is missing (fresh Render instance), the newest snapshot is restored.
+
+This makes MongoDB the durable data store without rewriting every SQL query.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import sqlite3
+import tempfile
+import threading
+from datetime import datetime, timezone
+from typing import Optional
+
+from config import MONGODB_URIS, MONGODB_DB_NAME, AUTH_DB_PATH
+
+log = logging.getLogger("elite.mongo_persist")
+
+BUCKET = "db_snapshots"
+SNAPSHOT_NAME = "syndex_auth.sqlite3"
+KEEP_VERSIONS = 3
+
+_state = {
+    "ok": False,
+    "last_sync": None,
+    "last_error": "",
+    "restored": False,
+    "uri_count": len(MONGODB_URIS),
+}
+_stop = threading.Event()
+_thread: Optional[threading.Thread] = None
+_lock = threading.Lock()
+
+
+def _client(uri: str):
+    from pymongo import MongoClient
+    return MongoClient(uri, serverSelectionTimeoutMS=8000, connectTimeoutMS=8000)
+
+
+def _bucket(client):
+    from gridfs import GridFS
+    return GridFS(client[MONGODB_DB_NAME], collection=BUCKET)
+
+
+def _db_path() -> str:
+    return os.path.abspath(AUTH_DB_PATH)
+
+
+def restore_if_missing() -> bool:
+    """Restore the latest snapshot when the local DB does not exist yet."""
+    path = _db_path()
+    if os.path.isfile(path) and os.path.getsize(path) > 0:
+        return False
+    if not MONGODB_URIS:
+        return False
+
+    for uri in MONGODB_URIS:
+        try:
+            client = _client(uri)
+            bucket = _bucket(client)
+            found = list(bucket.find({"filename": SNAPSHOT_NAME}).sort("uploadDate", -1).limit(1))
+            if not found:
+                client.close()
+                continue
+            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite3")
+            tmp.close()
+            with open(tmp.name, "wb") as out:
+                out.write(found[0].read())
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            os.replace(tmp.name, path)
+            client.close()
+            _state["restored"] = True
+            _state["ok"] = True
+            _state["last_sync"] = datetime.now(timezone.utc).isoformat()
+            log.info("Restored database snapshot from MongoDB (%s bytes).", os.path.getsize(path))
+            return True
+        except Exception as exc:  # noqa: BLE001
+            _state["last_error"] = str(exc)[:300]
+            log.warning("MongoDB restore failed: %s", exc)
+    return False
+
+
+def _make_consistent_copy() -> str:
+    """Use SQLite's online backup API for a consistent snapshot."""
+    src_path = _db_path()
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite3")
+    tmp.close()
+    src = sqlite3.connect(src_path, timeout=15)
+    dst = sqlite3.connect(tmp.name)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    return tmp.name
+
+
+def _upload_one(uri: str, data: bytes) -> None:
+    client = _client(uri)
+    try:
+        bucket = _bucket(client)
+        bucket.put(
+            data,
+            filename=SNAPSHOT_NAME,
+            metadata={
+                "source": "elite-auth",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "bytes": len(data),
+            },
+        )
+        # keep only the newest N versions
+        old = list(bucket.find({"filename": SNAPSHOT_NAME}).sort("uploadDate", -1).skip(KEEP_VERSIONS))
+        for item in old:
+            try:
+                bucket.delete(item._id)
+            except Exception:  # noqa: BLE001
+                pass
+    finally:
+        client.close()
+
+
+def sync_now() -> dict:
+    """Snapshot the SQLite DB and upload it to primary + mirrors."""
+    if not MONGODB_URIS:
+        _state["ok"] = False
+        _state["last_error"] = "No MongoDB URIs configured"
+        return dict(_state)
+    if not os.path.isfile(_db_path()) or os.path.getsize(_db_path()) == 0:
+        _state["ok"] = False
+        _state["last_error"] = "Local database missing"
+        return dict(_state)
+
+    with _lock:
+        tmp = _make_consistent_copy()
+        try:
+            with open(tmp, "rb") as f:
+                data = f.read()
+            sent = 0
+            last_error = ""
+            for uri in MONGODB_URIS:
+                try:
+                    _upload_one(uri, data)
+                    sent += 1
+                except Exception as exc:  # noqa: BLE001
+                    last_error = str(exc)[:300]
+                    log.warning("MongoDB snapshot upload failed: %s", exc)
+            _state["ok"] = sent > 0
+            _state["last_error"] = "" if _state["ok"] else last_error
+            _state["last_sync"] = datetime.now(timezone.utc).isoformat()
+            if _state["ok"]:
+                log.info("Database snapshot uploaded to %s/%s MongoDB clusters.", sent, len(MONGODB_URIS))
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    return dict(_state)
+
+
+def _loop(interval: int) -> None:
+    # small delay so the app finishes booting first
+    _stop.wait(8)
+    while not _stop.is_set():
+        try:
+            sync_now()
+        except Exception as exc:  # noqa: BLE001
+            _state["last_error"] = str(exc)[:300]
+        _stop.wait(interval)
+
+
+def start_background_sync(interval: int = 20) -> None:
+    global _thread
+    if _thread and _thread.is_alive():
+        return
+    if not MONGODB_URIS:
+        log.info("MongoDB persistence disabled (no URIs).")
+        return
+    _thread = threading.Thread(target=_loop, args=(interval,), daemon=True, name="mongo-db-sync")
+    _thread.start()
+
+
+def stop_background_sync() -> None:
+    _stop.set()
+
+
+def status() -> dict:
+    return dict(_state)

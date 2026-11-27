@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>ELITE AUTH — Website Integration</title>
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}?v=6.0"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700;800&family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/lighting.css') }}?v=1.0"/>
+<style>
+  body{background:#07040d;color:#f1f5f9;font-family:'Outfit',sans-serif;margin:0;}
+  .wrap{max-width:1080px;margin:0 auto;padding:24px 22px 80px;}
+  .nav{display:flex;align-items:center;justify-content:space-between;padding:14px 0;border-bottom:1px solid rgba(168,85,247,.18);margin-bottom:34px;}
+  .nav a{color:#cbd5e1;text-decoration:none;font-size:14px;font-weight:600;margin-left:18px;}
+  .nav a:hover{color:#c084fc;}
+  .brand{display:flex;align-items:center;gap:10px;text-decoration:none;}
+  .brand img{height:34px;width:auto;filter:drop-shadow(0 0 10px rgba(168,85,247,.5));}
+  .brand span{font-family:'Rajdhani',sans-serif;font-size:19px;font-weight:800;letter-spacing:.5px;color:#fff;}
+  .brand em{color:#a855f7;font-style:normal;}
+  .tag{display:inline-flex;padding:6px 16px;border-radius:100px;background:rgba(168,85,247,.14);border:1px solid rgba(168,85,247,.32);color:#c084fc;font-size:11px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;margin-bottom:14px;}
+  h1{font-family:'Rajdhani',sans-serif;font-size:40px;font-weight:800;margin:0 0 10px;letter-spacing:.5px;}
+  .sub{color:#94a3b8;font-size:16px;max-width:680px;margin:0 0 30px;line-height:1.65;}
+  .card{background:linear-gradient(180deg,#131019,#0d0a12);border:1px solid rgba(168,85,247,.22);border-radius:16px;padding:22px 24px;margin-bottom:20px;}
+  .card h2{font-size:18px;font-weight:800;margin:0 0 6px;color:#fff;}
+  .card p{color:#94a3b8;font-size:13.5px;margin:0 0 16px;line-height:1.6;}
+  .urlbox{display:flex;align-items:center;gap:12px;background:#07040d;border:1px solid rgba(168,85,247,.32);border-radius:12px;padding:13px 18px;}
+  .urlbox code{font-family:'JetBrains Mono',monospace;font-size:14.5px;color:#a7f3d0;font-weight:600;word-break:break-all;}
+  .pill{background:rgba(34,197,94,.16);color:#22c55e;border:1px solid rgba(34,197,94,.34);padding:3px 9px;border-radius:6px;font-size:11px;font-weight:800;}
+  table{width:100%;border-collapse:collapse;font-size:13px;}
+  th{text-align:left;color:#8b95a7;font-size:11px;text-transform:uppercase;letter-spacing:.8px;padding:8px 10px;border-bottom:1px solid rgba(255,255,255,.08);}
+  td{padding:10px;border-bottom:1px solid rgba(255,255,255,.05);color:#cbd5e1;vertical-align:top;}
+  td code{font-family:'JetBrains Mono',monospace;font-size:12px;color:#c084fc;background:rgba(168,85,247,.09);border:1px solid rgba(168,85,247,.16);padding:2px 7px;border-radius:6px;}
+  pre{background:#07040d;border:1px solid rgba(168,85,247,.22);border-radius:12px;padding:16px 18px;overflow-x:auto;font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:1.65;color:#a7f3d0;margin:0;}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;}
+  .step{display:flex;gap:12px;align-items:flex-start;margin-bottom:12px;}
+  .step b{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;min-width:24px;border-radius:50%;background:rgba(200,16,46,.18);border:1px solid rgba(200,16,46,.4);color:#ff4d6d;font-size:12px;}
+  .step div{color:#a8b2c2;font-size:13.5px;line-height:1.5;}
+  .step strong{color:#fff;}
+  .cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;}
+  .btn{display:inline-flex;align-items:center;gap:8px;background:linear-gradient(135deg,#c8102e,#8e0b20);color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:11px 22px;border-radius:9px;box-shadow:0 7px 24px rgba(200,16,46,.3);}
+  .btn.ghost{background:transparent;border:1px solid rgba(168,85,247,.4);color:#c084fc;box-shadow:none;}
+  .note{background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.28);border-radius:12px;padding:12px 16px;color:#fbbf24;font-size:12.5px;line-height:1.6;}
+  .note b{color:#fde68a;}
+  @media(max-width:640px){h1{font-size:30px}.wrap{padding:16px 14px 60px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav class="nav">
+    <a href="/" class="brand"><img src="{{ url_for('static', filename='img/logo-violet.png') }}?v=6.0" alt="ELITE"/><span>ELITE <em>AUTH</em></span></a>
+    <div>
+      <a href="/">Home</a>
+      <a href="/docs">Docs</a>
+      <a href="/dashboard">Dashboard</a>
+    </div>
+  </nav>
+
+  <div class="tag">Website Integration</div>
+  <h1>Connect Your Website</h1>
+  <p class="sub">Kisi bhi external website, store ya panel ko is auth server se jodo. Neeche live server URL, endpoints aur copy-paste code hai.</p>
+
+  <div class="card">
+    <h2>1. Live Server URL</h2>
+    <p>Ye wahi base URL hai jo aapki website ke backend ko use karna hai. (Local testing par <code>http://127.0.0.1:2011</code>, production par Render URL.)</p>
+    <div class="urlbox"><span class="pill">BASE</span><code>{{ server_base_url }}/</code></div>
+  </div>
+
+  <div class="card">
+    <h2>2. Endpoints</h2>
+    <p><b>SDK / loader</b> endpoints app credentials (name + ownerId + secret) maangte hain. <b>REST v1</b> endpoints API key (<code>x-api-key</code>) maangte hain.</p>
+    <table>
+      <tr><th>Method</th><th>Endpoint</th><th>Kaam</th><th>Auth</th></tr>
+      <tr><td>POST</td><td><code>/</code></td><td>KeyAuth protocol (init / login / register)</td><td>app secret</td></tr>
+      <tr><td>POST</td><td><code>/api/sdk/user-login</code></td><td>JSON login</td><td>app secret</td></tr>
+      <tr><td>POST</td><td><code>/api/sdk/register</code></td><td>Key se account register</td><td>app secret</td></tr>
+      <tr><td>POST</td><td><code>/api/sdk/heartbeat</code></td><td>Session alive check</td><td>session token</td></tr>
+      <tr><td>POST</td><td><code>/api/v1/keys/generate</code></td><td>Nayi license key banao</td><td>x-api-key</td></tr>
+      <tr><td>POST</td><td><code>/api/v1/keys/verify</code></td><td>Key valid hai ya nahi</td><td>x-api-key</td></tr>
+      <tr><td>POST</td><td><code>/api/v1/users/create</code></td><td>User account banao</td><td>x-api-key</td></tr>
+      <tr><td>POST</td><td><code>/api/v1/users/ban</code> / <code>unban</code></td><td>User ban / unban</td><td>x-api-key</td></tr>
+      <tr><td>GET</td><td><code>/api/v1/overview</code></td><td>Account stats</td><td>x-api-key</td></tr>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>3. Server-side Example (Next.js / Node)</h2>
+    <p>Secret aur API key sirf server par rakho — browser JS mein kabhi nahi.</p>
+<pre>const AUTH = "{{ server_base_url }}";
+
+// 1) Login verify
+const login = await fetch(`${AUTH}/api/sdk/user-login`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    name: "AURA PREMIUM",
+    ownerId: "3SZAPCN9MV",
+    secret: process.env.ELITE_APP_SECRET,
+    username, password,
+    hwid: deviceId
+  })
+}).then(r => r.json());
+
+// 2) Purchase ke baad key generate
+const keyRes = await fetch(`${AUTH}/api/v1/keys/generate`, {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "x-api-key": process.env.ELITE_API_KEY
+  },
+  body: JSON.stringify({ days: 30, count: 1, notes: "Website order" })
+}).then(r => r.json());</pre>
+  </div>
+
+  <div class="card">
+    <h2>4. Connect karne ke steps</h2>
+    <div class="step"><b>1</b><div><strong>Dashboard</strong> → Application banao (AURA PREMIUM) aur <strong>API Key</strong> generate karo.</div></div>
+    <div class="step"><b>2</b><div>Website ke <strong>backend env</strong> mein daalo: <code>AUTH_BASE_URL</code>, <code>ELITE_API_KEY</code>, <code>ELITE_APP_SECRET</code>.</div></div>
+    <div class="step"><b>3</b><div>Website ke backend se upar wale endpoints call karo (login, register, key generate).</div></div>
+    <div class="step"><b>4</b><div>Purchase success par key generate karke user ko account/key do.</div></div>
+    <div class="step"><b>5</b><div>CORS mein website domain add karo (abhi <code>elitereselling.online</code> already allowed hai).</div></div>
+    <div class="note" style="margin-top:14px"><b>Important:</b> API key / app secret frontend mein mat daalo. Sirf server-side use karo. HTTP ke bajaye hamesha HTTPS use karo.</div>
+  </div>
+
+  <div class="cta">
+    <a href="/dashboard" class="btn">Open Dashboard →</a>
+    <a href="/docs" class="btn ghost">API & SDK Docs</a>
+  </div>
+</div>
+</body>
+</html>

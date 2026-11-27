@@ -1,0 +1,460 @@
+﻿#!/usr/bin/env python3
+"""
+SynDex Auth Platform - Standalone Server & KeyAuth-Compatible Licensing API
+"""
+
+import os
+import secrets
+from datetime import datetime, timedelta
+from flask import Flask, jsonify, redirect, render_template, request, send_file, session, url_for
+from werkzeug.serving import WSGIRequestHandler
+
+from config import (
+    SECRET_KEY, SESSION_COOKIE_HTTPONLY, SESSION_COOKIE_SAMESITE,
+    SESSION_COOKIE_SECURE, HOST, PORT, UPLOAD_FOLDER, CORS_ORIGINS
+)
+from database import db
+from services import webhook_service
+from routes import register_blueprints
+
+
+def _emit_hook(app_row, event, cred=None, *, username="", hwid="", expiry="", extra=""):
+    """Send a per-application webhook log for auth events."""
+    try:
+        cred = cred or {}
+        webhook_service.dispatch(
+            int(app_row["id"]), event,
+            app_name=app_row.get("name", ""),
+            username=username or cred.get("username", ""),
+            hwid=hwid or cred.get("hwid", ""),
+            expiry=expiry or cred.get("expires_at", ""),
+            extra=extra,
+        )
+    except Exception:
+        pass
+
+
+def create_app():
+    app = Flask(__name__)
+    app.secret_key = SECRET_KEY
+    app.config["SESSION_COOKIE_HTTPONLY"] = SESSION_COOKIE_HTTPONLY
+    app.config["SESSION_COOKIE_SAMESITE"] = SESSION_COOKIE_SAMESITE
+    app.config["SESSION_COOKIE_SECURE"] = SESSION_COOKIE_SECURE
+    app.config["SESSION_COOKIE_NAME"] = "elite_session"
+    app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
+    app.config["SESSION_REFRESH_EACH_REQUEST"] = True
+    app.config["TEMPLATES_AUTO_RELOAD"] = True
+    app.jinja_env.auto_reload = True
+    app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
+    app.config["MAX_CONTENT_LENGTH"] = 250 * 1024 * 1024
+
+    # Register all modular routes
+    register_blueprints(app)
+
+    @app.after_request
+    def add_headers(response):
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=(), payment=()"
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' https://fonts.gstatic.com data:; "
+            "img-src 'self' data: https:; "
+            "connect-src 'self' https:; "
+            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+        )
+        if request.is_secure or request.headers.get("X-Forwarded-Proto", "").lower() == "https":
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        origin = request.headers.get("Origin", "")
+        if origin and origin in CORS_ORIGINS:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            if origin.rstrip("/") == request.host_url.rstrip("/"):
+                response.headers["Access-Control-Allow-Credentials"] = "true"
+            response.headers["Vary"] = "Origin"
+            response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Requested-With"
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+        return response
+
+    @app.before_request
+    def security_guard():
+        if request.method == "OPTIONS":
+            return ("", 204)
+
+        from services import security
+
+        if not security.origin_allowed():
+            return jsonify({"success": False, "message": "Origin not allowed"}), 403
+
+        allowed, retry_after = security.check_rate(request.path, security.client_ip())
+        if not allowed:
+            return security.rate_limit_response(retry_after)
+
+        session.permanent = True
+        return None
+
+    @app.errorhandler(500)
+    def internal_error(_error):
+        if request.path.startswith("/api/") or request.method == "POST":
+            return jsonify({"success": False, "message": "Internal server error"}), 500
+        return "Internal Server Error", 500
+
+    @app.errorhandler(Exception)
+    def unhandled_error(_error):
+        from werkzeug.exceptions import HTTPException
+        if isinstance(_error, HTTPException):
+            return _error
+        if request.path.startswith("/api/") or request.method == "POST":
+            return jsonify({"success": False, "message": "Internal server error"}), 500
+        return "Internal Server Error", 500
+
+    # â”€â”€ KeyAuth-compatible Client API at POST / â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    @app.route("/", methods=["POST"])
+    def keyauth_compat():
+        """KeyAuth-compatible client authentication endpoint for game cheat loaders & software."""
+        form = request.form
+        typ = (form.get("type") or "").strip().lower()
+        name = (form.get("name") or "").strip()
+        ownerid = (form.get("ownerid") or "").strip()
+        secret = (form.get("secret") or "").strip()
+
+        def resp(success, message="", sessionid="", info=None, appinfo=None, ownerid_val=""):
+            out = {
+                "success": success,
+                "ownerid": ownerid_val or ownerid,
+                "message": message,
+                "sessionid": sessionid,
+            }
+            if info is not None:
+                out["info"] = info
+            if appinfo is not None:
+                out["appinfo"] = appinfo
+            return jsonify(out)
+
+        app_row = db.find_app_by_ownerid_and_name(ownerid, name) if name and ownerid else None
+        if not app_row:
+            return "Syndex_Invalid"
+
+        # Verify application secret if set
+        app_secret = (app_row.get("secret") or "").strip()
+        if secret and app_secret and secret != app_secret:
+            return resp(False, message="Invalid application secret")
+
+        # â”€â”€ 1. Init / Handshake
+        if typ == "init":
+            ver = (form.get("ver") or "").strip()
+            app_ver = (app_row.get("version") or "").strip()
+            if app_ver and ver and app_ver != ver:
+                return resp(False, message=f"Invalid version. Current: {app_ver}")
+
+            with db.get_conn() as conn:
+                num_users = conn.execute(
+                    "SELECT COUNT(*) AS c FROM auth_credentials WHERE application_id=?",
+                    (app_row["id"],)
+                ).fetchone()["c"]
+                num_keys = conn.execute(
+                    "SELECT COUNT(*) AS c FROM license_keys WHERE owner_user_id=?",
+                    (app_row["owner_user_id"],)
+                ).fetchone()["c"]
+
+            appinfo = {
+                "numUsers": str(num_users),
+                "numOnlineUsers": "0",
+                "numKeys": str(num_keys),
+                "version": app_row.get("version") or "1.0.0",
+                "customerPanel": "",
+                "downloadLink": "",
+            }
+            return resp(True, message="Initialized", sessionid=secrets.token_urlsafe(24), appinfo=appinfo)
+
+        # â”€â”€ 2. Password Reset / Forgot
+        if typ == "forgot":
+            username = (form.get("username") or "").strip()
+            with db.get_conn() as conn:
+                cred = conn.execute(
+                    "SELECT * FROM auth_credentials WHERE application_id=? AND username=?",
+                    (app_row["id"], username)
+                ).fetchone()
+            if cred:
+                return resp(True, message="Password reset link sent to your email")
+            return resp(False, message="Username not found")
+
+        # â”€â”€ 3. Login
+        if typ == "login":
+            username = (form.get("username") or "").strip()
+            password = (form.get("pass") or form.get("password") or "").strip()
+            token = (form.get("token") or "").strip()
+            hwid = (form.get("hwid") or "").strip()
+
+            if token:
+                with db.get_conn() as conn:
+                    cred = conn.execute(
+                        "SELECT * FROM auth_credentials WHERE application_id=? AND username=?",
+                        (app_row["id"], username)
+                    ).fetchone()
+            else:
+                cred = db.get_credential_by_login(app_row["id"], username, password)
+
+            if not cred:
+                return resp(False, message="Invalid username, password or token")
+            if not int(cred.get("active") or 0):
+                return resp(False, message="Account paused")
+            if cred.get("banned"):
+                return resp(False, message="Account banned")
+            if db.is_expired(cred.get("expires_at")):
+                return resp(False, message="Account expired")
+
+            stored_hwid = (cred.get("hwid") or "none").strip()
+            if stored_hwid in ("none", "single") and hwid:
+                db.update_credential_hwid(cred["id"], hwid)
+                cred["hwid"] = hwid
+            elif stored_hwid not in ("none", "multi", "unlocked", "single", "") and hwid and stored_hwid != hwid:
+                return resp(False, message="HWID mismatch")
+
+            exp_dt = None
+            for fmt in ("%d/%m/%Y", "%d/%m/%Y, %H:%M"):
+                try:
+                    exp_dt = datetime.strptime(cred["expires_at"], fmt)
+                    break
+                except Exception:
+                    pass
+            days_left = max(0, (exp_dt - datetime.utcnow()).days) if exp_dt else 0
+
+            info = {
+                "username": cred["username"],
+                "ip": request.remote_addr or "",
+                "hwid": hwid or cred.get("hwid") or "",
+                "createdate": cred["created_at"],
+                "lastlogin": db.ts_display(),
+                "subscriptions": [
+                    {
+                        "subscription": "default",
+                        "expiry": str(int(exp_dt.timestamp())) if exp_dt else "0",
+                        "timeleft": str(days_left)
+                    }
+                ],
+            }
+            _emit_hook(app_row, "login", cred, hwid=info["hwid"])
+            return resp(True, message="Login successful", info=info)
+
+        # â”€â”€ 4. Key-based Registration
+        if typ == "register":
+            username = (form.get("username") or "").strip()
+            password = (form.get("pass") or form.get("password") or "").strip()
+            key_value = (form.get("key") or "").strip()
+            hwid = (form.get("hwid") or "none").strip() or "none"
+
+            if not username or not password or not key_value:
+                return resp(False, message="username, password and key required")
+
+            if db.get_credential_by_username(app_row["id"], username):
+                return resp(False, message="Username already exists")
+
+            key = db.get_license_key_by_value(key_value, app_row["owner_user_id"])
+            if not key:
+                return resp(False, message="Invalid license key")
+            if int(key.get("used") or 0):
+                return resp(False, message="License key already used")
+            if db.is_expired(key.get("expires_at")):
+                return resp(False, message="License key expired")
+
+            owner = db.get_platform_user_by_id(app_row["owner_user_id"])
+            if owner and owner["role"] != "superadmin":
+                if owner["credits"] < 1:
+                    return resp(False, message="Application developer has insufficient credits")
+
+            days = int(key.get("days") or 30)
+            cred_id = db.create_auth_credential(
+                owner_user_id=app_row["owner_user_id"],
+                application_id=app_row["id"],
+                username=username,
+                password=password,
+                days=days,
+                hwid=hwid,
+                notes="Registered with license key",
+            )
+            db.mark_key_used(key["id"], username)
+
+            if owner and owner["role"] != "superadmin":
+                db.update_credits(owner["id"], owner["credits"] - 1)
+
+            info = {
+                "username": username,
+                "ip": request.remote_addr or "",
+                "hwid": hwid,
+                "createdate": db.ts_display(),
+                "lastlogin": db.ts_display(),
+                "subscriptions": [
+                    {
+                        "subscription": "default",
+                        "expiry": "0",
+                        "timeleft": str(days)
+                    }
+                ],
+            }
+            _emit_hook(app_row, "register", None, username=username, hwid=hwid,
+                       expiry=db.add_days(days), extra="Registered with license key")
+            return resp(True, message="Registration successful", info=info)
+
+        # â”€â”€ 5. Direct License Key Login
+        if typ == "license":
+            key_value = (form.get("key") or "").strip()
+            hwid = (form.get("hwid") or "").strip()
+
+            if not key_value:
+                return resp(False, message="License key required")
+
+            key = db.get_license_key_by_value(key_value, app_row["owner_user_id"])
+            if not key:
+                return resp(False, message="Invalid license key")
+            if db.is_expired(key.get("expires_at")):
+                return resp(False, message="License key expired")
+
+            activated = False
+            cred = db.get_credential_by_username(app_row["id"], key_value)
+            if not cred:
+                owner = db.get_platform_user_by_id(app_row["owner_user_id"])
+                if owner and owner["role"] != "superadmin" and owner["credits"] < 1:
+                    return resp(False, message="Application developer has insufficient credits")
+
+                days = int(key.get("days") or 30)
+                cred_id = db.create_auth_credential(
+                    owner_user_id=app_row["owner_user_id"],
+                    application_id=app_row["id"],
+                    username=key_value,
+                    password=key_value,
+                    days=days,
+                    hwid=hwid or "none",
+                    notes="Activated by License Key",
+                )
+                db.mark_key_used(key["id"], key_value)
+                if owner and owner["role"] != "superadmin":
+                    db.update_credits(owner["id"], owner["credits"] - 1)
+                cred = db.get_credential_by_username(app_row["id"], key_value)
+                activated = True
+            else:
+                if not int(cred.get("active") or 0):
+                    return resp(False, message="Account paused")
+                if cred.get("banned"):
+                    return resp(False, message="Account banned")
+                if db.is_expired(cred.get("expires_at")):
+                    return resp(False, message="Account expired")
+
+                stored_hwid = (cred.get("hwid") or "none").strip()
+                if stored_hwid in ("none", "single") and hwid:
+                    db.update_credential_hwid(cred["id"], hwid)
+                    cred["hwid"] = hwid
+                elif stored_hwid not in ("none", "multi", "unlocked", "single", "") and hwid and stored_hwid != hwid:
+                    return resp(False, message="HWID mismatch")
+
+            exp_dt = None
+            for fmt in ("%d/%m/%Y", "%d/%m/%Y, %H:%M"):
+                try:
+                    exp_dt = datetime.strptime(cred["expires_at"], fmt)
+                    break
+                except Exception:
+                    pass
+            days_left = max(0, (exp_dt - datetime.utcnow()).days) if exp_dt else 0
+
+            info = {
+                "username": cred["username"],
+                "ip": request.remote_addr or "",
+                "hwid": hwid or cred.get("hwid") or "",
+                "createdate": cred.get("created_at", db.ts_display()),
+                "lastlogin": db.ts_display(),
+                "subscriptions": [
+                    {
+                        "subscription": "default",
+                        "expiry": str(int(exp_dt.timestamp())) if exp_dt else "0",
+                        "timeleft": str(days_left)
+                    }
+                ],
+            }
+            _emit_hook(app_row, "login", cred, hwid=info["hwid"])
+            if activated:
+                _emit_hook(app_row, "keyuse", cred, hwid=info["hwid"],
+                           extra=f"License key {key_value} activated")
+            return resp(True, message="License login successful", info=info)
+
+        # â”€â”€ 6. Logout
+        if typ == "logout":
+            return resp(True, message="Logged out")
+
+        # â”€â”€ 7. File Download (KeyAuth standard)
+        if typ == "file":
+            fileid = (form.get("fileid") or "").strip()
+            file_row = db.get_app_file_by_file_id(fileid)
+            if not file_row:
+                return resp(False, message="File not found")
+            disk_path = os.path.join(UPLOAD_FOLDER, file_row["stored_filename"])
+            if not os.path.isfile(disk_path):
+                return resp(False, message="File not found on storage")
+            try:
+                db.increment_file_downloads(fileid)
+            except Exception:
+                pass
+            return send_file(
+                disk_path,
+                as_attachment=True,
+                download_name=file_row["filename"],
+                mimetype="application/octet-stream",
+            )
+
+        return resp(False, message="Invalid request type")
+
+    # â”€â”€ Database & Superadmin Initialization â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    with app.app_context():
+        try:
+            from services import mongo_persistence
+            if mongo_persistence.restore_if_missing():
+                print("[MongoDB] Database snapshot restored.")
+        except Exception as e:
+            print(f"[Warning] MongoDB restore skipped: {e}")
+
+        try:
+            db.init_db()
+        except Exception as e:
+            print(f"[Warning] Database initialization error: {e}")
+
+        try:
+            from services import mongo_persistence
+            mongo_persistence.start_background_sync()
+        except Exception as e:
+            print(f"[Warning] MongoDB sync disabled: {e}")
+
+        try:
+            # Auto-start Discord bot if enabled
+            from services import discord_bot_service
+            with db.get_conn() as conn:
+                superadmin = conn.execute("SELECT id FROM platform_users WHERE role='superadmin' LIMIT 1").fetchone()
+                if superadmin:
+                    conf = db.get_discord_bot_config(superadmin["id"])
+                    if conf.get("is_enabled") and conf.get("bot_token"):
+                        discord_bot_service.start_bot(superadmin["id"])
+        except Exception as e:
+            print(f"[Warning] Discord bot auto-start: {e}")
+
+    return app
+
+
+app = create_app()
+
+
+class _EliteRequestHandler(WSGIRequestHandler):
+    server_version = "ELITE"
+    sys_version = ""
+
+
+if __name__ == "__main__":
+    print("=" * 60)
+    print("  ELITE Auth Platform - Standalone Server")
+    print(f"  Web Dashboard: http://127.0.0.1:{PORT}")
+    print(f"  KeyAuth API Endpoint: http://127.0.0.1:{PORT}/")
+    print("=" * 60)
+    app.run(host=HOST, port=PORT, debug=False, threaded=True, request_handler=_EliteRequestHandler)

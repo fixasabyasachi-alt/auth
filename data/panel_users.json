@@ -1,0 +1,20 @@
+{
+  "SYNDEX": {
+    "password_hash": "scrypt:32768:8:1$cV3Fgvnv1Xp1y5fr$21bf52e2927246859ed6660ecc7307af71cc3f8897e362f370496e5750d7dd0975d4b1ccf03c841e50998cc4276456f46a1d5f5fc0d5ddf2d26c0f4c97957fde",
+    "display_name": "SYNDEX",
+    "role": "super_admin",
+    "limit": 999
+  },
+  "nirob": {
+    "password_hash": "scrypt:32768:8:1$sPN1TMcQzcEPfY2F$ea2f332820c22749d1e13ed01d67907d9fcf38aafa28529433d4dcd335b1255c40073714b887ea066714ef15358bce0a1527623dda0aad13a8929a848a2518ce",
+    "display_name": "Nirob [ Modaretor ]",
+    "role": "admin",
+    "limit": 10
+  },
+  "asmid": {
+    "password_hash": "scrypt:32768:8:1$axBQhgOY5vAg3sXB$9d0bb2154974f974c4ded5f9c2dd7eb3123a1173fe571c9bda5515327b3fd5dd31c4bb70f3eeb9e4bf09efc3418d9dbda9c532c5352bffb6b9f8ab8a0720769b",
+    "display_name": "asmid",
+    "role": "user",
+    "limit": 50
+  }
+}
