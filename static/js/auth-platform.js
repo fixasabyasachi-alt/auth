@@ -4908,13 +4908,13 @@ async function apPlatformUsers() {
                   <div style="display:inline-flex; align-items:center; gap:6px;">
                     ${isRoot ? `
                       <span class="ap-badge ap-badge-purple" style="font-size:11px; padding:4px 10px; font-weight:800; border:1px solid rgba(168,85,247,0.4);">🛡️ Protected Root</span>
-                      <button class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apOpenPUModal(${u.id},'${apAttr(u.username)}','${apAttr(u.email||'')}','${apAttr(u.role)}','${apAttr(u.plan||'Enterprise')}',${u.credits},'${apAttr(u.display_name||'')}')">Edit</button>
+                      <button class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apOpenPUModal(${u.id},'${apAttr(u.username)}','${apAttr(u.email||'')}','${apAttr(u.role)}','${apAttr(u.plan||'Enterprise')}',${u.credits},'${apAttr(u.display_name||'')}','${apAttr(u.assigned_app_ids||'all')}')">Edit</button>
                     ` : `
                       <button class="ap-btn ap-btn-primary ap-btn-sm" style="background:linear-gradient(135deg,#9333ea,#7c3aed); border:none; padding:4px 10px; font-size:11.5px; display:flex; align-items:center; gap:5px;" onclick="apImpersonateUser(${u.id}, '${apAttr(u.username)}')">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg>
                         Login as User
                       </button>
-                      <button class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apOpenPUModal(${u.id},'${apAttr(u.username)}','${apAttr(u.email||'')}','${apAttr(u.role)}','${apAttr(u.plan||'Free')}',${u.credits},'${apAttr(u.display_name||'')}')">Edit</button>
+                      <button class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apOpenPUModal(${u.id},'${apAttr(u.username)}','${apAttr(u.email||'')}','${apAttr(u.role)}','${apAttr(u.plan||'Free')}',${u.credits},'${apAttr(u.display_name||'')}','${apAttr(u.assigned_app_ids||'all')}')">Edit</button>
                       <button class="ap-btn ap-btn-danger ap-btn-sm" onclick="apDelPU(${u.id}, '${apAttr(u.username)}')">Delete</button>
                     `}
                   </div>
@@ -5047,6 +5047,18 @@ function apEnsurePUModal() {
           <input id="ap-pu-credits" type="number" value="9999" min="0"/>
         </div>
       </div>
+      <div class="ap-field" style="margin-top:12px; margin-bottom:12px;">
+        <label style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <span style="font-weight:700;">Application Access</span>
+          <span style="font-size:11px; color:#c084fc;">Konsi application ka access dena hai</span>
+        </label>
+        <select id="ap-pu-app-mode" style="width:100%;background:var(--ap-bg3);border:1px solid var(--ap-border);border-radius:8px;padding:10px 13px;color:var(--ap-text); margin-bottom:6px;" onchange="apTogglePUAppCheckboxes(this.value)">
+          <option value="all" selected>All Applications (Full Access to All Apps)</option>
+          <option value="custom">Specific Applications Only</option>
+        </select>
+        <div id="ap-pu-apps-list" style="display:none; margin-top:8px; max-height:130px; overflow-y:auto; background:#07070d; border:1px solid rgba(168,85,247,0.3); border-radius:8px; padding:10px 12px;">
+        </div>
+      </div>
       <input type="hidden" id="ap-pu-role" value="free_user"/>
       <button class="ap-btn ap-btn-primary" style="width:100%; justify-content:center; margin-top:8px; background:linear-gradient(135deg, #9333ea, #7c3aed); border:none;" onclick="apSubmitPU()">
         Save &amp; Create Account
@@ -5056,7 +5068,12 @@ function apEnsurePUModal() {
   document.body.appendChild(m);
 }
 
-function apOpenPUModal(id, user, email, role, plan, credits, display_name) {
+function apTogglePUAppCheckboxes(val) {
+  const el = document.getElementById('ap-pu-apps-list');
+  if (el) el.style.display = val === 'custom' ? 'block' : 'none';
+}
+
+function apOpenPUModal(id, user, email, role, plan, credits, display_name, assigned_app_ids) {
   apEnsurePUModal();
   document.getElementById('ap-pu-ttl').innerHTML = id ? 'Edit Account' : 'Create Account';
   document.getElementById('ap-pu-id').value = id || '';
@@ -5068,6 +5085,30 @@ function apOpenPUModal(id, user, email, role, plan, credits, display_name) {
   if (plan) document.getElementById('ap-pu-plan').value = plan;
   document.getElementById('ap-pu-credits').value = credits !== undefined ? credits : 9999;
   
+  const assigned = String(assigned_app_ids || 'all').trim();
+  const isCustom = assigned !== 'all' && assigned !== '';
+  const appModeEl = document.getElementById('ap-pu-app-mode');
+  if (appModeEl) {
+    appModeEl.value = isCustom ? 'custom' : 'all';
+    apTogglePUAppCheckboxes(appModeEl.value);
+  }
+
+  const assignedSet = new Set(assigned.split(',').map(x => x.trim()));
+  const appListEl = document.getElementById('ap-pu-apps-list');
+  const apps = Array.isArray(window.AP_APPS) ? window.AP_APPS : [];
+  if (appListEl) {
+    if (!apps.length) {
+      appListEl.innerHTML = '<span style="font-size:12px; color:var(--ap-muted);">No applications created yet.</span>';
+    } else {
+      appListEl.innerHTML = apps.map(app => `
+        <label style="display:flex; align-items:center; gap:8px; margin-bottom:6px; cursor:pointer; font-size:13px; color:var(--ap-text);">
+          <input type="checkbox" class="ap-pu-app-cb" value="${app.id}" ${(!isCustom || assignedSet.has(String(app.id))) ? 'checked' : ''} style="accent-color:#a855f7; width:16px; height:16px; cursor:pointer;"/>
+          <span>${apEsc(app.name)} <span style="font-size:11px; color:var(--ap-muted);">(ID: ${app.id})</span></span>
+        </label>
+      `).join('');
+    }
+  }
+
   const hint = document.getElementById('ap-pu-pass-hint');
   if (hint) {
     hint.textContent = id ? 'Leave blank to keep existing password' : 'You will be able to see this password anytime in admin.';
@@ -5087,8 +5128,15 @@ async function apSubmitPU() {
   
   if (!username) { apToast('Username is required', 'error'); return; }
   if (!id && !password) { apToast('Password is required when creating an account', 'error'); return; }
-  
-  const body = { username, email, role, plan, credits, display_name };
+
+  const appMode = document.getElementById('ap-pu-app-mode')?.value || 'all';
+  let assigned_app_ids = 'all';
+  if (appMode === 'custom') {
+    const checked = Array.from(document.querySelectorAll('.ap-pu-app-cb:checked')).map(cb => cb.value);
+    assigned_app_ids = checked.length ? checked.join(',') : 'none';
+  }
+
+  const body = { username, email, role, plan, credits, display_name, assigned_app_ids };
   if (password) body.password = password;
   
   const res = id ? await apFetch(`/platform-users/${id}`, 'PUT', body) : await apFetch('/platform-users', 'POST', body);

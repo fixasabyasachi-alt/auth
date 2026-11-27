@@ -41,7 +41,7 @@ _lock = threading.Lock()
 
 def _client(uri: str):
     from pymongo import MongoClient
-    return MongoClient(uri, serverSelectionTimeoutMS=8000, connectTimeoutMS=8000)
+    return MongoClient(uri, serverSelectionTimeoutMS=4000, connectTimeoutMS=4000)
 
 
 def _bucket(client):
@@ -164,9 +164,16 @@ def sync_now() -> dict:
     return dict(_state)
 
 
+def trigger_sync_async() -> None:
+    """Trigger an immediate background snapshot and upload to MongoDB."""
+    if not MONGODB_URIS:
+        return
+    threading.Thread(target=sync_now, daemon=True, name="mongo-instant-sync").start()
+
+
 def _loop(interval: int) -> None:
     # small delay so the app finishes booting first
-    _stop.wait(8)
+    _stop.wait(5)
     while not _stop.is_set():
         try:
             sync_now()
@@ -175,7 +182,7 @@ def _loop(interval: int) -> None:
         _stop.wait(interval)
 
 
-def start_background_sync(interval: int = 20) -> None:
+def start_background_sync(interval: int = 60) -> None:
     global _thread
     if _thread and _thread.is_alive():
         return

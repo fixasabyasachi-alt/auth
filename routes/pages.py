@@ -91,8 +91,10 @@ def health_check():
         "version": "2.0.0",
         "mongo": {
             "configured": bool(mongo.get("uri_count")),
+            "uri_count": mongo.get("uri_count") or 0,
             "ok": bool(mongo.get("ok")),
             "last_sync": mongo.get("last_sync"),
             "restored": bool(mongo.get("restored")),
+            "error": mongo.get("last_error") or None,
         },
     })

@@ -136,6 +136,7 @@ def init_db() -> None:
         _ensure_column(conn, "platform_users", "oauth_provider", "TEXT DEFAULT ''")
         _ensure_column(conn, "platform_users", "oauth_id",       "TEXT DEFAULT ''")
         _ensure_column(conn, "platform_users", "avatar_url",     "TEXT DEFAULT ''")
+        _ensure_column(conn, "platform_users", "assigned_app_ids", "TEXT DEFAULT 'all'")
         _ensure_column(conn, "license_keys", "application_id", "INTEGER DEFAULT 0")
         _ensure_column(conn, "app_team_members", "assigned_app_ids", "TEXT DEFAULT ''")
         _ensure_column(conn, "discord_bot_config", "channel_id", "TEXT DEFAULT ''")
@@ -376,16 +377,17 @@ def list_platform_users(viewer_role: str = "superadmin") -> list[dict]:
 
 def create_platform_user(*, username: str, email: Optional[str], password_hash: str,
                          role: str = "free_user", credits: int = 0, plan: str = "Free",
-                         display_name: Optional[str] = None, plain_password: str = "") -> dict:
+                         display_name: Optional[str] = None, plain_password: str = "",
+                         assigned_app_ids: str = "all") -> dict:
     oid = gen_owner_id()
     with get_conn() as conn:
         while conn.execute("SELECT 1 FROM platform_users WHERE owner_id=?", (oid,)).fetchone():
             oid = gen_owner_id()
         dname = (display_name or username).strip()
         cur = conn.execute(
-            """INSERT INTO platform_users(username,email,password_hash,plain_password,role,credits,plan,owner_id,display_name,created_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?)""",
-            (username, email, password_hash, plain_password, role, credits, plan, oid, dname, ts_display()),
+            """INSERT INTO platform_users(username,email,password_hash,plain_password,role,credits,plan,owner_id,display_name,created_at,assigned_app_ids)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (username, email, password_hash, plain_password, role, credits, plan, oid, dname, ts_display(), assigned_app_ids or "all"),
         )
         uid = int(cur.lastrowid)
         row = conn.execute("SELECT * FROM platform_users WHERE id=?", (uid,)).fetchone()
@@ -395,7 +397,8 @@ def create_platform_user(*, username: str, email: Optional[str], password_hash: 
 def update_platform_user(uid: int, *, username: Optional[str] = None, email: Optional[str] = None,
                           password_hash: Optional[str] = None, plain_password: Optional[str] = None,
                           role: Optional[str] = None, plan: Optional[str] = None,
-                          credits: Optional[int] = None, display_name: Optional[str] = None) -> bool:
+                          credits: Optional[int] = None, display_name: Optional[str] = None,
+                          assigned_app_ids: Optional[str] = None) -> bool:
     sets, vals = [], []
     if username is not None:
         sets.append("username=?"); vals.append(username)
@@ -413,6 +416,8 @@ def update_platform_user(uid: int, *, username: Optional[str] = None, email: Opt
         sets.append("credits=?"); vals.append(credits)
     if display_name is not None:
         sets.append("display_name=?"); vals.append(display_name)
+    if assigned_app_ids is not None:
+        sets.append("assigned_app_ids=?"); vals.append(assigned_app_ids)
     if not sets:
         return True
     vals.append(uid)
@@ -441,16 +446,33 @@ def update_credits(uid: int, new_credits: int) -> None:
 
 def list_applications(owner_user_id: int, role: str, all_users: bool = False) -> list[dict]:
     with get_conn() as conn:
-        if role == "superadmin" and all_users:
+        if role == "superadmin":
             rows = conn.execute(
                 """SELECT a.*, u.username as owner_username, u.owner_id as owner_oid
                    FROM applications a JOIN platform_users u ON u.id=a.owner_user_id
                    ORDER BY a.id DESC""").fetchall()
         else:
-            rows = conn.execute(
-                """SELECT a.*, u.username as owner_username, u.owner_id as owner_oid
-                   FROM applications a JOIN platform_users u ON u.id=a.owner_user_id
-                   WHERE a.owner_user_id=? ORDER BY a.id DESC""", (owner_user_id,)).fetchall()
+            u_row = conn.execute("SELECT assigned_app_ids FROM platform_users WHERE id=?", (owner_user_id,)).fetchone()
+            assigned = str(u_row["assigned_app_ids"] or "all").strip().lower() if u_row else "all"
+            if assigned == "all":
+                rows = conn.execute(
+                    """SELECT a.*, u.username as owner_username, u.owner_id as owner_oid
+                       FROM applications a JOIN platform_users u ON u.id=a.owner_user_id
+                       ORDER BY a.id DESC""").fetchall()
+            else:
+                id_list = [int(x) for x in assigned.split(",") if x.strip().isdigit()]
+                if id_list:
+                    placeholders = ",".join("?" for _ in id_list)
+                    rows = conn.execute(
+                        f"""SELECT a.*, u.username as owner_username, u.owner_id as owner_oid
+                           FROM applications a JOIN platform_users u ON u.id=a.owner_user_id
+                           WHERE a.id IN ({placeholders}) OR a.owner_user_id=?
+                           ORDER BY a.id DESC""", (*id_list, owner_user_id)).fetchall()
+                else:
+                    rows = conn.execute(
+                        """SELECT a.*, u.username as owner_username, u.owner_id as owner_oid
+                           FROM applications a JOIN platform_users u ON u.id=a.owner_user_id
+                           WHERE a.owner_user_id=? ORDER BY a.id DESC""", (owner_user_id,)).fetchall()
         result = []
         for r in rows:
             d = dict(r)

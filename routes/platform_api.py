@@ -127,6 +127,7 @@ def create_platform_user():
     from werkzeug.security import generate_password_hash
     pw_hash = generate_password_hash(password)
     try:
+        assigned_app_ids = (body.get("assigned_app_ids") or "all").strip()
         user = db.create_platform_user(
             username=username,
             email=(body.get("email") or None),
@@ -136,7 +137,13 @@ def create_platform_user():
             credits=int(body.get("credits") if body.get("credits") is not None else 500),
             plan=(body.get("plan") or "Enterprise"),
             display_name=(body.get("display_name") or username),
+            assigned_app_ids=assigned_app_ids,
         )
+        try:
+            from services import mongo_persistence
+            mongo_persistence.trigger_sync_async()
+        except Exception:
+            pass
         return jsonify({"success": True, "data": user, "message": "Account created successfully!"})
     except Exception as e:
         return jsonify({"success": False, "message": str(e)}), 400
@@ -162,6 +169,8 @@ def update_platform_user(uid):
         kwargs["credits"] = int(body["credits"] or 0)
     if "display_name" in body:
         kwargs["display_name"] = body["display_name"]
+    if "assigned_app_ids" in body:
+        kwargs["assigned_app_ids"] = str(body["assigned_app_ids"] or "all").strip()
     if body.get("password"):
         from werkzeug.security import generate_password_hash
         kwargs["password_hash"] = generate_password_hash(body["password"])
@@ -176,6 +185,11 @@ def update_platform_user(uid):
         kwargs["plan"] = "Enterprise Superadmin"
 
     db.update_platform_user(uid, **kwargs)
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
     u = db.get_platform_user_by_id(uid)
     if not u:
         return jsonify({"success": False, "message": "User not found"}), 404
@@ -345,6 +359,12 @@ def create_application():
     if pu and role != "superadmin":
         db.update_credits(owner_id, pu["credits"] - 10)
 
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+
     return jsonify({"success": True, "data": app_row})
 
 
@@ -354,6 +374,11 @@ def delete_application(app_id):
     owner_id = _platform_user_id()
     role = _platform_role()
     if db.delete_application(app_id, owner_id, role):
+        try:
+            from services import mongo_persistence
+            mongo_persistence.trigger_sync_async()
+        except Exception:
+            pass
         return jsonify({"success": True})
     return jsonify({"success": False, "message": "Not found"}), 404
 
