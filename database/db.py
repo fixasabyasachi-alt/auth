@@ -189,6 +189,7 @@ def init_db() -> None:
     _ensure_app_ids()
     _ensure_app_secrets()
     _ensure_owner_ids()
+    _migrate_api_keys()
 
 
 def _ensure_superadmin() -> None:
@@ -242,6 +243,12 @@ def _ensure_owner_ids() -> None:
             conn.execute("UPDATE platform_users SET owner_id=? WHERE id=?", (oid, int(row["id"])))
 
 
+def _migrate_api_keys() -> None:
+    with get_conn() as conn:
+        conn.execute("UPDATE api_keys SET key_value = REPLACE(key_value, 'ex_live_', 'elite_') WHERE key_value LIKE 'ex_live_%'")
+        conn.execute("UPDATE api_keys SET key_value = REPLACE(key_value, 'ex_', 'elite_') WHERE key_value LIKE 'ex_%'")
+
+
 # â”€â”€ Generator helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def gen_owner_id() -> str:
@@ -270,7 +277,7 @@ def gen_license_key() -> str:
 
 
 def gen_api_key() -> str:
-    return "ex_" + secrets.token_hex(24)
+    return "elite_" + secrets.token_hex(24)
 
 
 # â”€â”€ Settings â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -796,7 +803,7 @@ def delete_webhook(wh_id: int, owner_user_id: int, role: str) -> bool:
 # â”€â”€ API Keys (Developer & External Websites) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def gen_developer_api_key() -> str:
-    return "ex_live_" + secrets.token_hex(20)
+    return "elite_" + secrets.token_hex(20)
 
 
 def list_developer_api_keys(owner_user_id: int) -> list[dict]:
@@ -895,14 +902,16 @@ def authenticate_api_key(token: str) -> Optional[dict]:
     token = token.strip()
     with get_conn() as conn:
         # 1. Try matching explicit api_keys table
+        alt_token1 = token.replace("ex_live_", "elite_")
+        alt_token2 = token.replace("elite_", "ex_live_")
         row = conn.execute(
             """SELECT k.*, u.username, u.role, u.credits, u.owner_id AS user_owner_id,
                       a.name AS app_name, a.secret AS app_secret, a.version AS app_version
                FROM api_keys k
                JOIN platform_users u ON u.id = k.owner_user_id
                LEFT JOIN applications a ON a.id = k.application_id
-               WHERE k.key_value = ? AND k.active = 1""",
-            (token,)
+               WHERE (k.key_value = ? OR k.key_value = ? OR k.key_value = ?) AND k.active = 1""",
+            (token, alt_token1, alt_token2)
         ).fetchone()
         if row:
             # Update last used timestamp

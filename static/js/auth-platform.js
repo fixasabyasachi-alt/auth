@@ -2712,7 +2712,7 @@ async function apRenderAppDocs(app) {
   target.innerHTML = `<div class="ap-loading"><div class="ap-spinner"></div></div>`;
 
   const keyRes = await apFetch(`/applications/${app.id}/apikey`);
-  const apiKey = keyRes?.api_key || 'ex_live_' + (app.secret || 'key_unavailable');
+  const apiKey = keyRes?.api_key || 'elite_' + (app.secret || 'key_unavailable');
   const baseUrl = window.location.origin;
   const apiEndpoint = `${baseUrl}/api/v1`;
 
