@@ -5047,17 +5047,18 @@ function apEnsurePUModal() {
           <input id="ap-pu-credits" type="number" value="9999" min="0"/>
         </div>
       </div>
-      <div class="ap-field" style="margin-top:12px; margin-bottom:12px;">
-        <label style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-          <span style="font-weight:700;">Application Access</span>
-          <span style="font-size:11px; color:#c084fc;">Konsi application ka access dena hai</span>
-        </label>
-        <select id="ap-pu-app-mode" style="width:100%;background:var(--ap-bg3);border:1px solid var(--ap-border);border-radius:8px;padding:10px 13px;color:var(--ap-text); margin-bottom:6px;" onchange="apTogglePUAppCheckboxes(this.value)">
-          <option value="all" selected>All Applications (Full Access to All Apps)</option>
-          <option value="custom">Specific Applications Only</option>
-        </select>
-        <div id="ap-pu-apps-list" style="display:none; margin-top:8px; max-height:130px; overflow-y:auto; background:#07070d; border:1px solid rgba(168,85,247,0.3); border-radius:8px; padding:10px 12px;">
+      <div class="ap-field" style="margin-top:14px; margin-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <label style="font-weight:700; font-size:12.5px; color:#f1f5f9; margin:0;">Application Access (Tick to Assign)</label>
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="ap-btn ap-btn-ghost ap-btn-xs" style="padding:2px 8px; font-size:11px; color:#c084fc; border:1px solid rgba(192,132,252,0.3); border-radius:4px;" onclick="apSelectAllPUApps(true)">Tick All</button>
+            <button type="button" class="ap-btn ap-btn-ghost ap-btn-xs" style="padding:2px 8px; font-size:11px; color:var(--ap-muted); border:1px solid var(--ap-border); border-radius:4px;" onclick="apSelectAllPUApps(false)">Untick All</button>
+          </div>
         </div>
+        <div id="ap-pu-apps-list" style="max-height:160px; overflow-y:auto; background:#07070d; border:1px solid rgba(168,85,247,0.3); border-radius:8px; padding:8px 12px; display:flex; flex-direction:column; gap:6px;">
+          <div style="color:var(--ap-muted); font-size:12px; padding:6px;">Loading applications...</div>
+        </div>
+        <p class="ap-hint" style="margin-top:5px; font-size:11px; color:var(--ap-muted2);">Select each application this user should be allowed to view and manage.</p>
       </div>
       <input type="hidden" id="ap-pu-role" value="free_user"/>
       <button class="ap-btn ap-btn-primary" style="width:100%; justify-content:center; margin-top:8px; background:linear-gradient(135deg, #9333ea, #7c3aed); border:none;" onclick="apSubmitPU()">
@@ -5068,12 +5069,13 @@ function apEnsurePUModal() {
   document.body.appendChild(m);
 }
 
-function apTogglePUAppCheckboxes(val) {
-  const el = document.getElementById('ap-pu-apps-list');
-  if (el) el.style.display = val === 'custom' ? 'block' : 'none';
+function apSelectAllPUApps(check) {
+  document.querySelectorAll('.ap-pu-app-cb').forEach(cb => {
+    cb.checked = check;
+  });
 }
 
-function apOpenPUModal(id, user, email, role, plan, credits, display_name, assigned_app_ids) {
+async function apOpenPUModal(id, user, email, role, plan, credits, display_name, assigned_app_ids) {
   apEnsurePUModal();
   document.getElementById('ap-pu-ttl').innerHTML = id ? 'Edit Account' : 'Create Account';
   document.getElementById('ap-pu-id').value = id || '';
@@ -5085,35 +5087,45 @@ function apOpenPUModal(id, user, email, role, plan, credits, display_name, assig
   if (plan) document.getElementById('ap-pu-plan').value = plan;
   document.getElementById('ap-pu-credits').value = credits !== undefined ? credits : 9999;
   
-  const assigned = String(assigned_app_ids || 'all').trim();
-  const isCustom = assigned !== 'all' && assigned !== '';
-  const appModeEl = document.getElementById('ap-pu-app-mode');
-  if (appModeEl) {
-    appModeEl.value = isCustom ? 'custom' : 'all';
-    apTogglePUAppCheckboxes(appModeEl.value);
-  }
-
-  const assignedSet = new Set(assigned.split(',').map(x => x.trim()));
-  const appListEl = document.getElementById('ap-pu-apps-list');
-  const apps = Array.isArray(window.AP_APPS) ? window.AP_APPS : [];
-  if (appListEl) {
-    if (!apps.length) {
-      appListEl.innerHTML = '<span style="font-size:12px; color:var(--ap-muted);">No applications created yet.</span>';
-    } else {
-      appListEl.innerHTML = apps.map(app => `
-        <label style="display:flex; align-items:center; gap:8px; margin-bottom:6px; cursor:pointer; font-size:13px; color:var(--ap-text);">
-          <input type="checkbox" class="ap-pu-app-cb" value="${app.id}" ${(!isCustom || assignedSet.has(String(app.id))) ? 'checked' : ''} style="accent-color:#a855f7; width:16px; height:16px; cursor:pointer;"/>
-          <span>${apEsc(app.name)} <span style="font-size:11px; color:var(--ap-muted);">(ID: ${app.id})</span></span>
-        </label>
-      `).join('');
-    }
-  }
-
   const hint = document.getElementById('ap-pu-pass-hint');
   if (hint) {
     hint.textContent = id ? 'Leave blank to keep existing password' : 'You will be able to see this password anytime in admin.';
   }
   apOpenModal('ap-pu-modal');
+
+  const appListEl = document.getElementById('ap-pu-apps-list');
+  if (appListEl) {
+    appListEl.innerHTML = '<div style="color:var(--ap-muted); font-size:12px; padding:6px;">Loading applications...</div>';
+    let apps = apAppsList;
+    if (!apps || !apps.length) {
+      try {
+        const res = await apFetch('/applications');
+        apps = res?.data || res?.applications || [];
+        apAppsList = apps;
+      } catch (_) {
+        apps = [];
+      }
+    }
+
+    const assignedStr = String(assigned_app_ids || '').trim();
+    const assignedSet = new Set(assignedStr ? assignedStr.split(',').map(x => x.trim()) : []);
+
+    if (!apps.length) {
+      appListEl.innerHTML = '<div style="font-size:12px; color:var(--ap-muted); padding:8px; text-align:center;">No applications found. Create an application first.</div>';
+    } else {
+      appListEl.innerHTML = apps.map(app => {
+        const isChecked = assignedSet.has(String(app.id));
+        return `
+          <label style="display:flex; align-items:center; gap:9px; padding:6px 8px; border-radius:6px; cursor:pointer; font-size:12.5px; color:#f1f5f9; background:rgba(255,255,255,0.02); transition:background 0.15s;" onmouseover="this.style.background='rgba(168,85,247,0.1)'" onmouseout="this.style.background='rgba(255,255,255,0.02)'">
+            <input type="checkbox" class="ap-pu-app-cb" value="${app.id}" ${isChecked ? 'checked' : ''} style="accent-color:#a855f7; width:15px; height:15px; cursor:pointer; flex-shrink:0;"/>
+            <span style="font-weight:600; color:#ffffff;">${apEsc(app.name)}</span>
+            <span style="font-size:11px; color:#c084fc; margin-left:4px;">(ID: ${app.id})</span>
+            <span style="font-size:11px; color:var(--ap-muted); margin-left:auto;">v${apEsc(app.version || '1.0.0')}</span>
+          </label>
+        `;
+      }).join('');
+    }
+  }
 }
 
 async function apSubmitPU() {
@@ -5129,12 +5141,8 @@ async function apSubmitPU() {
   if (!username) { apToast('Username is required', 'error'); return; }
   if (!id && !password) { apToast('Password is required when creating an account', 'error'); return; }
 
-  const appMode = document.getElementById('ap-pu-app-mode')?.value || 'all';
-  let assigned_app_ids = 'all';
-  if (appMode === 'custom') {
-    const checked = Array.from(document.querySelectorAll('.ap-pu-app-cb:checked')).map(cb => cb.value);
-    assigned_app_ids = checked.length ? checked.join(',') : 'none';
-  }
+  const checked = Array.from(document.querySelectorAll('.ap-pu-app-cb:checked')).map(cb => cb.value.trim());
+  const assigned_app_ids = checked.join(',');
 
   const body = { username, email, role, plan, credits, display_name, assigned_app_ids };
   if (password) body.password = password;

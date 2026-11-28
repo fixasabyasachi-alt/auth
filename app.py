@@ -435,6 +435,27 @@ def create_app():
             print(f"[Warning] MongoDB sync disabled: {e}")
 
         try:
+            # Keepalive self-ping loop to prevent Render from going to sleep
+            import threading, time, requests
+            def _keepalive_loop():
+                time.sleep(20)
+                urls = [
+                    "https://elite-auth-api-khe1.onrender.com/health",
+                    "https://auth-peach-gamma.vercel.app/health"
+                ]
+                while True:
+                    time.sleep(240)  # Ping every 4 minutes (well below Render's 15-min limit)
+                    for u in urls:
+                        try:
+                            requests.get(u, timeout=10)
+                        except Exception:
+                            pass
+            t_keep = threading.Thread(target=_keepalive_loop, daemon=True, name="render-keepalive-loop")
+            t_keep.start()
+        except Exception as e:
+            print(f"[Warning] Keepalive loop failed to start: {e}")
+
+        try:
             # Auto-start Discord bot if enabled
             from services import discord_bot_service
             with db.get_conn() as conn:

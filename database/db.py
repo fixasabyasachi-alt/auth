@@ -444,6 +444,39 @@ def update_credits(uid: int, new_credits: int) -> None:
 
 # â”€â”€ Applications CRUD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+def user_has_app_access(user_id: int, role: str, app_id: int) -> bool:
+    if not app_id:
+        return False
+    if role == "superadmin":
+        return True
+    with get_conn() as conn:
+        app = conn.execute("SELECT id, owner_user_id FROM applications WHERE id=?", (app_id,)).fetchone()
+        if not app:
+            return False
+        if int(app["owner_user_id"]) == user_id:
+            return True
+        u = conn.execute("SELECT assigned_app_ids FROM platform_users WHERE id=?", (user_id,)).fetchone()
+        if not u:
+            return False
+        assigned = str(u["assigned_app_ids"] or "").strip()
+        if assigned:
+            allowed = [int(x) for x in assigned.split(",") if x.strip().isdigit()]
+            return int(app_id) in allowed
+    return False
+
+
+def get_user_accessible_app_ids(user_id: int, role: str) -> list[int]:
+    with get_conn() as conn:
+        if role == "superadmin":
+            rows = conn.execute("SELECT id FROM applications").fetchall()
+            return [int(r["id"]) for r in rows]
+        u = conn.execute("SELECT assigned_app_ids FROM platform_users WHERE id=?", (user_id,)).fetchone()
+        assigned = str(u["assigned_app_ids"] or "").strip() if u else ""
+        owned = [int(r["id"]) for r in conn.execute("SELECT id FROM applications WHERE owner_user_id=?", (user_id,)).fetchall()]
+        assigned_ids = [int(x) for x in assigned.split(",") if x.strip().isdigit()]
+        return list(set(owned + assigned_ids))
+
+
 def list_applications(owner_user_id: int, role: str, all_users: bool = False) -> list[dict]:
     with get_conn() as conn:
         if role == "superadmin":
@@ -452,27 +485,16 @@ def list_applications(owner_user_id: int, role: str, all_users: bool = False) ->
                    FROM applications a JOIN platform_users u ON u.id=a.owner_user_id
                    ORDER BY a.id DESC""").fetchall()
         else:
-            u_row = conn.execute("SELECT assigned_app_ids FROM platform_users WHERE id=?", (owner_user_id,)).fetchone()
-            assigned = str(u_row["assigned_app_ids"] or "all").strip().lower() if u_row else "all"
-            if assigned == "all":
+            accessible_ids = get_user_accessible_app_ids(owner_user_id, role)
+            if accessible_ids:
+                placeholders = ",".join("?" for _ in accessible_ids)
                 rows = conn.execute(
-                    """SELECT a.*, u.username as owner_username, u.owner_id as owner_oid
+                    f"""SELECT a.*, u.username as owner_username, u.owner_id as owner_oid
                        FROM applications a JOIN platform_users u ON u.id=a.owner_user_id
-                       ORDER BY a.id DESC""").fetchall()
+                       WHERE a.id IN ({placeholders})
+                       ORDER BY a.id DESC""", accessible_ids).fetchall()
             else:
-                id_list = [int(x) for x in assigned.split(",") if x.strip().isdigit()]
-                if id_list:
-                    placeholders = ",".join("?" for _ in id_list)
-                    rows = conn.execute(
-                        f"""SELECT a.*, u.username as owner_username, u.owner_id as owner_oid
-                           FROM applications a JOIN platform_users u ON u.id=a.owner_user_id
-                           WHERE a.id IN ({placeholders}) OR a.owner_user_id=?
-                           ORDER BY a.id DESC""", (*id_list, owner_user_id)).fetchall()
-                else:
-                    rows = conn.execute(
-                        """SELECT a.*, u.username as owner_username, u.owner_id as owner_oid
-                           FROM applications a JOIN platform_users u ON u.id=a.owner_user_id
-                           WHERE a.owner_user_id=? ORDER BY a.id DESC""", (owner_user_id,)).fetchall()
+                rows = []
         result = []
         for r in rows:
             d = dict(r)
@@ -554,20 +576,41 @@ def find_app_by_ownerid_and_name(ownerid: str, name: str) -> Optional[dict]:
 
 def list_auth_credentials(owner_user_id: int, role: str, application_id: Optional[int] = None) -> list[dict]:
     with get_conn() as conn:
-        if application_id:
-            rows = conn.execute(
-                """SELECT c.*, a.name as app_name FROM auth_credentials c
-                   JOIN applications a ON a.id=c.application_id
-                   WHERE c.owner_user_id=? AND c.application_id=? ORDER BY c.id DESC""",
-                (owner_user_id, application_id)
-            ).fetchall()
+        if role == "superadmin":
+            if application_id:
+                rows = conn.execute(
+                    """SELECT c.*, a.name as app_name FROM auth_credentials c
+                       JOIN applications a ON a.id=c.application_id
+                       WHERE c.application_id=? ORDER BY c.id DESC""",
+                    (application_id,)
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """SELECT c.*, a.name as app_name FROM auth_credentials c
+                       JOIN applications a ON a.id=c.application_id
+                       ORDER BY c.id DESC"""
+                ).fetchall()
         else:
-            rows = conn.execute(
-                """SELECT c.*, a.name as app_name FROM auth_credentials c
-                   JOIN applications a ON a.id=c.application_id
-                   WHERE c.owner_user_id=? ORDER BY c.id DESC""",
-                (owner_user_id,)
-            ).fetchall()
+            accessible = get_user_accessible_app_ids(owner_user_id, role)
+            if application_id:
+                if application_id not in accessible:
+                    return []
+                rows = conn.execute(
+                    """SELECT c.*, a.name as app_name FROM auth_credentials c
+                       JOIN applications a ON a.id=c.application_id
+                       WHERE c.application_id=? ORDER BY c.id DESC""",
+                    (application_id,)
+                ).fetchall()
+            else:
+                if not accessible:
+                    return []
+                placeholders = ",".join("?" for _ in accessible)
+                rows = conn.execute(
+                    f"""SELECT c.*, a.name as app_name FROM auth_credentials c
+                       JOIN applications a ON a.id=c.application_id
+                       WHERE c.application_id IN ({placeholders}) ORDER BY c.id DESC""",
+                    accessible
+                ).fetchall()
         return [dict(r) for r in rows]
 
 
@@ -673,16 +716,23 @@ def update_credential_hwid(cred_id: int, hwid: str) -> None:
 
 def list_license_keys(owner_user_id: Optional[int] = None, role: str = "", application_id: Optional[int] = None) -> list[dict]:
     with get_conn() as conn:
-        if application_id:
-            if owner_user_id is not None:
-                rows = conn.execute("SELECT * FROM license_keys WHERE owner_user_id=? AND application_id=? ORDER BY id DESC", (owner_user_id, application_id)).fetchall()
-            else:
+        if role == "superadmin":
+            if application_id:
                 rows = conn.execute("SELECT * FROM license_keys WHERE application_id=? ORDER BY id DESC", (application_id,)).fetchall()
-        else:
-            if owner_user_id is not None:
-                rows = conn.execute("SELECT * FROM license_keys WHERE owner_user_id=? ORDER BY id DESC", (owner_user_id,)).fetchall()
             else:
                 rows = conn.execute("SELECT * FROM license_keys ORDER BY id DESC").fetchall()
+        else:
+            accessible = get_user_accessible_app_ids(owner_user_id or 0, role)
+            if application_id:
+                if application_id not in accessible:
+                    return []
+                rows = conn.execute("SELECT * FROM license_keys WHERE application_id=? ORDER BY id DESC", (application_id,)).fetchall()
+            else:
+                if not accessible:
+                    return []
+                placeholders = ",".join("?" for _ in accessible)
+                rows = conn.execute(
+                    f"SELECT * FROM license_keys WHERE application_id IN ({placeholders}) ORDER BY id DESC", accessible).fetchall()
         return [dict(r) for r in rows]
 
 

@@ -402,7 +402,7 @@ def get_app_api_key(app_id):
     app = db.get_application(app_id)
     if not app:
         return jsonify({"success": False, "message": "Application not found"}), 404
-    if role != "superadmin" and int(app["owner_user_id"]) != owner_id:
+    if not db.user_has_app_access(owner_id, role, app_id):
         return jsonify({"success": False, "message": "Access denied"}), 403
     key_info = db.get_or_create_app_api_key(owner_id, app_id)
     return jsonify({"success": True, "api_key": key_info["key_value"], "data": key_info})
@@ -416,7 +416,7 @@ def regenerate_app_api_key_endpoint(app_id):
     app = db.get_application(app_id)
     if not app:
         return jsonify({"success": False, "message": "Application not found"}), 404
-    if role != "superadmin" and int(app["owner_user_id"]) != owner_id:
+    if not db.user_has_app_access(owner_id, role, app_id):
         return jsonify({"success": False, "message": "Access denied"}), 403
     key_info = db.regenerate_app_api_key(owner_id, app_id)
     return jsonify({"success": True, "api_key": key_info["key_value"], "data": key_info})
@@ -449,6 +449,9 @@ def create_credential():
 
     if not app_id or not username or not password:
         return jsonify({"success": False, "message": "application_id, username, password required"}), 400
+
+    if not db.user_has_app_access(owner_id, role, int(app_id)):
+        return jsonify({"success": False, "message": "Access denied to this application"}), 403
 
     pu = db.get_platform_user_by_id(owner_id)
     if pu and pu["credits"] < 1 and role != "superadmin":
@@ -615,10 +618,13 @@ def list_keys():
 @api_login_required
 def create_key():
     owner_id = _platform_user_id()
+    role = _platform_role()
     body = request.json or {}
     app_id = int(body.get("application_id") or 0)
     if session.get("is_team_member"):
         app_id = int(session.get("assigned_app_id") or 0)
+    if not db.user_has_app_access(owner_id, role, app_id):
+        return jsonify({"success": False, "message": "Access denied to this application"}), 403
     days = int(body.get("days") or 30)
     count = min(int(body.get("count") or 1), 100)
     key_type = (body.get("key_type") or "standard").strip()

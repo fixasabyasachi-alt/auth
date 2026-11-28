@@ -69,15 +69,18 @@ def restore_if_missing() -> bool:
             if not found:
                 client.close()
                 continue
-            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite3")
+            tmp_dir = os.path.dirname(path)
+            os.makedirs(tmp_dir, exist_ok=True)
+            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite3", dir=tmp_dir)
             tmp.close()
             with open(tmp.name, "wb") as out:
                 out.write(found[0].read())
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            os.replace(tmp.name, path)
+            import shutil
+            shutil.move(tmp.name, path)
             client.close()
             _state["restored"] = True
             _state["ok"] = True
+            _state["last_error"] = ""
             _state["last_sync"] = datetime.now(timezone.utc).isoformat()
             log.info("Restored database snapshot from MongoDB (%s bytes).", os.path.getsize(path))
             return True
@@ -90,7 +93,9 @@ def restore_if_missing() -> bool:
 def _make_consistent_copy() -> str:
     """Use SQLite's online backup API for a consistent snapshot."""
     src_path = _db_path()
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite3")
+    tmp_dir = os.path.dirname(src_path)
+    os.makedirs(tmp_dir, exist_ok=True)
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite3", dir=tmp_dir)
     tmp.close()
     src = sqlite3.connect(src_path, timeout=15)
     dst = sqlite3.connect(tmp.name)
