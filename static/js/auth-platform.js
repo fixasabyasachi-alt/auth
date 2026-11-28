@@ -26,6 +26,9 @@ async function apFetch(path, method = 'GET', body = null) {
         opts.body = typeof body === 'string' ? body : JSON.stringify(body);
       }
     }
+    if (!opts.signal && typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+      opts.signal = AbortSignal.timeout(18000);
+    }
     const r = await fetch(AP + path, opts);
     if (r.status === 401) { window.location.href = '/login'; return { success: false }; }
     return await r.json().catch(() => ({ success: false, message: 'Parse error' }));
@@ -677,130 +680,143 @@ async function apApps() {
   const bc = document.getElementById('ap-bc-current');
   if (bc) bc.textContent = 'Applications';
 
-  const res = await apFetch('/applications');
-  const apps = res.data || [];
-  apAppsList = apps;
-
   const content = document.getElementById('ap-content');
   if (!content) return;
 
-  if (AP_USER?.is_team_member && AP_USER?.assigned_app_id) {
-    await apOpenApp(AP_USER.assigned_app_id);
-    return;
+  function _renderAppsGrid(apps) {
+    if (AP_USER?.is_team_member && AP_USER?.assigned_app_id) {
+      apOpenApp(AP_USER.assigned_app_id);
+      return;
+    }
+    content.innerHTML = `
+      <div class="app-ws-container">
+        <!-- Applications Header -->
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:28px; flex-wrap:wrap; gap:16px;">
+          <div>
+            <h2 style="font-size:26px; font-weight:800; color:var(--ap-text); display:flex; align-items:center; gap:12px;">
+              My Applications
+              <span style="font-size:13px; background:rgba(147,51,234,0.18); color:#c084fc; border:1px solid rgba(168,85,247,0.3); padding:3px 10px; border-radius:12px; font-weight:700;">${apps.length}</span>
+            </h2>
+            <p style="font-size:14px; color:var(--ap-muted2); margin-top:6px;">
+              Select an application to open its dedicated management suite, or create a new one.
+            </p>
+          </div>
+          ${!AP_USER?.is_team_member ? `
+            <button class="ap-btn ap-btn-primary" style="padding:12px 22px; font-size:14px; font-weight:700; display:flex; align-items:center; gap:8px;" onclick="apOpenAppModal()">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="18" height="18"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              New Application
+            </button>
+          ` : ''}
+        </div>
+
+        <!-- Applications Grid -->
+        ${apps.length === 0 ? `
+          <div class="ap-card" style="text-align:center; padding:70px 24px; border:1px dashed var(--ap-border);">
+            <div style="width:70px; height:70px; border-radius:18px; background:rgba(147,51,234,0.15); color:#c084fc; display:flex; align-items:center; justify-content:center; margin:0 auto 20px;">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="34" height="34"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+            </div>
+            <h3 style="font-size:18px; font-weight:700; color:var(--ap-text); margin-bottom:8px;">No applications found</h3>
+            <p style="font-size:14px; color:var(--ap-muted2); max-width:440px; margin:0 auto 24px;">Get started by creating your first software application to manage users, keys, and security.</p>
+            <button class="ap-btn ap-btn-primary" style="padding:12px 24px; font-size:14px; font-weight:700;" onclick="apOpenAppModal()">+ Create Application</button>
+          </div>
+        ` : `
+          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(360px, 1fr)); gap:22px;">
+            ${apps.map(a => {
+              const usersCount = a.credential_count || 0;
+              const keysCount = a.key_count || 0;
+              const teamCount = a.team_count || 0;
+              return `
+                <div class="ap-card" style="margin:0; padding:26px; display:flex; flex-direction:column; justify-content:space-between; border:1px solid rgba(168,85,247,0.22); border-radius:18px; background:var(--ap-bg2); transition:all 0.25s ease;" onmouseover="this.style.borderColor='rgba(168,85,247,0.55)'; this.style.transform='translateY(-3px)'" onmouseout="this.style.borderColor='rgba(168,85,247,0.22)'; this.style.transform='none'">
+                  <div>
+                    <div style="display:flex; align-items:flex-start; justify-content:space-between; margin-bottom:16px;">
+                      <div style="display:flex; align-items:center; gap:14px;">
+                        <div style="width:50px; height:50px; border-radius:14px; background:linear-gradient(135deg, #7c3aed, #9333ea); color:#fff; display:flex; align-items:center; justify-content:center; box-shadow:0 6px 20px rgba(147,51,234,0.4); flex-shrink:0;">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="24" height="24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                        </div>
+                        <div>
+                          <div style="font-size:18px; font-weight:800; color:var(--ap-text); line-height:1.2;">${apEsc(a.name)}</div>
+                          <div style="font-size:12px; color:var(--ap-muted2); margin-top:3px;">Version ${apEsc(a.version || '1.0.0')}</div>
+                        </div>
+                      </div>
+                      <span class="ap-badge ap-badge-green" style="font-size:11px; padding:3px 10px;">Active</span>
+                    </div>
+
+                    <p style="font-size:13px; color:var(--ap-muted2); margin-bottom:18px; line-height:1.45; min-height:38px; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;">
+                      ${apEsc(a.description || 'No description provided for this application.')}
+                    </p>
+
+                    <!-- App ID and Key info -->
+                    <div style="background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.18); border-radius:12px; padding:12px 14px; margin-bottom:18px; font-family:var(--ap-mono); font-size:12px;">
+                      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                        <span style="color:var(--ap-muted2); font-weight:600;">APP ID:</span>
+                        <div style="display:flex; align-items:center; gap:8px;">
+                          <span style="color:var(--ap-text); font-weight:700;">${apEsc(a.app_id || a.id)}</span>
+                          <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:2px 8px; font-size:11px; height:22px;" onclick="apCopy('${apAttr(a.app_id || a.id)}')">Copy</button>
+                        </div>
+                      </div>
+                      <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <span style="color:var(--ap-muted2); font-weight:600;">SECRET:</span>
+                        <div style="display:flex; align-items:center; gap:8px;">
+                          <span style="color:var(--ap-muted2);">••••••••••••</span>
+                          <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:2px 8px; font-size:11px; height:22px;" onclick="apCopy('${apAttr(a.secret || '')}')">Copy</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Quick Stats Counters -->
+                    <div style="display:flex; gap:10px; margin-bottom:20px;">
+                      <div style="flex:1; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:10px; text-align:center;">
+                        <div style="font-size:11px; font-weight:700; color:var(--ap-muted2); text-transform:uppercase;">Users</div>
+                        <div style="font-size:18px; font-weight:800; color:var(--ap-text); margin-top:2px;">${usersCount}</div>
+                      </div>
+                      <div style="flex:1; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:10px; text-align:center;">
+                        <div style="font-size:11px; font-weight:700; color:var(--ap-muted2); text-transform:uppercase;">Licenses</div>
+                        <div style="font-size:18px; font-weight:800; color:var(--ap-text); margin-top:2px;">${keysCount}</div>
+                      </div>
+                      <div style="flex:1; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:10px; text-align:center;">
+                        <div style="font-size:11px; font-weight:700; color:var(--ap-muted2); text-transform:uppercase;">Team</div>
+                        <div style="font-size:18px; font-weight:800; color:var(--ap-text); margin-top:2px;">${teamCount}</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Open Application Button -->
+                  <div>
+                    <button class="ap-btn ap-btn-primary" style="width:100%; padding:13px; font-size:14.5px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:8px;" onclick="apOpenApp(${a.id})">
+                      <span>Open Application</span>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="16" height="16"><polyline points="9 18 15 12 9 6"/></svg>
+                    </button>
+                    <div style="display:flex; justify-content:space-between; margin-top:12px;">
+                      <button class="ap-btn ap-btn-ghost ap-btn-sm" style="font-size:12px; color:var(--ap-muted2);" onclick="apOpenAppModal(${a.id},'${apAttr(a.name)}','${apAttr(a.description||'')}','${apAttr(a.version||'1.0.0')}')">Edit Details</button>
+                      <button class="ap-btn ap-btn-ghost ap-btn-sm" style="font-size:12px; color:#ef4444;" onclick="apDelApp(${a.id})">Delete</button>
+                    </div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `}
+      </div>
+    `;
+    apEnsureAppModal();
   }
 
-  content.innerHTML = `
-    <div class="app-ws-container">
-      <!-- Applications Header -->
-      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:28px; flex-wrap:wrap; gap:16px;">
-        <div>
-          <h2 style="font-size:26px; font-weight:800; color:var(--ap-text); display:flex; align-items:center; gap:12px;">
-            My Applications
-            <span style="font-size:13px; background:rgba(147,51,234,0.18); color:#c084fc; border:1px solid rgba(168,85,247,0.3); padding:3px 10px; border-radius:12px; font-weight:700;">${apps.length}</span>
-          </h2>
-          <p style="font-size:14px; color:var(--ap-muted2); margin-top:6px;">
-            Select an application to open its dedicated management suite, or create a new one.
-          </p>
-        </div>
-        ${!AP_USER?.is_team_member ? `
-          <button class="ap-btn ap-btn-primary" style="padding:12px 22px; font-size:14px; font-weight:700; display:flex; align-items:center; gap:8px;" onclick="apOpenAppModal()">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="18" height="18"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            New Application
-          </button>
-        ` : ''}
-      </div>
+  // Fast optimistic path: Render immediately if data is already in memory
+  if (Array.isArray(apAppsList) && apAppsList.length > 0) {
+    _renderAppsGrid(apAppsList);
+  } else if (window.INITIAL_APPS && Array.isArray(window.INITIAL_APPS) && window.INITIAL_APPS.length > 0) {
+    apAppsList = window.INITIAL_APPS;
+    _renderAppsGrid(apAppsList);
+  }
 
-      <!-- Applications Grid -->
-      ${apps.length === 0 ? `
-        <div class="ap-card" style="text-align:center; padding:70px 24px; border:1px dashed var(--ap-border);">
-          <div style="width:70px; height:70px; border-radius:18px; background:rgba(147,51,234,0.15); color:#c084fc; display:flex; align-items:center; justify-content:center; margin:0 auto 20px;">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="34" height="34"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
-          </div>
-          <h3 style="font-size:18px; font-weight:700; color:var(--ap-text); margin-bottom:8px;">No applications found</h3>
-          <p style="font-size:14px; color:var(--ap-muted2); max-width:440px; margin:0 auto 24px;">Get started by creating your first software application to manage users, keys, and security.</p>
-          <button class="ap-btn ap-btn-primary" style="padding:12px 24px; font-size:14px; font-weight:700;" onclick="apOpenAppModal()">+ Create Application</button>
-        </div>
-      ` : `
-        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(360px, 1fr)); gap:22px;">
-          ${apps.map(a => {
-            const usersCount = a.credential_count || 0;
-            const keysCount = a.key_count || 0;
-            const teamCount = a.team_count || 0;
-            return `
-              <div class="ap-card" style="margin:0; padding:26px; display:flex; flex-direction:column; justify-content:space-between; border:1px solid rgba(168,85,247,0.22); border-radius:18px; background:var(--ap-bg2); transition:all 0.25s ease;" onmouseover="this.style.borderColor='rgba(168,85,247,0.55)'; this.style.transform='translateY(-3px)'" onmouseout="this.style.borderColor='rgba(168,85,247,0.22)'; this.style.transform='none'">
-                <div>
-                  <div style="display:flex; align-items:flex-start; justify-content:space-between; margin-bottom:16px;">
-                    <div style="display:flex; align-items:center; gap:14px;">
-                      <div style="width:50px; height:50px; border-radius:14px; background:linear-gradient(135deg, #7c3aed, #9333ea); color:#fff; display:flex; align-items:center; justify-content:center; box-shadow:0 6px 20px rgba(147,51,234,0.4); flex-shrink:0;">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="24" height="24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                      </div>
-                      <div>
-                        <div style="font-size:18px; font-weight:800; color:var(--ap-text); line-height:1.2;">${apEsc(a.name)}</div>
-                        <div style="font-size:12px; color:var(--ap-muted2); margin-top:3px;">Version ${apEsc(a.version || '1.0.0')}</div>
-                      </div>
-                    </div>
-                    <span class="ap-badge ap-badge-green" style="font-size:11px; padding:3px 10px;">Active</span>
-                  </div>
-
-                  <p style="font-size:13px; color:var(--ap-muted2); margin-bottom:18px; line-height:1.45; min-height:38px; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;">
-                    ${apEsc(a.description || 'No description provided for this application.')}
-                  </p>
-
-                  <!-- App ID and Key info -->
-                  <div style="background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.18); border-radius:12px; padding:12px 14px; margin-bottom:18px; font-family:var(--ap-mono); font-size:12px;">
-                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                      <span style="color:var(--ap-muted2); font-weight:600;">APP ID:</span>
-                      <div style="display:flex; align-items:center; gap:8px;">
-                        <span style="color:var(--ap-text); font-weight:700;">${apEsc(a.app_id || a.id)}</span>
-                        <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:2px 8px; font-size:11px; height:22px;" onclick="apCopy('${apAttr(a.app_id || a.id)}')">Copy</button>
-                      </div>
-                    </div>
-                    <div style="display:flex; justify-content:space-between; align-items:center;">
-                      <span style="color:var(--ap-muted2); font-weight:600;">SECRET:</span>
-                      <div style="display:flex; align-items:center; gap:8px;">
-                        <span style="color:var(--ap-muted2);">••••••••••••</span>
-                        <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:2px 8px; font-size:11px; height:22px;" onclick="apCopy('${apAttr(a.secret || '')}')">Copy</button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Quick Stats Counters -->
-                  <div style="display:flex; gap:10px; margin-bottom:20px;">
-                    <div style="flex:1; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:10px; text-align:center;">
-                      <div style="font-size:11px; font-weight:700; color:var(--ap-muted2); text-transform:uppercase;">Users</div>
-                      <div style="font-size:18px; font-weight:800; color:var(--ap-text); margin-top:2px;">${usersCount}</div>
-                    </div>
-                    <div style="flex:1; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:10px; text-align:center;">
-                      <div style="font-size:11px; font-weight:700; color:var(--ap-muted2); text-transform:uppercase;">Licenses</div>
-                      <div style="font-size:18px; font-weight:800; color:var(--ap-text); margin-top:2px;">${keysCount}</div>
-                    </div>
-                    <div style="flex:1; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:10px; text-align:center;">
-                      <div style="font-size:11px; font-weight:700; color:var(--ap-muted2); text-transform:uppercase;">Team</div>
-                      <div style="font-size:18px; font-weight:800; color:var(--ap-text); margin-top:2px;">${teamCount}</div>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Open Application Button -->
-                <div>
-                  <button class="ap-btn ap-btn-primary" style="width:100%; padding:13px; font-size:14.5px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:8px;" onclick="apOpenApp(${a.id})">
-                    <span>Open Application</span>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="16" height="16"><polyline points="9 18 15 12 9 6"/></svg>
-                  </button>
-                  <div style="display:flex; justify-content:space-between; margin-top:12px;">
-                    <button class="ap-btn ap-btn-ghost ap-btn-sm" style="font-size:12px; color:var(--ap-muted2);" onclick="apOpenAppModal(${a.id},'${apAttr(a.name)}','${apAttr(a.description||'')}','${apAttr(a.version||'1.0.0')}')">Edit Details</button>
-                    <button class="ap-btn ap-btn-ghost ap-btn-sm" style="font-size:12px; color:#ef4444;" onclick="apDelApp(${a.id})">Delete</button>
-                  </div>
-                </div>
-              </div>
-            `;
-          }).join('')}
-        </div>
-      `}
-    </div>
-  `;
-
-  apEnsureAppModal();
+  // Background fetch
+  const res = await apFetch('/applications');
+  if (res && res.data) {
+    apAppsList = res.data;
+    _renderAppsGrid(apAppsList);
+  } else if (!apAppsList || apAppsList.length === 0) {
+    _renderAppsGrid([]);
+  }
 }
 
 // ── Open Dedicated Application Workspace ──────────────────────────────────────
@@ -817,10 +833,13 @@ async function apOpenApp(appId, tab = 'overview') {
     }
   } catch(e) {}
 
-  const res = await apFetch('/applications');
-  const apps = res.data || [];
-  apAppsList = apps;
-  const app = apps.find(a => String(a.id) === String(appId));
+  let app = (apAppsList || []).find(a => String(a.id) === String(appId));
+  if (!app) {
+    const res = await apFetch('/applications');
+    const apps = res.data || [];
+    apAppsList = apps;
+    app = apps.find(a => String(a.id) === String(appId));
+  }
 
   if (!app) {
     apToast('Application not found', 'error');

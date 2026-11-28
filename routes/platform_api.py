@@ -327,12 +327,6 @@ def list_applications():
         return jsonify({"success": True, "data": res_apps})
 
     apps = db.list_applications(owner_id, role)
-    with db.get_conn() as conn:
-        for a in apps:
-            kcnt = conn.execute("SELECT COUNT(*) as n FROM license_keys WHERE application_id=?", (a["id"],)).fetchone()
-            a["key_count"] = kcnt["n"] if kcnt else 0
-            tcnt = conn.execute("SELECT COUNT(*) as n FROM app_team_members WHERE application_id=?", (a["id"],)).fetchone()
-            a["team_count"] = tcnt["n"] if tcnt else 0
     return jsonify({"success": True, "data": apps})
 
 

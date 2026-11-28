@@ -16,9 +16,12 @@ from config import AUTH_DB_PATH
 
 def get_conn() -> sqlite3.Connection:
     os.makedirs(os.path.dirname(AUTH_DB_PATH), exist_ok=True)
-    conn = sqlite3.connect(AUTH_DB_PATH)
+    conn = sqlite3.connect(AUTH_DB_PATH, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA journal_mode = WAL;")
+    conn.execute("PRAGMA synchronous = NORMAL;")
+    conn.execute("PRAGMA busy_timeout = 30000;")
     return conn
 
 
@@ -498,9 +501,12 @@ def list_applications(owner_user_id: int, role: str, all_users: bool = False) ->
         result = []
         for r in rows:
             d = dict(r)
-            with get_conn() as c2:
-                cnt = c2.execute("SELECT COUNT(*) as n FROM auth_credentials WHERE application_id=?", (d["id"],)).fetchone()
-                d["credential_count"] = cnt["n"] if cnt else 0
+            cnt = conn.execute("SELECT COUNT(*) as n FROM auth_credentials WHERE application_id=?", (d["id"],)).fetchone()
+            d["credential_count"] = cnt["n"] if cnt else 0
+            kcnt = conn.execute("SELECT COUNT(*) as n FROM license_keys WHERE application_id=?", (d["id"],)).fetchone()
+            d["key_count"] = kcnt["n"] if kcnt else 0
+            tcnt = conn.execute("SELECT COUNT(*) as n FROM app_team_members WHERE application_id=?", (d["id"],)).fetchone()
+            d["team_count"] = tcnt["n"] if tcnt else 0
             result.append(d)
         return result
 

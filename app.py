@@ -438,16 +438,17 @@ def create_app():
             # Keepalive self-ping loop to prevent Render from going to sleep
             import threading, time, requests
             def _keepalive_loop():
-                time.sleep(20)
+                time.sleep(10)
                 urls = [
-                    "https://elite-auth-api-khe1.onrender.com/health",
-                    "https://auth-peach-gamma.vercel.app/health"
+                    "https://elitereselling-auth.vercel.app/health",
+                    "https://elite-auth-api-khe1.onrender.com/health"
                 ]
+                headers = {"User-Agent": "EliteAuth-Keepalive/2.0"}
                 while True:
-                    time.sleep(240)  # Ping every 4 minutes (well below Render's 15-min limit)
+                    time.sleep(180)  # Ping every 3 minutes (Render free tier sleeps after 15m)
                     for u in urls:
                         try:
-                            requests.get(u, timeout=10)
+                            requests.get(u, headers=headers, timeout=12)
                         except Exception:
                             pass
             t_keep = threading.Thread(target=_keepalive_loop, daemon=True, name="render-keepalive-loop")
