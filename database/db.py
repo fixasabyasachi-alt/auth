@@ -585,13 +585,27 @@ def update_application_settings(app_pk: int, owner_user_id: int, role: str, **kw
 
 
 def find_app_by_ownerid_and_name(ownerid: str, name: str) -> Optional[dict]:
+    clean_owner = (ownerid or "").strip()
+    clean_name = (name or "").strip()
+    if not clean_owner or not clean_name:
+        return None
+
+    # Handle URL encoding if present
+    if "%" in clean_name:
+        import urllib.parse
+        clean_name = urllib.parse.unquote_plus(clean_name).strip()
+
     with get_conn() as conn:
         row = conn.execute(
             """SELECT a.*, u.owner_id, u.username AS owner_username
                FROM applications a JOIN platform_users u ON u.id=a.owner_user_id
-               WHERE (u.owner_id=? OR a.app_id=? OR CAST(a.id AS TEXT)=? OR CAST(u.id AS TEXT)=?) AND lower(a.name)=lower(?)
+               WHERE (lower(trim(u.owner_id))=lower(?) OR a.app_id=? OR CAST(a.id AS TEXT)=? OR CAST(u.id AS TEXT)=?) 
+                 AND (
+                     lower(trim(a.name))=lower(?)
+                     OR lower(trim(replace(a.name, '_', ' ')))=lower(trim(replace(?, '_', ' ')))
+                 )
                ORDER BY a.id DESC""",
-            (str(ownerid), str(ownerid), str(ownerid), str(ownerid), name),
+            (clean_owner, clean_owner, clean_owner, clean_owner, clean_name, clean_name),
         ).fetchone()
         return dict(row) if row else None
 

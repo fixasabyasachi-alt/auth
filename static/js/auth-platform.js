@@ -4770,7 +4770,7 @@ curl -X POST "${serverUrl}/" \\
         Compatible with standard KeyAuth loaders and custom JSON clients. Hardware ID (HWID) auto-lock and heartbeat verification run automatically.
       </p>
       <div style="background:#06060c; border:1px solid rgba(255,255,255,0.08); border-radius:12px; padding:16px 20px; font-family:var(--ap-mono); font-size:12.5px; line-height:2; color:var(--ap-text);">
-        <div><span style="color:#ef4444; font-weight:700;">KEYAUTH PROTOCOL URL:</span> <span style="color:#22c55e;">${serverUrl}/</span></div>
+        <div><span style="color:#ef4444; font-weight:700;">KEYAUTH PROTOCOL URL:</span> <span style="color:#22c55e;">${serverUrl}/api/1.3/</span> <span style="color:#94a3b8; font-size:11.5px;">(or ${serverUrl}/)</span></div>
         <div><span style="color:#38bdf8; font-weight:700;">DIRECT REST LOGIN:</span> <span style="color:#22c55e;">${serverUrl}/api/sdk/user-login</span></div>
         <div style="margin-top:6px; color:var(--ap-muted2);">
           Application ID: <span style="color:#c084fc; font-weight:700;">${currentAppId}</span> | 

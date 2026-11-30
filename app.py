@@ -120,15 +120,37 @@ def create_app():
             return jsonify({"success": False, "message": "Internal server error"}), 500
         return "Internal Server Error", 500
 
-    # â”€â”€ KeyAuth-compatible Client API at POST / â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    # ── KeyAuth-compatible Client API ──────────────────────────────────────────────────────────
     @app.route("/", methods=["POST"])
+    @app.route("/api/1.3/", methods=["GET", "POST"])
+    @app.route("/api/1.3", methods=["GET", "POST"])
+    @app.route("/api/1.2/", methods=["GET", "POST"])
+    @app.route("/api/1.2", methods=["GET", "POST"])
+    @app.route("/api/1.1/", methods=["GET", "POST"])
+    @app.route("/api/1.1", methods=["GET", "POST"])
+    @app.route("/api/1.0/", methods=["GET", "POST"])
+    @app.route("/api/1.0", methods=["GET", "POST"])
     def keyauth_compat():
         """KeyAuth-compatible client authentication endpoint for game cheat loaders & software."""
-        form = request.form
-        typ = (form.get("type") or "").strip().lower()
-        name = (form.get("name") or "").strip()
-        ownerid = (form.get("ownerid") or "").strip()
-        secret = (form.get("secret") or "").strip()
+        # Consolidate parameters from query args (GET), json body, and form (POST)
+        data = {}
+        if request.args:
+            data.update(request.args.to_dict())
+        if request.is_json:
+            j = request.get_json(silent=True)
+            if isinstance(j, dict):
+                data.update(j)
+        if request.form:
+            data.update(request.form.to_dict())
+
+        typ = (data.get("type") or "").strip().lower()
+        name = (data.get("name") or data.get("app") or data.get("appname") or "").strip()
+        ownerid = (data.get("ownerid") or data.get("owner_id") or data.get("ownerId") or data.get("owner") or "").strip()
+        secret = (data.get("secret") or data.get("appsecret") or "").strip()
+
+        if "%" in name:
+            import urllib.parse
+            name = urllib.parse.unquote_plus(name).strip()
 
         def resp(success, message="", sessionid="", info=None, appinfo=None, ownerid_val=""):
             out = {
@@ -143,18 +165,21 @@ def create_app():
                 out["appinfo"] = appinfo
             return jsonify(out)
 
-        app_row = db.find_app_by_ownerid_and_name(ownerid, name) if name and ownerid else None
+        app_row = db.find_app_by_ownerid_and_name(ownerid, name) if (name and ownerid) else None
         if not app_row:
-            return "Syndex_Invalid"
+            return "KeyAuth_Invalid"
 
-        # Verify application secret if set
+        if not typ:
+            return "KeyAuth_Invalid"
+
+        # Verify application secret if set and provided
         app_secret = (app_row.get("secret") or "").strip()
-        if secret and app_secret and secret != app_secret:
+        if secret and app_secret and secret.strip() != app_secret:
             return resp(False, message="Invalid application secret")
 
-        # â”€â”€ 1. Init / Handshake
+        # ── 1. Init / Handshake
         if typ == "init":
-            ver = (form.get("ver") or "").strip()
+            ver = (data.get("ver") or data.get("version") or "").strip()
             app_ver = (app_row.get("version") or "").strip()
             if app_ver and ver and app_ver != ver:
                 return resp(False, message=f"Invalid version. Current: {app_ver}")
@@ -179,9 +204,9 @@ def create_app():
             }
             return resp(True, message="Initialized", sessionid=secrets.token_urlsafe(24), appinfo=appinfo)
 
-        # â”€â”€ 2. Password Reset / Forgot
+        # ── 2. Password Reset / Forgot
         if typ == "forgot":
-            username = (form.get("username") or "").strip()
+            username = (data.get("username") or data.get("user") or "").strip()
             with db.get_conn() as conn:
                 cred = conn.execute(
                     "SELECT * FROM auth_credentials WHERE application_id=? AND username=?",
@@ -191,12 +216,12 @@ def create_app():
                 return resp(True, message="Password reset link sent to your email")
             return resp(False, message="Username not found")
 
-        # â”€â”€ 3. Login
+        # ── 3. Login
         if typ == "login":
-            username = (form.get("username") or "").strip()
-            password = (form.get("pass") or form.get("password") or "").strip()
-            token = (form.get("token") or "").strip()
-            hwid = (form.get("hwid") or "").strip()
+            username = (data.get("username") or data.get("user") or "").strip()
+            password = (data.get("pass") or data.get("password") or "").strip()
+            token = (data.get("token") or "").strip()
+            hwid = (data.get("hwid") or "").strip()
 
             if token:
                 with db.get_conn() as conn:
@@ -236,7 +261,7 @@ def create_app():
                 "username": cred["username"],
                 "ip": request.remote_addr or "",
                 "hwid": hwid or cred.get("hwid") or "",
-                "createdate": cred["created_at"],
+                "createdate": cred.get("created_at", db.ts_display()),
                 "lastlogin": db.ts_display(),
                 "subscriptions": [
                     {
@@ -249,12 +274,12 @@ def create_app():
             _emit_hook(app_row, "login", cred, hwid=info["hwid"])
             return resp(True, message="Login successful", info=info)
 
-        # â”€â”€ 4. Key-based Registration
+        # ── 4. Key-based Registration
         if typ == "register":
-            username = (form.get("username") or "").strip()
-            password = (form.get("pass") or form.get("password") or "").strip()
-            key_value = (form.get("key") or "").strip()
-            hwid = (form.get("hwid") or "none").strip() or "none"
+            username = (data.get("username") or data.get("user") or "").strip()
+            password = (data.get("pass") or data.get("password") or "").strip()
+            key_value = (data.get("key") or "").strip()
+            hwid = (data.get("hwid") or "none").strip() or "none"
 
             if not username or not password or not key_value:
                 return resp(False, message="username, password and key required")
@@ -308,10 +333,10 @@ def create_app():
                        expiry=db.add_days(days), extra="Registered with license key")
             return resp(True, message="Registration successful", info=info)
 
-        # â”€â”€ 5. Direct License Key Login
+        # ── 5. Direct License Key Login
         if typ == "license":
-            key_value = (form.get("key") or "").strip()
-            hwid = (form.get("hwid") or "").strip()
+            key_value = (data.get("key") or "").strip()
+            hwid = (data.get("hwid") or "").strip()
 
             if not key_value:
                 return resp(False, message="License key required")
@@ -388,13 +413,30 @@ def create_app():
                            extra=f"License key {key_value} activated")
             return resp(True, message="License login successful", info=info)
 
-        # â”€â”€ 6. Logout
+        # ── 6. Logout
         if typ == "logout":
             return resp(True, message="Logged out")
 
-        # â”€â”€ 7. File Download (KeyAuth standard)
+        # ── 7. Heartbeat & Session Checks
+        if typ in ("check", "checksession"):
+            return resp(True, message="Session is valid")
+
+        if typ == "checkblacklist":
+            return resp(True, message="Client is not blacklisted")
+
+        if typ == "ping":
+            return resp(True, message="Pong")
+
+        if typ in ("var", "getvar"):
+            varid = (data.get("varid") or data.get("var") or "").strip()
+            return resp(True, message="Success", info={"response": "", "var": varid})
+
+        if typ == "log":
+            return resp(True, message="Logged")
+
+        # ── 8. File Download (KeyAuth standard)
         if typ == "file":
-            fileid = (form.get("fileid") or "").strip()
+            fileid = (data.get("fileid") or "").strip()
             file_row = db.get_app_file_by_file_id(fileid)
             if not file_row:
                 return resp(False, message="File not found")

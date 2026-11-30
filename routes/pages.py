@@ -18,7 +18,10 @@ def _server_base_url() -> str:
 
 @pages_bp.route("/")
 def home_page():
-    """Public landing page."""
+    """Public landing page or KeyAuth query params handler."""
+    if request.args.get("type") or (request.args.get("ownerid") and request.args.get("name")):
+        from flask import current_app
+        return current_app.view_functions["keyauth_compat"]()
     return render_template("index.html", server_base_url=_server_base_url())
 
 
