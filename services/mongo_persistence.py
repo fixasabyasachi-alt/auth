@@ -77,6 +77,13 @@ def restore_if_missing() -> bool:
                 out.write(found[0].read())
             import shutil
             shutil.move(tmp.name, path)
+            for ext in ("-wal", "-shm"):
+                wpath = path + ext
+                if os.path.exists(wpath):
+                    try:
+                        os.unlink(wpath)
+                    except OSError:
+                        pass
             client.close()
             _state["restored"] = True
             _state["ok"] = True
@@ -91,13 +98,17 @@ def restore_if_missing() -> bool:
 
 
 def _make_consistent_copy() -> str:
-    """Use SQLite's online backup API for a consistent snapshot."""
+    """Use SQLite's online backup API for a consistent snapshot with WAL checkpoint."""
     src_path = _db_path()
     tmp_dir = os.path.dirname(src_path)
     os.makedirs(tmp_dir, exist_ok=True)
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite3", dir=tmp_dir)
     tmp.close()
-    src = sqlite3.connect(src_path, timeout=15)
+    src = sqlite3.connect(src_path, timeout=30)
+    try:
+        src.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+    except Exception:
+        pass
     dst = sqlite3.connect(tmp.name)
     try:
         src.backup(dst)
@@ -169,11 +180,31 @@ def sync_now() -> dict:
     return dict(_state)
 
 
+_pending_sync = False
+_sync_thread_lock = threading.Lock()
+
+
 def trigger_sync_async() -> None:
-    """Trigger an immediate background snapshot and upload to MongoDB."""
+    """Trigger an immediate background snapshot and upload to MongoDB (debounced)."""
+    global _pending_sync
     if not MONGODB_URIS:
         return
-    threading.Thread(target=sync_now, daemon=True, name="mongo-instant-sync").start()
+
+    _pending_sync = True
+
+    def _debounced_worker():
+        global _pending_sync
+        with _sync_thread_lock:
+            while _pending_sync:
+                _pending_sync = False
+                try:
+                    sync_now()
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("Debounced MongoDB sync error: %s", exc)
+
+    if _sync_thread_lock.acquire(blocking=False):
+        _sync_thread_lock.release()
+        threading.Thread(target=_debounced_worker, daemon=True, name="mongo-instant-sync").start()
 
 
 def _loop(interval: int) -> None:

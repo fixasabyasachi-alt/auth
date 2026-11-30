@@ -25,6 +25,15 @@ def get_conn() -> sqlite3.Connection:
     return conn
 
 
+def notify_db_write() -> None:
+    """Invoked after any insert, update, or delete in SQLite to trigger async sync to MongoDB."""
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+
+
 def ts_display() -> str:
     return datetime.utcnow().strftime("%d/%m/%Y, %H:%M")
 
@@ -394,7 +403,9 @@ def create_platform_user(*, username: str, email: Optional[str], password_hash: 
         )
         uid = int(cur.lastrowid)
         row = conn.execute("SELECT * FROM platform_users WHERE id=?", (uid,)).fetchone()
-        return dict(row)
+        res = dict(row)
+    notify_db_write()
+    return res
 
 
 def update_platform_user(uid: int, *, username: Optional[str] = None, email: Optional[str] = None,
@@ -426,6 +437,7 @@ def update_platform_user(uid: int, *, username: Optional[str] = None, email: Opt
     vals.append(uid)
     with get_conn() as conn:
         conn.execute(f"UPDATE platform_users SET {','.join(sets)} WHERE id=?", vals)
+    notify_db_write()
     return True
 
 
@@ -437,12 +449,14 @@ def delete_platform_user(uid: int) -> bool:
         if u["role"] == "superadmin" or u["username"] == "Dhruv":
             raise ValueError("Superadmin root account is protected and cannot be deleted.")
         conn.execute("DELETE FROM platform_users WHERE id=?", (uid,))
-        return True
+    notify_db_write()
+    return True
 
 
 def update_credits(uid: int, new_credits: int) -> None:
     with get_conn() as conn:
         conn.execute("UPDATE platform_users SET credits=? WHERE id=?", (new_credits, uid))
+    notify_db_write()
 
 
 # â”€â”€ Applications CRUD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -521,7 +535,9 @@ def create_application(*, owner_user_id: int, name: str, description: str = "", 
         )
         rid = int(cur.lastrowid)
         row = conn.execute("SELECT * FROM applications WHERE id=?", (rid,)).fetchone()
-        return dict(row)
+        res = dict(row)
+    notify_db_write()
+    return res
 
 
 get_application_by_id = None
@@ -545,7 +561,8 @@ def delete_application(app_pk: int, owner_user_id: int, role: str) -> bool:
             if not row:
                 return False
         conn.execute("DELETE FROM applications WHERE id=?", (app_pk,))
-        return True
+    notify_db_write()
+    return True
 
 
 def update_application_settings(app_pk: int, owner_user_id: int, role: str, **kwargs: Any) -> bool:
@@ -563,6 +580,7 @@ def update_application_settings(app_pk: int, owner_user_id: int, role: str, **kw
     vals.append(app_pk)
     with get_conn() as conn:
         conn.execute(f"UPDATE applications SET {','.join(sets)} WHERE id=?", vals)
+    notify_db_write()
     return True
 
 
@@ -629,7 +647,9 @@ def create_auth_credential(*, owner_user_id: int, application_id: int, username:
                VALUES(?,?,?,?,?,?,?,1,?,?)""",
             (owner_user_id, application_id, username, password, days, hwid, notes, ts_display(), expires_at),
         )
-        return int(cur.lastrowid)
+        res = int(cur.lastrowid)
+    notify_db_write()
+    return res
 
 
 def toggle_auth_credential(cred_id: int, owner_user_id: int, role: str) -> bool:
@@ -641,7 +661,8 @@ def toggle_auth_credential(cred_id: int, owner_user_id: int, role: str) -> bool:
             return False
         new_active = 0 if int(row["active"]) else 1
         conn.execute("UPDATE auth_credentials SET active=? WHERE id=?", (new_active, cred_id))
-        return True
+    notify_db_write()
+    return True
 
 
 def extend_auth_credential(cred_id: int, owner_user_id: int, role: str, extra_days: int) -> bool:
@@ -666,7 +687,8 @@ def extend_auth_credential(cred_id: int, owner_user_id: int, role: str, extra_da
         new_expires = new_dt.strftime("%d/%m/%Y")
         new_days = max(0, int(row["days"] or 0) + int(extra_days))
         conn.execute("UPDATE auth_credentials SET expires_at=?, days=? WHERE id=?", (new_expires, new_days, cred_id))
-        return True
+    notify_db_write()
+    return True
 
 
 def ban_auth_credential(cred_id: int, owner_user_id: int, role: str, reason: str = "") -> bool:
@@ -681,7 +703,8 @@ def ban_auth_credential(cred_id: int, owner_user_id: int, role: str, reason: str
             conn.execute("UPDATE auth_credentials SET banned=NULL, active=1 WHERE id=?", (cred_id,))
         else:
             conn.execute("UPDATE auth_credentials SET banned=?, active=0 WHERE id=?", (banned_val, cred_id))
-        return True
+    notify_db_write()
+    return True
 
 
 def delete_auth_credential(cred_id: int, owner_user_id: int, role: str) -> bool:
@@ -692,7 +715,8 @@ def delete_auth_credential(cred_id: int, owner_user_id: int, role: str) -> bool:
         if role != "superadmin" and int(row["owner_user_id"]) != owner_user_id:
             return False
         conn.execute("DELETE FROM auth_credentials WHERE id=?", (cred_id,))
-        return True
+    notify_db_write()
+    return True
 
 
 def get_credential_by_login(application_id: int, username: str, password: str) -> Optional[dict]:
@@ -716,6 +740,7 @@ def get_credential_by_username(application_id: int, username: str) -> Optional[d
 def update_credential_hwid(cred_id: int, hwid: str) -> None:
     with get_conn() as conn:
         conn.execute("UPDATE auth_credentials SET hwid=? WHERE id=?", (hwid, cred_id))
+    notify_db_write()
 
 
 # â”€â”€ License Keys CRUD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -757,12 +782,15 @@ def create_license_key(*, owner_user_id: int, application_id: int = 0, key_type:
         )
         rid = int(cur.lastrowid)
         row = conn.execute("SELECT * FROM license_keys WHERE id=?", (rid,)).fetchone()
-        return dict(row)
+        res = dict(row)
+    notify_db_write()
+    return res
 
 
 def delete_license_key(key_id: int) -> None:
     with get_conn() as conn:
         conn.execute("DELETE FROM license_keys WHERE id=?", (key_id,))
+    notify_db_write()
 
 
 def get_license_key_by_value(key_value: str, owner_user_id: Optional[int] = None) -> Optional[dict]:
@@ -783,6 +811,7 @@ def get_license_key_by_value(key_value: str, owner_user_id: Optional[int] = None
 def mark_key_used(key_id: int, assigned_to: str) -> None:
     with get_conn() as conn:
         conn.execute("UPDATE license_keys SET used=1, assigned_to=? WHERE id=?", (assigned_to, key_id))
+    notify_db_write()
 
 
 def extend_license_key(key_id: int, owner_user_id: int, role: str, extra_days: int) -> bool:
@@ -807,7 +836,8 @@ def extend_license_key(key_id: int, owner_user_id: int, role: str, extra_days: i
         new_expires = new_dt.strftime("%d/%m/%Y")
         new_days = max(0, int(row["days"] or 0) + int(extra_days))
         conn.execute("UPDATE license_keys SET expires_at=?, days=? WHERE id=?", (new_expires, new_days, key_id))
-        return True
+    notify_db_write()
+    return True
 
 
 # â”€â”€ Webhooks CRUD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -853,7 +883,9 @@ def create_webhook(*, owner_user_id: int, url: str, events: str, secret: str = "
                VALUES(?,?,?,?,?,1,?,NULL)""",
             (owner_user_id, int(application_id or 0), url, events, secret, ts_display()),
         )
-        return int(cur.lastrowid)
+        res = int(cur.lastrowid)
+    notify_db_write()
+    return res
 
 
 def touch_webhook(wh_id: int) -> None:
@@ -864,7 +896,10 @@ def touch_webhook(wh_id: int) -> None:
 def toggle_webhook(wh_id: int, active: bool) -> bool:
     with get_conn() as conn:
         cur = conn.execute("UPDATE webhooks SET active=? WHERE id=?", (1 if active else 0, int(wh_id)))
-        return cur.rowcount > 0
+        ok = cur.rowcount > 0
+    if ok:
+        notify_db_write()
+    return ok
 
 
 def delete_webhook(wh_id: int, owner_user_id: int, role: str) -> bool:
@@ -875,7 +910,8 @@ def delete_webhook(wh_id: int, owner_user_id: int, role: str) -> bool:
         if role != "superadmin" and int(row["owner_user_id"]) != owner_user_id:
             return False
         conn.execute("DELETE FROM webhooks WHERE id=?", (wh_id,))
-        return True
+    notify_db_write()
+    return True
 
 
 # â”€â”€ API Keys (Developer & External Websites) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -906,7 +942,9 @@ def create_developer_api_key(owner_user_id: int, application_id: Optional[int] =
             (owner_user_id, application_id, key_val, name, ts_display())
         )
         row = conn.execute("SELECT * FROM api_keys WHERE id=?", (cur.lastrowid,)).fetchone()
-        return dict(row)
+        res = dict(row)
+    notify_db_write()
+    return res
 
 
 def delete_developer_api_key(key_id: int, owner_user_id: int, role: str = "") -> bool:
@@ -915,7 +953,8 @@ def delete_developer_api_key(key_id: int, owner_user_id: int, role: str = "") ->
             conn.execute("DELETE FROM api_keys WHERE id=?", (key_id,))
         else:
             conn.execute("DELETE FROM api_keys WHERE id=? AND owner_user_id=?", (key_id, owner_user_id))
-        return True
+    notify_db_write()
+    return True
 
 
 def get_or_create_app_api_key(owner_user_id: int, application_id: int) -> dict:
@@ -946,7 +985,9 @@ def get_or_create_app_api_key(owner_user_id: int, application_id: int) -> dict:
                WHERE k.id = ?""",
             (cur.lastrowid,)
         ).fetchone()
-        return dict(row)
+        res = dict(row)
+    notify_db_write()
+    return res
 
 
 def regenerate_app_api_key(owner_user_id: int, application_id: int) -> dict:
@@ -970,7 +1011,9 @@ def regenerate_app_api_key(owner_user_id: int, application_id: int) -> dict:
                WHERE k.id = ?""",
             (cur.lastrowid,)
         ).fetchone()
-        return dict(row)
+        res = dict(row)
+    notify_db_write()
+    return res
 
 
 def authenticate_api_key(token: str) -> Optional[dict]:
@@ -1075,7 +1118,9 @@ def create_app_team_member(*, application_id: int, owner_user_id: int, username:
         )
         rid = int(cur.lastrowid)
         row = conn.execute("SELECT id, application_id, owner_user_id, username, role_title, permissions, created_at FROM app_team_members WHERE id=?", (rid,)).fetchone()
-        return dict(row)
+        res = dict(row)
+    notify_db_write()
+    return res
 
 
 def update_app_team_member(member_id: int, *, password_hash: Optional[str] = None, role_title: Optional[str] = None, permissions: Optional[str] = None) -> bool:
@@ -1095,13 +1140,15 @@ def update_app_team_member(member_id: int, *, password_hash: Optional[str] = Non
             return False
         params.append(member_id)
         conn.execute(f"UPDATE app_team_members SET {', '.join(updates)} WHERE id=?", params)
-        return True
+    notify_db_write()
+    return True
 
 
 def delete_app_team_member(member_id: int) -> bool:
     with get_conn() as conn:
         conn.execute("DELETE FROM app_team_members WHERE id=?", (member_id,))
-        return True
+    notify_db_write()
+    return True
 
 
 def list_owner_team_members(owner_user_id: int, role: str) -> list[dict]:
@@ -1127,7 +1174,9 @@ def create_team_member(*, owner_user_id: int, username: str, password_hash: str,
         )
         rid = int(cur.lastrowid)
         row = conn.execute("SELECT id, application_id, owner_user_id, username, role_title, permissions, assigned_app_ids, created_at FROM app_team_members WHERE id=?", (rid,)).fetchone()
-        return dict(row)
+        res = dict(row)
+    notify_db_write()
+    return res
 
 
 def update_team_member(member_id: int, *, password_hash: Optional[str] = None, role_title: Optional[str] = None, permissions: Optional[str] = None, assigned_app_ids: Optional[str] = None) -> bool:
@@ -1150,13 +1199,15 @@ def update_team_member(member_id: int, *, password_hash: Optional[str] = None, r
             return False
         params.append(member_id)
         conn.execute(f"UPDATE app_team_members SET {', '.join(updates)} WHERE id=?", params)
-        return True
+    notify_db_write()
+    return True
 
 
 def delete_team_member(member_id: int) -> bool:
     with get_conn() as conn:
         conn.execute("DELETE FROM app_team_members WHERE id=?", (member_id,))
-        return True
+    notify_db_write()
+    return True
 
 
 # â”€â”€ Application Files (DLLs, EXEs, Loaders, Configs) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -1250,6 +1301,7 @@ def delete_app_file(file_id_num: int) -> Optional[dict]:
         return None
     with get_conn() as conn:
         conn.execute("DELETE FROM app_files WHERE id=?", (file_id_num,))
+    notify_db_write()
     return file_info
 
 
@@ -1313,4 +1365,5 @@ def save_discord_bot_config(
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (owner_user_id, bot_token, guild_id, role_id, channel_id, bot_prefix, is_enabled, activity_status, now, now),
             )
+    notify_db_write()
     return get_discord_bot_config(owner_user_id)

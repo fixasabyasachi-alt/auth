@@ -377,6 +377,36 @@ def delete_application(app_id):
     return jsonify({"success": False, "message": "Not found"}), 404
 
 
+@platform_bp.route("/applications/<int:app_id>/settings", methods=["PUT", "POST"])
+@platform_bp.route("/applications/<int:app_id>", methods=["PUT", "POST", "PATCH"])
+@api_login_required
+def update_application_settings_endpoint(app_id):
+    owner_id = _platform_user_id()
+    role = _platform_role()
+    body = request.json or {}
+    kwargs = {}
+    if "name" in body:
+        kwargs["name"] = (body["name"] or "").strip()
+    if "description" in body:
+        kwargs["description"] = (body["description"] or "").strip()
+    if "version" in body:
+        kwargs["version"] = (body["version"] or "1.0.0").strip()
+
+    if not kwargs:
+        return jsonify({"success": False, "message": "No fields to update"}), 400
+
+    ok = db.update_application_settings(app_id, owner_id, role, **kwargs)
+    if ok:
+        try:
+            from services import mongo_persistence
+            mongo_persistence.trigger_sync_async()
+        except Exception:
+            pass
+        updated_app = db.get_application(app_id)
+        return jsonify({"success": True, "data": updated_app})
+    return jsonify({"success": False, "message": "Application not found or unauthorized"}), 404
+
+
 @platform_bp.route("/applications/<int:app_id>/reset-secret", methods=["POST"])
 @api_login_required
 def reset_app_secret(app_id):
