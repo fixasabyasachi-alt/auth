@@ -6983,11 +6983,6 @@ async function apSubmitGenerateAppKey() {
     lowercase,
     notes
   });
-    days,
-    key_type: 'standard',
-    assigned_to,
-    notes
-  });
 
   if (res.success) {
     apToast(`${count} License key(s) generated successfully!`, 'success');
