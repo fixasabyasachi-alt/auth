@@ -860,24 +860,36 @@ def list_webhooks(owner_user_id: int, role: str, application_id: int | None = No
     with get_conn() as conn:
         if application_id is not None:
             rows = conn.execute(
-                "SELECT * FROM webhooks WHERE application_id=? ORDER BY id DESC",
+                """SELECT w.*, a.name as app_name FROM webhooks w
+                   LEFT JOIN applications a ON a.id=w.application_id
+                   WHERE (w.application_id=? OR w.application_id=0 OR w.application_id IS NULL)
+                   ORDER BY w.id DESC""",
                 (int(application_id),),
             ).fetchall()
         elif role == "superadmin":
-            rows = conn.execute("SELECT * FROM webhooks ORDER BY id DESC").fetchall()
+            rows = conn.execute(
+                """SELECT w.*, a.name as app_name FROM webhooks w
+                   LEFT JOIN applications a ON a.id=w.application_id
+                   ORDER BY w.id DESC"""
+            ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT * FROM webhooks WHERE owner_user_id=? ORDER BY id DESC",
+                """SELECT w.*, a.name as app_name FROM webhooks w
+                   LEFT JOIN applications a ON a.id=w.application_id
+                   WHERE w.owner_user_id=? ORDER BY w.id DESC""",
                 (owner_user_id,),
             ).fetchall()
         return [dict(r) for r in rows]
 
 
 def list_active_webhooks_for_app(application_id: int) -> list[dict]:
-    """Webhooks that should receive events for a specific application."""
+    """Webhooks that should receive events for a specific application (or global)."""
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT * FROM webhooks WHERE application_id=? AND active=1 ORDER BY id ASC",
+            """SELECT * FROM webhooks 
+               WHERE (application_id=? OR application_id=0 OR application_id IS NULL) 
+                 AND active=1 
+               ORDER BY id ASC""",
             (int(application_id),),
         ).fetchall()
         return [dict(r) for r in rows]

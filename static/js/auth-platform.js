@@ -4300,20 +4300,24 @@ async function apWebhooks() {
   document.getElementById('ap-content').innerHTML = `
     <div class="ap-card">
       <div class="ap-card-hd">
-        <div><div class="ap-card-title">Webhooks</div><div class="ap-card-sub">HTTP POST event notifications for your app.</div></div>
+        <div><div class="ap-card-title">Discord &amp; Event Webhooks</div><div class="ap-card-sub">Real-time HTTP POST notifications &amp; Discord embed logs for auth events.</div></div>
         <button class="ap-btn ap-btn-primary ap-btn-sm" onclick="apOpenWHModal()">+ Add Webhook</button>
       </div>
       <div style="overflow-x:auto">
         <table class="ap-table">
-          <thead><tr><th>URL</th><th>Events</th><th>Status</th><th>Last Trigger</th><th></th></tr></thead>
+          <thead><tr><th>Application</th><th>Endpoint URL</th><th>Events</th><th>Status</th><th>Last Trigger</th><th style="text-align:right">Actions</th></tr></thead>
           <tbody>
-            ${whs.length===0?`<tr><td colspan="5" class="ap-empty">No webhooks yet.</td></tr>`:
+            ${whs.length===0?`<tr><td colspan="6" class="ap-empty">No webhooks configured yet. Click "+ Add Webhook" above.</td></tr>`:
             whs.map(w=>`<tr>
-              <td class="ap-mono" style="font-size:11px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${apEsc(w.url)}</td>
+              <td style="font-size:12px;font-weight:700;color:#c084fc;">${apEsc(w.app_name || (w.application_id ? 'App #' + w.application_id : 'All Applications'))}</td>
+              <td class="ap-mono" style="font-size:11px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${apEsc(w.url)}</td>
               <td style="font-size:11px">${apEsc(w.events||'all')}</td>
               <td>${w.active?`<span class="ap-badge ap-badge-green">Active</span>`:`<span class="ap-badge ap-badge-gray">Inactive</span>`}</td>
-              <td style="font-size:11px;color:var(--ap-muted)">${apEsc(w.last_trigger||'Never')}</td>
-              <td><button class="ap-btn ap-btn-danger ap-btn-sm" onclick="apDelWH(${w.id})">Delete</button></td>
+              <td style="font-size:11px;color:var(--ap-muted2)">${apEsc(w.last_trigger||'Never')}</td>
+              <td style="text-align:right;white-space:nowrap">
+                <button class="ap-btn ap-btn-secondary ap-btn-sm" style="margin-right:6px;" onclick="apTestWH(${w.id}, this)">Test</button>
+                <button class="ap-btn ap-btn-danger ap-btn-sm" onclick="apDelWH(${w.id})">Delete</button>
+              </td>
             </tr>`).join('')}
           </tbody>
         </table>
@@ -4323,18 +4327,47 @@ async function apWebhooks() {
 }
 
 function apEnsureWHModal() {
-  if (document.getElementById('ap-wh-modal')) return;
-  const evts = ['login','register','logout','ban','expire','keyuse'];
-  const chks = evts.map(e=>`<label style="display:flex;align-items:center;gap:7px;font-size:13px;margin-bottom:7px"><input type="checkbox" id="ap-wh-ev-${e}" style="accent-color:var(--ap-red)"/>${e}</label>`).join('');
+  if (document.getElementById('ap-wh-modal')) {
+    const appSelect = document.getElementById('ap-wh-app');
+    if (appSelect) {
+      let activeApp = apAppsList.find(a => String(a.id) === String(apActiveAppId)) || (apAppsList.length > 0 ? apAppsList[0] : null);
+      let opts = '<option value="0">All Applications (Global Webhook)</option>';
+      opts += apAppsList.map(a => `<option value="${a.id}" ${activeApp && activeApp.id === a.id ? 'selected' : ''}>${apEsc(a.name)} (ID: ${a.id})</option>`).join('');
+      appSelect.innerHTML = opts;
+    }
+    return;
+  }
+  const evts = ['login','register','keyuse','ban','expire','logout'];
+  const chks = evts.map(e=>`<label style="display:flex;align-items:center;gap:7px;font-size:13px;margin-bottom:7px"><input type="checkbox" id="ap-wh-ev-${e}" checked style="accent-color:var(--ap-red)"/>${e}</label>`).join('');
+  
+  let activeApp = apAppsList.find(a => String(a.id) === String(apActiveAppId)) || (apAppsList.length > 0 ? apAppsList[0] : null);
+  let opts = '<option value="0">All Applications (Global Webhook)</option>';
+  opts += apAppsList.map(a => `<option value="${a.id}" ${activeApp && activeApp.id === a.id ? 'selected' : ''}>${apEsc(a.name)} (ID: ${a.id})</option>`).join('');
+
   const m = document.createElement('div');
   m.className = 'ap-modal-overlay hidden'; m.id = 'ap-wh-modal';
   m.innerHTML = `<div class="ap-modal">
-    <div class="ap-modal-hd"><h3>Add Webhook</h3><button class="ap-modal-close" onclick="apCloseModal('ap-wh-modal')">×</button></div>
+    <div class="ap-modal-hd"><h3>Add Discord / Event Webhook</h3><button class="ap-modal-close" onclick="apCloseModal('ap-wh-modal')">×</button></div>
     <div class="ap-modal-body">
-      <div class="ap-field"><label>Endpoint URL *</label><input id="ap-wh-url" placeholder="https://your-server.com/webhook"/></div>
-      <div class="ap-field"><label>Events</label>${chks}</div>
-      <div class="ap-field"><label>Secret (optional)</label><input id="ap-wh-secret" placeholder="Shared secret for signature verification"/></div>
-      <button class="ap-btn ap-btn-primary" style="width:100%;justify-content:center" onclick="apSubmitWH()">Create</button>
+      <div class="ap-field">
+        <label>Target Application</label>
+        <select class="ap-select" id="ap-wh-app" style="width:100%;margin-bottom:12px">${opts}</select>
+      </div>
+      <div class="ap-field">
+        <label>Discord / Endpoint URL *</label>
+        <input class="ap-input" id="ap-wh-url" placeholder="https://discord.com/api/webhooks/..."/>
+      </div>
+      <div class="ap-field">
+        <label>Subscribed Events</label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#06060c;padding:10px 14px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);margin-bottom:12px;">
+          ${chks}
+        </div>
+      </div>
+      <div class="ap-field">
+        <label>Secret Key (optional)</label>
+        <input class="ap-input" id="ap-wh-secret" placeholder="Optional signature secret"/>
+      </div>
+      <button class="ap-btn ap-btn-primary" style="width:100%;justify-content:center;margin-top:8px" onclick="apSubmitWH()">Save Webhook</button>
     </div>
   </div>`;
   document.body.appendChild(m);
@@ -4343,12 +4376,38 @@ function apEnsureWHModal() {
 function apOpenWHModal() { apOpenModal('ap-wh-modal'); }
 async function apSubmitWH(){
   const url=document.getElementById('ap-wh-url').value.trim();
-  if(!url){apToast('URL required','error');return;}
-  const evts=['login','register','logout','ban','expire','keyuse'].filter(e=>document.getElementById(`ap-wh-ev-${e}`)?.checked).join(',')||'all';
-  const res=await apFetch('/webhooks','POST',{url,events:evts,secret:document.getElementById('ap-wh-secret').value.trim()});
-  if(res.success){apToast('Webhook created!','success');apCloseModal('ap-wh-modal');await apWebhooks();}
-  else apToast(res.message||'Failed','error');
+  if(!url){apToast('Webhook URL required','error');return;}
+  const appId=parseInt(document.getElementById('ap-wh-app')?.value || '0', 10);
+  const evts=['login','register','keyuse','ban','expire','logout'].filter(e=>document.getElementById(`ap-wh-ev-${e}`)?.checked).join(',')||'all';
+  const secret=document.getElementById('ap-wh-secret').value.trim();
+  const res=await apFetch('/webhooks','POST',{url,application_id:appId,events:evts,secret});
+  if(res.success){
+    apToast('Webhook created & active!','success');
+    apCloseModal('ap-wh-modal');
+    document.getElementById('ap-wh-url').value='';
+    await apWebhooks();
+  } else {
+    apToast(res.message||'Failed to save webhook','error');
+  }
 }
+
+async function apTestWH(id, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Testing...'; }
+  try {
+    const res = await apFetch(`/webhooks/${id}/test`, 'POST');
+    if (res.success) {
+      apToast('Discord test log delivered successfully! Check your Discord channel.', 'success');
+      await apWebhooks();
+    } else {
+      apToast(res.message || 'Delivery failed. Check webhook URL.', 'error');
+    }
+  } catch (e) {
+    apToast('Test error: ' + e.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Test'; }
+  }
+}
+
 async function apDelWH(id) {
   const ok = await apConfirm({
     title: 'Delete Webhook',

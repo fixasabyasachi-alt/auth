@@ -142,14 +142,25 @@ def is_safe_webhook_url(url: str) -> bool:
         if parsed.username or parsed.password:
             return False
         host = parsed.hostname
-        # literal IP
+        # literal IP check
         try:
-            return _is_public_ip(host)
-        except Exception:
+            addr = ipaddress.ip_address(host)
+            return addr.is_global
+        except ValueError:
             pass
+
+        # Resolve hostname and verify resolved public IPs
         infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
         if not infos:
             return False
-        return all(_is_public_ip(info[4][0]) for info in infos)
+        for info in infos:
+            ip = info[4][0]
+            try:
+                addr = ipaddress.ip_address(ip)
+                if not addr.is_global:
+                    return False
+            except ValueError:
+                return False
+        return True
     except Exception:
         return False

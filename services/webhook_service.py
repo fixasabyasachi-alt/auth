@@ -121,22 +121,26 @@ def build_payload(event: str, *, app_name: str, username: str, hwid: str,
     }
 
 
-def _post_webhook(url: str, payload: dict) -> None:
+def _post_webhook(url: str, payload: dict) -> bool:
     try:
         resp = requests.post(url, json=payload, timeout=8)
         if resp.status_code >= 400:
             log.warning("webhook %s returned %s: %s", url, resp.status_code, resp.text[:200])
+            return False
+        return True
     except Exception as exc:  # noqa: BLE001
         log.warning("webhook delivery failed: %s", exc)
+        return False
 
 
 def _deliver(webhooks: list[dict], payload: dict) -> None:
     for wh in webhooks:
-        _post_webhook(wh["url"], payload)
-        try:
-            db.touch_webhook(int(wh["id"]))
-        except Exception:  # noqa: BLE001
-            pass
+        ok = _post_webhook(wh["url"], payload)
+        if ok:
+            try:
+                db.touch_webhook(int(wh["id"]))
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def dispatch(application_id: int, event: str, *, app_name: str = "", username: str = "",
@@ -179,8 +183,9 @@ def send_test(webhook_id: int, app_name: str = "Test Application") -> bool:
         extra="Ye ek test log hai. Webhook sahi kaam kar raha hai.",
     )
     try:
-        _post_webhook(wh["url"], payload)
-        db.touch_webhook(webhook_id)
-        return True
+        ok = _post_webhook(wh["url"], payload)
+        if ok:
+            db.touch_webhook(webhook_id)
+        return ok
     except Exception:  # noqa: BLE001
         return False
