@@ -83,7 +83,7 @@ CORS_ORIGINS = [
     o.strip().rstrip("/")
     for o in (os.environ.get(
         "CORS_ORIGINS",
-        "https://auth-fixasabyasachi-5563s-projects.vercel.app,https://elite-auth-api-khe1.onrender.com,https://elite-auth.vercel.app,https://auth-peach-gamma.vercel.app,http://localhost:2011,http://127.0.0.1:2011,https://elitereselling.online,https://www.elitereselling.online",
+        "https://eliteauth.online,https://www.eliteauth.online,https://elitereselling-auth.vercel.app,https://auth-fixasabyasachi-5563s-projects.vercel.app,https://elite-auth-api-khe1.onrender.com,https://elite-auth.vercel.app,https://auth-peach-gamma.vercel.app,http://localhost:2011,http://127.0.0.1:2011,https://elitereselling.online,https://www.elitereselling.online",
     ) or "").split(",")
     if o.strip()
 ]

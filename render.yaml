@@ -30,7 +30,7 @@ services:
       - key: FRONTEND_URL
         value: https://auth-fixasabyasachi-5563s-projects.vercel.app
       - key: CORS_ORIGINS
-        value: https://auth-fixasabyasachi-5563s-projects.vercel.app,https://elite-auth-api-khe1.onrender.com,https://elite-auth.vercel.app,https://elitereselling.online,https://www.elitereselling.online
+        value: https://eliteauth.online,https://www.eliteauth.online,https://elitereselling-auth.vercel.app,https://auth-fixasabyasachi-5563s-projects.vercel.app,https://elite-auth-api-khe1.onrender.com,https://elite-auth.vercel.app,https://elitereselling.online,https://www.elitereselling.online
       - key: SESSION_COOKIE_SECURE
         value: "1"
       - key: SESSION_COOKIE_SAMESITE
