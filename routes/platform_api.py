@@ -391,6 +391,8 @@ def update_application_settings_endpoint(app_id):
         kwargs["description"] = (body["description"] or "").strip()
     if "version" in body:
         kwargs["version"] = (body["version"] or "1.0.0").strip()
+    if "download_link" in body:
+        kwargs["download_link"] = (body["download_link"] or "").strip()
 
     if not kwargs:
         return jsonify({"success": False, "message": "No fields to update"}), 400
@@ -699,8 +701,12 @@ def list_webhooks():
     owner_id = _platform_user_id()
     role = _platform_role()
     app_id = request.args.get("application_id")
-    wh = db.list_webhooks(owner_id, role, int(app_id) if app_id else None)
-    return jsonify({"success": True, "data": wh})
+    try:
+        aid = int(app_id) if app_id and str(app_id).isdigit() else None
+    except (TypeError, ValueError):
+        aid = None
+    wh = db.list_webhooks(owner_id, role, aid)
+    return jsonify({"success": True, "data": wh or []})
 
 
 @platform_bp.route("/webhooks", methods=["POST"])

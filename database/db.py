@@ -153,6 +153,7 @@ def init_db() -> None:
         _ensure_column(conn, "app_team_members", "assigned_app_ids", "TEXT DEFAULT ''")
         _ensure_column(conn, "discord_bot_config", "channel_id", "TEXT DEFAULT ''")
         _ensure_column(conn, "webhooks", "application_id", "INTEGER DEFAULT 0")
+        _ensure_column(conn, "applications", "download_link", "TEXT DEFAULT ''")
 
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS app_team_members (
@@ -570,7 +571,7 @@ def update_application_settings(app_pk: int, owner_user_id: int, role: str, **kw
         with get_conn() as conn:
             if not conn.execute("SELECT id FROM applications WHERE id=? AND owner_user_id=?", (app_pk, owner_user_id)).fetchone():
                 return False
-    allowed = {"version", "description", "name"}
+    allowed = {"version", "description", "name", "download_link"}
     sets, vals = [], []
     for k, v in kwargs.items():
         if k in allowed:

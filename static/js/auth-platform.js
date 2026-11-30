@@ -1017,14 +1017,22 @@ async function apExecuteAppTab(tab) {
   if (!target) return;
   target.innerHTML = `<div class="ap-loading"><div class="ap-spinner"></div></div>`;
 
-  switch(tab) {
-    case 'overview':  await apRenderAppOverview(apActiveApp); break;
-    case 'users':     await apRenderAppUsers(apActiveApp); break;
-    case 'licenses':  await apRenderAppLicenses(apActiveApp); break;
-    case 'docs':      await apRenderAppDocs(apActiveApp); break;
-    
-    case 'settings':  await apRenderAppSettings(apActiveApp); break;
-    default:          await apRenderAppOverview(apActiveApp);
+  try {
+    switch(tab) {
+      case 'overview':  await apRenderAppOverview(apActiveApp); break;
+      case 'users':     await apRenderAppUsers(apActiveApp); break;
+      case 'licenses':  await apRenderAppLicenses(apActiveApp); break;
+      case 'docs':      await apRenderAppDocs(apActiveApp); break;
+      case 'settings':  await apRenderAppSettings(apActiveApp); break;
+      default:          await apRenderAppOverview(apActiveApp);
+    }
+  } catch (err) {
+    console.error('apExecuteAppTab error on tab ' + tab + ':', err);
+    target.innerHTML = `
+      <div class="ap-card" style="margin:0; padding:28px; text-align:center;">
+        <p style="color:#ef4444; font-weight:700; margin-bottom:12px;">Failed to load ${apEsc(tab)}: ${apEsc(err.message)}</p>
+        <button class="ap-btn ap-btn-primary ap-btn-sm" onclick="apExecuteAppTab('${tab}')">Retry</button>
+      </div>`;
   }
 }
 
@@ -3372,14 +3380,19 @@ async function apRenderAppTeam(app) {
 
 // ── Tab 6: App Settings ───────────────────────────────────────────────────────
 async function apRenderAppSettings(app) {
+  app = app || apActiveApp || (apAppsList || []).find(a => String(a.id) === String(apActiveAppId));
   const target = document.getElementById('app-ws-content');
-  if (!target) return;
+  if (!target || !app) return;
 
   let appHooks = [];
   try {
     const whRes = await apFetch(`/webhooks?application_id=${app.id}`);
-    appHooks = whRes.data || [];
-  } catch (_) {}
+    if (whRes && Array.isArray(whRes.data)) {
+      appHooks = whRes.data;
+    }
+  } catch (err) {
+    console.warn('Failed to fetch webhooks for app', app.id, err);
+  }
 
   target.innerHTML = `
     <div style="display:grid; grid-template-columns:1fr; gap:26px;">
@@ -3422,7 +3435,7 @@ async function apRenderAppSettings(app) {
             <div style="border:1px solid rgba(168,85,247,0.22); background:rgba(168,85,247,0.04); border-radius:12px; padding:12px 14px; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
               <div style="min-width:0;">
                 <div style="font-family:var(--ap-mono); font-size:12px; color:#c084fc; word-break:break-all;">${apEsc(wh.url)}</div>
-                <div style="font-size:11px; color:var(--ap-muted2); margin-top:4px;">Events: ${apEsc(wh.events || 'all')} ? Last trigger: ${apEsc(wh.last_trigger || 'never')}</div>
+                <div style="font-size:11px; color:var(--ap-muted2); margin-top:4px;">Events: ${apEsc(wh.events || 'all')} • Last trigger: ${apEsc(wh.last_trigger || 'never')}</div>
               </div>
               <div style="display:flex; gap:8px; flex-shrink:0;">
                 <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:5px 12px; font-size:11.5px;" onclick="apTestAppWebhook(${wh.id})">Test</button>
@@ -3439,7 +3452,7 @@ async function apRenderAppSettings(app) {
         <div style="display:flex; gap:16px; flex-wrap:wrap; margin:10px 0 16px;">
           ${['login','register','keyuse','ban'].map(ev => `<label style="display:flex; align-items:center; gap:6px; font-size:12px; color:var(--ap-muted);"><input type="checkbox" id="ws-wh-${ev}" ${(ev === 'login' || ev === 'register') ? 'checked' : ''}/> ${ev}</label>`).join('')}
         </div>
-        <button class="ap-btn ap-btn-primary" style="padding:11px 22px; font-size:13px; font-weight:700;" onclick="apAddAppWebhook(${app.id})">Add Webhook</button>
+        <button class="ap-btn ap-btn-primary" style="padding:11px 22px; font-size:13px; font-weight:700;" onclick="apAddAppWebhook(${app.id})">Save Webhook</button>
       </div>
 
       <!-- Security & Danger Zone -->
@@ -3457,23 +3470,81 @@ async function apRenderAppSettings(app) {
   `;
 }
 
-
 function apWhEvents() {
   const evs = ['login', 'register', 'keyuse', 'ban'].filter(e => document.getElementById('ws-wh-' + e)?.checked);
   return evs.join(',') || 'login,register';
 }
 
 function apReloadAppSettings() {
-  const app = apAppsList.find(a => String(a.id) === String(apActiveAppId));
+  const app = apActiveApp || (apAppsList || []).find(a => String(a.id) === String(apActiveAppId));
   if (app) apRenderAppSettings(app);
 }
 
+async function apSaveAppSettings(appId) {
+  const name = document.getElementById('ws-edit-name')?.value.trim();
+  const description = document.getElementById('ws-edit-desc')?.value.trim();
+  const version = document.getElementById('ws-edit-ver')?.value.trim() || '1.0.0';
+  const download_link = document.getElementById('ws-edit-dl')?.value.trim() || '';
+  if (!name) {
+    apToast('Application name required', 'error');
+    return;
+  }
+  const res = await apFetch(`/applications/${appId}/settings`, 'POST', { name, description, version, download_link });
+  if (res.success) {
+    apToast('Settings saved successfully', 'success');
+    if (res.data) {
+      apActiveApp = Object.assign({}, apActiveApp, res.data);
+      const idx = apAppsList.findIndex(a => String(a.id) === String(appId));
+      if (idx !== -1) apAppsList[idx] = Object.assign({}, apAppsList[idx], res.data);
+      const titleEl = document.getElementById('ap-page-title');
+      if (titleEl) titleEl.textContent = res.data.name;
+    }
+    apReloadAppSettings();
+  } else {
+    apToast(res.message || 'Failed to save settings', 'error');
+  }
+}
+
+async function apResetSecretFromWs(appId) {
+  const ok = await apConfirm({
+    title: 'Regenerate App Secret',
+    message: 'Are you sure you want to regenerate the secret key for this application? Any loader or SDK using the old secret will need to be updated.',
+    confirmText: 'Regenerate Secret',
+    danger: true
+  });
+  if (!ok) return;
+  const res = await apFetch(`/applications/${appId}/reset-secret`, 'POST', {});
+  if (res.success && res.secret) {
+    apToast('Secret key regenerated successfully!', 'success');
+    if (apActiveApp) apActiveApp.secret = res.secret;
+    const idx = apAppsList.findIndex(a => String(a.id) === String(appId));
+    if (idx !== -1) apAppsList[idx].secret = res.secret;
+    apReloadAppSettings();
+  } else {
+    apToast(res.message || 'Failed to regenerate secret', 'error');
+  }
+}
+
 async function apAddAppWebhook(appId) {
-  const url = document.getElementById('ws-wh-url')?.value.trim();
-  if (!url) { apToast('Webhook URL required', 'error'); return; }
-  const res = await apFetch('/webhooks', 'POST', { application_id: appId, url, events: apWhEvents() });
-  if (res.success) { apToast('Webhook saved', 'success'); apReloadAppSettings(); }
-  else apToast(res.message || 'Failed to save webhook', 'error');
+  const input = document.getElementById('ws-wh-url');
+  const url = input?.value.trim();
+  if (!url) { apToast('Discord Webhook URL required', 'error'); return; }
+  const btn = event?.target;
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  try {
+    const res = await apFetch('/webhooks', 'POST', { application_id: appId, url, events: apWhEvents() });
+    if (res.success) {
+      apToast('Webhook saved & active!', 'success');
+      if (input) input.value = '';
+      apReloadAppSettings();
+    } else {
+      apToast(res.message || 'Failed to save webhook', 'error');
+    }
+  } catch (err) {
+    apToast('Error: ' + err.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Save Webhook'; }
+  }
 }
 
 async function apDeleteAppWebhook(appId, wid) {
@@ -3484,8 +3555,21 @@ async function apDeleteAppWebhook(appId, wid) {
 }
 
 async function apTestAppWebhook(wid) {
-  const res = await apFetch(`/webhooks/${wid}/test`, 'POST', {});
-  apToast(res.success ? 'Test log sent' : (res.message || 'Delivery failed'), res.success ? 'success' : 'error');
+  const btn = event?.target;
+  if (btn) { btn.disabled = true; btn.textContent = 'Testing...'; }
+  try {
+    const res = await apFetch(`/webhooks/${wid}/test`, 'POST', {});
+    if (res.success) {
+      apToast('Discord test log delivered successfully! Check your Discord channel.', 'success');
+      apReloadAppSettings();
+    } else {
+      apToast(res.message || 'Delivery failed. Check webhook URL.', 'error');
+    }
+  } catch (err) {
+    apToast('Test error: ' + err.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Test'; }
+  }
 }
 
 async function apSubmitEditTeamMember(appId, memberId) {
@@ -4375,19 +4459,33 @@ function apEnsureWHModal() {
 
 function apOpenWHModal() { apOpenModal('ap-wh-modal'); }
 async function apSubmitWH(){
-  const url=document.getElementById('ap-wh-url').value.trim();
-  if(!url){apToast('Webhook URL required','error');return;}
-  const appId=parseInt(document.getElementById('ap-wh-app')?.value || '0', 10);
-  const evts=['login','register','keyuse','ban','expire','logout'].filter(e=>document.getElementById(`ap-wh-ev-${e}`)?.checked).join(',')||'all';
-  const secret=document.getElementById('ap-wh-secret').value.trim();
-  const res=await apFetch('/webhooks','POST',{url,application_id:appId,events:evts,secret});
-  if(res.success){
-    apToast('Webhook created & active!','success');
-    apCloseModal('ap-wh-modal');
-    document.getElementById('ap-wh-url').value='';
-    await apWebhooks();
-  } else {
-    apToast(res.message||'Failed to save webhook','error');
+  const urlEl = document.getElementById('ap-wh-url');
+  const url = urlEl?.value.trim() || '';
+  if (!url) { apToast('Discord Webhook URL required', 'error'); return; }
+  const appId = parseInt(document.getElementById('ap-wh-app')?.value || '0', 10);
+  const evts = ['login','register','keyuse','ban','expire','logout'].filter(e => document.getElementById(`ap-wh-ev-${e}`)?.checked).join(',') || 'all';
+  const secret = document.getElementById('ap-wh-secret')?.value?.trim() || '';
+  const btn = event?.target;
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  try {
+    const res = await apFetch('/webhooks', 'POST', { url, application_id: appId, events: evts, secret });
+    if (res.success) {
+      apToast('Webhook saved & active!', 'success');
+      apCloseModal('ap-wh-modal');
+      if (urlEl) urlEl.value = '';
+      if (document.getElementById('ws-wh-url')) {
+        apReloadAppSettings();
+      }
+      if (document.getElementById('ap-content') && (typeof apCurrentPage !== 'undefined' ? apCurrentPage === 'webhooks' : true)) {
+        await apWebhooks();
+      }
+    } else {
+      apToast(res.message || 'Failed to save webhook', 'error');
+    }
+  } catch (err) {
+    apToast('Error: ' + err.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Save Webhook'; }
   }
 }
 
