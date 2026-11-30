@@ -5876,42 +5876,20 @@ function apDownloadIntegrationZip(language) {
 }
 
 // ── Theme Switcher Logic ──────────────────────────────────────────────────────
-const AP_THEMES = ['wispbyte', 'slate', 'cyberpunk', 'light'];
-const AP_THEME_LABELS = {
-  wispbyte: 'Simple Dark Theme',
-  slate: 'Slate Dark Theme',
-  cyberpunk: 'Cyberpunk Theme',
-  light: 'Light Clean Theme'
-};
-
+// Fixed obsidian glass + crimson theme
 function apApplyTheme(theme) {
-  if (!AP_THEMES.includes(theme)) theme = 'wispbyte';
-  document.documentElement.className = 'theme-' + theme;
-  localStorage.setItem('ap-theme', theme);
-  
-  // Update labels if they exist
-  const labelEl = document.getElementById('ap-theme-label');
-  if (labelEl) labelEl.textContent = AP_THEME_LABELS[theme];
-  
-  // Highlight active theme card in settings if rendered
-  document.querySelectorAll('.theme-card').forEach(c => {
-    c.classList.toggle('active', c.getAttribute('data-theme') === theme);
-  });
+  document.documentElement.className = 'theme-crimson';
+  localStorage.setItem('ap-theme', 'crimson');
 }
 
 function apCycleTheme() {
-  const current = localStorage.getItem('ap-theme') || 'wispbyte';
-  let idx = AP_THEMES.indexOf(current) + 1;
-  if (idx >= AP_THEMES.length) idx = 0;
-  const next = AP_THEMES[idx];
-  apApplyTheme(next);
-  apToast(`Switched to ${AP_THEME_LABELS[next]}`, 'info');
+  apApplyTheme('crimson');
 }
 
 // Auto-run theme application at startup
 (function() {
-  const saved = localStorage.getItem('ap-theme') || 'wispbyte';
-  apApplyTheme(saved);
+  localStorage.setItem('ap-theme', 'crimson');
+  document.documentElement.className = 'theme-crimson';
 })();
 
 // ── Settings View Rendering ──────────────────────────────────────────────────
@@ -5954,55 +5932,6 @@ function apSettings() {
 
             <button type="submit" class="ap-btn ap-btn-primary" style="margin-top:8px;">Save Settings</button>
           </form>
-        </div>
-      </div>
-
-      <!-- Theme Switcher Card -->
-      <div class="ap-card">
-        <div class="ap-card-hd">
-          <div>
-            <div class="ap-card-title">Theme Customization</div>
-            <div class="ap-card-sub">Select your layout theme</div>
-          </div>
-        </div>
-        <div class="ap-card-body">
-          <div class="theme-selector-grid">
-            <div class="theme-card ${currentTheme==='wispbyte'?'active':''}" data-theme="wispbyte" onclick="apApplyTheme('wispbyte')">
-              <div class="theme-preview" style="background:#07090e; border:1px solid rgba(255,255,255,0.06);">
-                <div class="theme-preview-dot" style="background:#3b82f6;"></div>
-                <div class="theme-preview-dot" style="background:#22c55e;"></div>
-                <div class="theme-preview-dot" style="background:#fbbf24;"></div>
-              </div>
-              <div class="theme-card-title">Simple Dark</div>
-            </div>
-
-            <div class="theme-card ${currentTheme==='slate'?'active':''}" data-theme="slate" onclick="apApplyTheme('slate')">
-              <div class="theme-preview" style="background:#0f172a; border:1px solid rgba(255,255,255,0.07);">
-                <div class="theme-preview-dot" style="background:#f43f5e;"></div>
-                <div class="theme-preview-dot" style="background:#10b981;"></div>
-                <div class="theme-preview-dot" style="background:#f59e0b;"></div>
-              </div>
-              <div class="theme-card-title">Slate Dark</div>
-            </div>
-
-            <div class="theme-card ${currentTheme==='cyberpunk'?'active':''}" data-theme="cyberpunk" onclick="apApplyTheme('cyberpunk')">
-              <div class="theme-preview" style="background:#0a0512; border:1px solid rgba(239,68,68,0.15);">
-                <div class="theme-preview-dot" style="background:#d946ef;"></div>
-                <div class="theme-preview-dot" style="background:#06b6d4;"></div>
-                <div class="theme-preview-dot" style="background:#fb7185;"></div>
-              </div>
-              <div class="theme-card-title">Cyberpunk</div>
-            </div>
-
-            <div class="theme-card ${currentTheme==='light'?'active':''}" data-theme="light" onclick="apApplyTheme('light')">
-              <div class="theme-preview" style="background:#f7f8fc; border:1px solid #e2e6f0;">
-                <div class="theme-preview-dot" style="background:#c8102e;"></div>
-                <div class="theme-preview-dot" style="background:#16a34a;"></div>
-                <div class="theme-preview-dot" style="background:#d97706;"></div>
-              </div>
-              <div class="theme-card-title">Light Clean</div>
-            </div>
-          </div>
         </div>
       </div>
     </div>
@@ -6144,7 +6073,7 @@ async function apEnsurePurchaseOptionsModal() {
   }
 
   let whatsappLink = "https://wa.me/message/FANMTSQG4YRKJ1?src=qr";
-  let discordLink = "https://discord.gg/syndex";
+  let discordLink = "https://discord.gg/jgj7YAQVfF";
 
   try {
     const res = await fetch('/api/site/config');
