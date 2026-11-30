@@ -10,7 +10,11 @@ pages_bp = Blueprint("pages", __name__)
 
 
 def _server_base_url() -> str:
-    """Public base URL of this server (env override, else current request)."""
+    """Public base URL of this server (proxy forwarded host, else env override, else current request)."""
+    fwd_host = request.headers.get("X-Forwarded-Host", "").strip()
+    fwd_proto = request.headers.get("X-Forwarded-Proto", "https").strip()
+    if fwd_host:
+        return f"{fwd_proto}://{fwd_host}".rstrip("/")
     if PUBLIC_BASE_URL:
         return PUBLIC_BASE_URL
     return request.url_root.rstrip("/")

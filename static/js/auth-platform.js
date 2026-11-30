@@ -7,6 +7,16 @@ let apAppSearchQuery = '';
 let apActiveIntegrationTab = 'csharp';
 const AP = '/api/auth-platform';
 
+function apGetServerUrl() {
+  if (typeof window !== 'undefined' && window.location && window.location.origin) {
+    const orig = window.location.origin.trim().replace(/\/+$/, '');
+    if (orig.startsWith('http') && !orig.includes('localhost') && !orig.includes('127.0.0.1')) {
+      return orig;
+    }
+  }
+  return (window.ELITE_SERVER_URL || (typeof window !== 'undefined' && window.location ? window.location.origin : '')).replace(/\/+$/, '');
+}
+
 // ── API helper ────────────────────────────────────────────────────────────────
 async function apFetch(path, method = 'GET', body = null) {
   try {
@@ -4402,7 +4412,7 @@ function apCopyAllAppCredentials(btnEl = null) {
   const ownerId = AP_USER?.owner_id || '';
   const appSecret = activeApp.secret || '';
   const appVersion = activeApp.version || '1.0.0';
-  const serverUrl = window.ELITE_SERVER_URL || 'https://auth.excheatsofficial.xyz';
+  const serverUrl = apGetServerUrl();
 
   const textToCopy = 
 `Application Name : ${appName}
@@ -4450,7 +4460,7 @@ async function apSdk() {
   const ownerId = AP_USER?.owner_id || 'YOUR_OWNER_ID';
   const appSecret = activeApp ? (activeApp.secret || '') : '';
   const appVersion = activeApp ? (activeApp.version || '1.0.0') : '1.0.0';
-  const serverUrl = window.ELITE_SERVER_URL || "https://auth.excheatsofficial.xyz";
+  const serverUrl = apGetServerUrl();
 
   let opts = '';
   if (apps.length > 0) {
@@ -5320,7 +5330,7 @@ document.addEventListener('DOMContentLoaded', apBootstrap);
 // ── Integration / Syndex.cs ────────────────────────────────────────────────
 
 function apIntegration() {
-  const baseUrl = window.ELITE_SERVER_URL || "https://auth.excheatsofficial.xyz";
+  const baseUrl = apGetServerUrl();
   let activeApp = apAppsList.find(a => String(a.id) === String(apActiveAppId));
   if (!activeApp && apAppsList.length > 0) activeApp = apAppsList[0];
 
