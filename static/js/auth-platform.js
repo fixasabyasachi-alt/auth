@@ -102,12 +102,12 @@ function apConfirm(options) {
         iconSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="24" height="24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>`;
       }
     } else if (type === 'purple') {
-      badgeBg = 'rgba(168, 85, 247, 0.15)';
-      badgeBorder = 'rgba(168, 85, 247, 0.35)';
-      badgeColor = '#c084fc';
-      btnGradient = 'linear-gradient(135deg, #9333ea 0%, #7e22ce 100%)';
+      badgeBg = 'rgba(239, 68, 68, 0.15)';
+      badgeBorder = 'rgba(239, 68, 68, 0.35)';
+      badgeColor = '#ff4d6d';
+      btnGradient = 'linear-gradient(135deg, #ef233c 0%, #7e22ce 100%)';
       btnColor = '#ffffff';
-      btnGlow = 'rgba(168, 85, 247, 0.4)';
+      btnGlow = 'rgba(239, 68, 68, 0.4)';
       if (!iconSvg) {
         iconSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="24" height="24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>`;
       }
@@ -133,7 +133,7 @@ function apConfirm(options) {
           </div>
         </div>
 
-        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:24px; padding-top:18px; border-top:1px solid rgba(168,85,247,0.18);">
+        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:24px; padding-top:18px; border-top:1px solid rgba(239,68,68,0.18);">
           <button type="button" id="ap-confirm-cancel-btn" style="padding:10px 20px; font-size:13.5px; font-weight:700; border-radius:10px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.14); color:#94a3b8; cursor:pointer; transition:all 0.18s ease;">
             ${apEsc(cancelText)}
           </button>
@@ -569,7 +569,7 @@ async function apDashboard() {
             </div>
           </div>
           <div class="sdx-stat-tile">
-            <div class="sdx-stat-ico" style="background:rgba(168,85,247,.10);color:#a855f7">
+            <div class="sdx-stat-ico" style="background:rgba(239,68,68,.10);color:#ef4444">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
             </div>
             <div class="sdx-stat-info">
@@ -699,23 +699,38 @@ async function apApps() {
       apOpenApp(AP_USER.assigned_app_id);
       return;
     }
+    const totalUsers = apps.reduce((s, a) => s + (a.credential_count || 0), 0);
+    const totalKeys = apps.reduce((s, a) => s + (a.key_count || 0), 0);
+
     content.innerHTML = `
       <div class="app-ws-container">
-        <!-- Applications Header -->
-        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:28px; flex-wrap:wrap; gap:16px;">
+        <!-- Top Pill Tabs (React Bits Style) -->
+        <div class="rb-pill-tabs" role="tablist">
+          <button type="button" class="rb-pill-tab active" onclick="apNav('applications')">Applications</button>
+          <button type="button" class="rb-pill-tab" onclick="apNav('files')">Files &amp; Loaders</button>
+          <button type="button" class="rb-pill-tab" onclick="apNav('sdk')">SDKs</button>
+          <button type="button" class="rb-pill-tab" onclick="apNav('team')">Team</button>
+          <button type="button" class="rb-pill-tab" onclick="apNav('settings')">API Key &amp; Settings</button>
+        </div>
+
+        <!-- Metric Stat Cards -->
+        <div class="ap-grid ap-grid-4" style="margin-bottom:22px;">
+          <div class="ap-card"><div class="ap-stat-lbl">Total Applications</div><div class="ap-stat-val">${apps.length}</div></div>
+          <div class="ap-card"><div class="ap-stat-lbl">Registered Users</div><div class="ap-stat-val" style="color:var(--ap-green)">${totalUsers}</div></div>
+          <div class="ap-card"><div class="ap-stat-lbl">License Keys</div><div class="ap-stat-val" style="color:var(--ap-amber)">${totalKeys}</div></div>
+          <div class="ap-card"><div class="ap-stat-lbl">Server Status</div><div class="ap-stat-val" style="color:var(--ap-blue);font-size:18px;">● ONLINE</div></div>
+        </div>
+
+        <!-- Section Header -->
+        <div class="ap-section-hdr" style="margin-bottom:22px;">
           <div>
-            <h2 style="font-size:26px; font-weight:800; color:var(--ap-text); display:flex; align-items:center; gap:12px;">
-              My Applications
-              <span style="font-size:13px; background:rgba(147,51,234,0.18); color:#c084fc; border:1px solid rgba(168,85,247,0.3); padding:3px 10px; border-radius:12px; font-weight:700;">${apps.length}</span>
-            </h2>
-            <p style="font-size:14px; color:var(--ap-muted2); margin-top:6px;">
-              Select an application to open its dedicated management suite, or create a new one.
-            </p>
+            <h2 style="font-size:22px; font-weight:800; color:var(--ap-text);">Your Applications</h2>
+            <p style="font-size:13.5px; color:var(--ap-muted); margin-top:3px;">Manage KeyAuth-compatible applications, secrets, license keys, and HWID users.</p>
           </div>
           ${!AP_USER?.is_team_member ? `
-            <button class="ap-btn ap-btn-primary" style="padding:12px 22px; font-size:14px; font-weight:700; display:flex; align-items:center; gap:8px;" onclick="apOpenAppModal()">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="18" height="18"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-              New Application
+            <button class="ap-btn ap-btn-primary" style="padding:11px 22px; font-size:13.5px; font-weight:700; display:flex; align-items:center; gap:8px;" onclick="apOpenAppModal()">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="16" height="16"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              + Create Application
             </button>
           ` : ''}
         </div>
@@ -723,11 +738,11 @@ async function apApps() {
         <!-- Applications Grid -->
         ${apps.length === 0 ? `
           <div class="ap-card" style="text-align:center; padding:70px 24px; border:1px dashed var(--ap-border);">
-            <div style="width:70px; height:70px; border-radius:18px; background:rgba(147,51,234,0.15); color:#c084fc; display:flex; align-items:center; justify-content:center; margin:0 auto 20px;">
+            <div style="width:70px; height:70px; border-radius:18px; background:rgba(239,35,60,0.15); color:#ff4d6d; display:flex; align-items:center; justify-content:center; margin:0 auto 20px;">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="34" height="34"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
             </div>
             <h3 style="font-size:18px; font-weight:700; color:var(--ap-text); margin-bottom:8px;">No applications found</h3>
-            <p style="font-size:14px; color:var(--ap-muted2); max-width:440px; margin:0 auto 24px;">Get started by creating your first software application to manage users, keys, and security.</p>
+            <p style="font-size:14px; color:var(--ap-muted); max-width:440px; margin:0 auto 24px;">Get started by creating your first software application to manage users, keys, and security.</p>
             <button class="ap-btn ap-btn-primary" style="padding:12px 24px; font-size:14px; font-weight:700;" onclick="apOpenAppModal()">+ Create Application</button>
           </div>
         ` : `
@@ -737,69 +752,69 @@ async function apApps() {
               const keysCount = a.key_count || 0;
               const teamCount = a.team_count || 0;
               return `
-                <div class="ap-card" style="margin:0; padding:26px; display:flex; flex-direction:column; justify-content:space-between; border:1px solid rgba(168,85,247,0.22); border-radius:18px; background:var(--ap-bg2); transition:all 0.25s ease;" onmouseover="this.style.borderColor='rgba(168,85,247,0.55)'; this.style.transform='translateY(-3px)'" onmouseout="this.style.borderColor='rgba(168,85,247,0.22)'; this.style.transform='none'">
+                <div class="ap-card" style="margin:0; padding:24px; display:flex; flex-direction:column; justify-content:space-between; border:1px solid var(--ap-border); border-radius:18px; background:var(--ap-card); backdrop-filter:blur(16px); box-shadow:0 14px 36px rgba(0,0,0,0.38), inset 0 1px 0 rgba(255,255,255,0.14);">
                   <div>
                     <div style="display:flex; align-items:flex-start; justify-content:space-between; margin-bottom:16px;">
-                      <div style="display:flex; align-items:center; gap:14px;">
-                        <div style="width:50px; height:50px; border-radius:14px; background:linear-gradient(135deg, #7c3aed, #9333ea); color:#fff; display:flex; align-items:center; justify-content:center; box-shadow:0 6px 20px rgba(147,51,234,0.4); flex-shrink:0;">
-                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="24" height="24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                      <div style="display:flex; align-items:center; gap:12px;">
+                        <div style="width:46px; height:46px; border-radius:14px; background:linear-gradient(135deg, rgba(255,59,92,0.25), rgba(185,16,44,0.35)); border:1px solid rgba(255,140,160,0.35); color:#ff4d6d; display:flex; align-items:center; justify-content:center; box-shadow:0 4px 18px rgba(239,35,60,0.3); flex-shrink:0;">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="22" height="22"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                         </div>
                         <div>
-                          <div style="font-size:18px; font-weight:800; color:var(--ap-text); line-height:1.2;">${apEsc(a.name)}</div>
-                          <div style="font-size:12px; color:var(--ap-muted2); margin-top:3px;">Version ${apEsc(a.version || '1.0.0')}</div>
+                          <div style="font-size:17px; font-weight:800; color:var(--ap-text); line-height:1.2;">${apEsc(a.name)}</div>
+                          <div style="font-size:12px; color:var(--ap-muted); margin-top:3px;">Version ${apEsc(a.version || '1.0.0')}</div>
                         </div>
                       </div>
-                      <span class="ap-badge ap-badge-green" style="font-size:11px; padding:3px 10px;">Active</span>
+                      <span class="ap-badge ${a.paused ? 'ap-badge-amber' : 'ap-badge-green'}" style="font-size:11px; padding:3px 10px;">${a.paused ? 'Paused' : 'Active'}</span>
                     </div>
 
-                    <p style="font-size:13px; color:var(--ap-muted2); margin-bottom:18px; line-height:1.45; min-height:38px; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;">
+                    <p style="font-size:13px; color:var(--ap-muted); margin-bottom:16px; line-height:1.45; min-height:36px; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;">
                       ${apEsc(a.description || 'No description provided for this application.')}
                     </p>
 
                     <!-- App ID and Key info -->
-                    <div style="background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.18); border-radius:12px; padding:12px 14px; margin-bottom:18px; font-family:var(--ap-mono); font-size:12px;">
-                      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                        <span style="color:var(--ap-muted2); font-weight:600;">APP ID:</span>
+                    <div style="background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08); border-radius:12px; padding:11px 14px; margin-bottom:16px; font-family:var(--ap-mono); font-size:12px;">
+                      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                        <span style="color:var(--ap-muted); font-weight:600;">APP ID:</span>
                         <div style="display:flex; align-items:center; gap:8px;">
                           <span style="color:var(--ap-text); font-weight:700;">${apEsc(a.app_id || a.id)}</span>
                           <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:2px 8px; font-size:11px; height:22px;" onclick="apCopy('${apAttr(a.app_id || a.id)}')">Copy</button>
                         </div>
                       </div>
                       <div style="display:flex; justify-content:space-between; align-items:center;">
-                        <span style="color:var(--ap-muted2); font-weight:600;">SECRET:</span>
+                        <span style="color:var(--ap-muted); font-weight:600;">SECRET:</span>
                         <div style="display:flex; align-items:center; gap:8px;">
-                          <span style="color:var(--ap-muted2);">••••••••••••</span>
+                          <span style="color:var(--ap-muted);">••••••••••••</span>
                           <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:2px 8px; font-size:11px; height:22px;" onclick="apCopy('${apAttr(a.secret || '')}')">Copy</button>
                         </div>
                       </div>
                     </div>
 
                     <!-- Quick Stats Counters -->
-                    <div style="display:flex; gap:10px; margin-bottom:20px;">
-                      <div style="flex:1; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:10px; text-align:center;">
-                        <div style="font-size:11px; font-weight:700; color:var(--ap-muted2); text-transform:uppercase;">Users</div>
-                        <div style="font-size:18px; font-weight:800; color:var(--ap-text); margin-top:2px;">${usersCount}</div>
+                    <div style="display:flex; gap:10px; margin-bottom:18px;">
+                      <div style="flex:1; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:8px 10px; text-align:center;">
+                        <div style="font-size:10.5px; font-weight:700; color:var(--ap-muted); text-transform:uppercase;">Users</div>
+                        <div style="font-size:17px; font-weight:800; color:var(--ap-text); margin-top:2px;">${usersCount}</div>
                       </div>
-                      <div style="flex:1; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:10px; text-align:center;">
-                        <div style="font-size:11px; font-weight:700; color:var(--ap-muted2); text-transform:uppercase;">Licenses</div>
-                        <div style="font-size:18px; font-weight:800; color:var(--ap-text); margin-top:2px;">${keysCount}</div>
+                      <div style="flex:1; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:8px 10px; text-align:center;">
+                        <div style="font-size:10.5px; font-weight:700; color:var(--ap-muted); text-transform:uppercase;">Licenses</div>
+                        <div style="font-size:17px; font-weight:800; color:var(--ap-text); margin-top:2px;">${keysCount}</div>
                       </div>
-                      <div style="flex:1; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:10px; text-align:center;">
-                        <div style="font-size:11px; font-weight:700; color:var(--ap-muted2); text-transform:uppercase;">Team</div>
-                        <div style="font-size:18px; font-weight:800; color:var(--ap-text); margin-top:2px;">${teamCount}</div>
+                      <div style="flex:1; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:8px 10px; text-align:center;">
+                        <div style="font-size:10.5px; font-weight:700; color:var(--ap-muted); text-transform:uppercase;">Team</div>
+                        <div style="font-size:17px; font-weight:800; color:var(--ap-text); margin-top:2px;">${teamCount}</div>
                       </div>
                     </div>
                   </div>
 
-                  <!-- Open Application Button -->
+                  <!-- Manage Application Button -->
                   <div>
-                    <button class="ap-btn ap-btn-primary" style="width:100%; padding:13px; font-size:14.5px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:8px;" onclick="apOpenApp(${a.id})">
-                      <span>Open Application</span>
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="16" height="16"><polyline points="9 18 15 12 9 6"/></svg>
+                    <button class="ap-btn ap-btn-primary" style="width:100%; padding:12px; font-size:13.5px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:8px;" onclick="apOpenApp(${a.id})">
+                      <span>Manage App</span>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="15" height="15"><polyline points="9 18 15 12 9 6"/></svg>
                     </button>
-                    <div style="display:flex; justify-content:space-between; margin-top:12px;">
-                      <button class="ap-btn ap-btn-ghost ap-btn-sm" style="font-size:12px; color:var(--ap-muted2);" onclick="apOpenAppModal(${a.id},'${apAttr(a.name)}','${apAttr(a.description||'')}','${apAttr(a.version||'1.0.0')}')">Edit Details</button>
-                      <button class="ap-btn ap-btn-ghost ap-btn-sm" style="font-size:12px; color:#ef4444;" onclick="apDelApp(${a.id})">Delete</button>
+                    <div style="display:flex; justify-content:space-between; margin-top:10px;">
+                      <button class="ap-btn ap-btn-ghost ap-btn-sm" style="font-size:11.5px; color:var(--ap-muted);" onclick="apOpenAppModal(${a.id},'${apAttr(a.name)}','${apAttr(a.description||'')}','${apAttr(a.version||'1.0.0')}')">Edit Details</button>
+                      <button class="ap-btn ap-btn-ghost ap-btn-sm" style="font-size:11.5px; color:#ef4444;" onclick="apDelApp(${a.id})">Delete</button>
                     </div>
                   </div>
                 </div>
@@ -1065,7 +1080,7 @@ async function apRenderAppOverview(app) {
       <div class="app-metric-card">
         <div class="app-metric-lbl">License Keys</div>
         <div class="app-metric-val">${keys.length}</div>
-        <div class="app-metric-sub" style="color:#c084fc;">${unusedKeys} available tokens</div>
+        <div class="app-metric-sub" style="color:#ff4d6d;">${unusedKeys} available tokens</div>
       </div>
       <div class="app-metric-card">
         <div class="app-metric-lbl">Security Status</div>
@@ -1126,7 +1141,7 @@ async function apRenderAppOverview(app) {
     </div>
 
     <!-- Integration Details Box (Ultra-Wide Spacious) -->
-    <div class="ap-card" style="margin:0; padding:28px 34px; border-radius:18px; border:1px solid rgba(168,85,247,0.22);">
+    <div class="ap-card" style="margin:0; padding:28px 34px; border-radius:18px; border:1px solid rgba(239,68,68,0.22);">
       <h3 style="font-size:21px; font-weight:800; color:var(--ap-text); margin-bottom:18px;">App Integration Endpoint</h3>
       <div class="app-int-box">
         <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
@@ -1165,10 +1180,10 @@ async function apRenderAppUsers(app) {
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; gap:16px; flex-wrap:wrap;">
         <div style="position:relative; width:340px; max-width:100%;">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15" style="position:absolute; left:14px; top:50%; transform:translateY(-50%); color:var(--ap-muted2); pointer-events:none;"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input type="text" id="ws-user-search" placeholder="Search user or HWID..." style="width:100%; padding:10px 14px 10px 38px; font-size:13px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.25); color:var(--ap-text); outline:none; transition:border-color 0.2s;" onfocus="this.style.borderColor='rgba(168,85,247,0.6)'" onblur="this.style.borderColor='rgba(168,85,247,0.25)'" oninput="apFilterAppUsersTable()"/>
+          <input type="text" id="ws-user-search" placeholder="Search user or HWID..." style="width:100%; padding:10px 14px 10px 38px; font-size:13px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.25); color:var(--ap-text); outline:none; transition:border-color 0.2s;" onfocus="this.style.borderColor='rgba(239,68,68,0.6)'" onblur="this.style.borderColor='rgba(239,68,68,0.25)'" oninput="apFilterAppUsersTable()"/>
         </div>
         <div style="display:flex; align-items:center; gap:14px;">
-          <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:6px 14px; font-size:12.5px; color:#c084fc; border:1px solid rgba(168,85,247,0.35); font-weight:700;" onclick="const m=document.getElementById('users-select-all'); if(m){ m.checked = !m.checked; apToggleSelectAllUsers(m); }">
+          <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:6px 14px; font-size:12.5px; color:#ff4d6d; border:1px solid rgba(239,68,68,0.35); font-weight:700;" onclick="const m=document.getElementById('users-select-all'); if(m){ m.checked = !m.checked; apToggleSelectAllUsers(m); }">
             Select All
           </button>
           <div style="font-size:12.5px; color:var(--ap-muted2); font-weight:600;" id="ws-users-count-tag">
@@ -1178,9 +1193,9 @@ async function apRenderAppUsers(app) {
       </div>
 
       <!-- Bulk Actions Floating Bar (Visible when >= 1 user checked) -->
-      <div id="users-bulk-bar" style="display:none; align-items:center; justify-content:space-between; background:linear-gradient(90deg, rgba(147,51,234,0.18), rgba(88,28,135,0.15)); border:1px solid rgba(168,85,247,0.45); border-radius:14px; padding:12px 20px; margin-bottom:18px; gap:12px; flex-wrap:wrap; box-shadow:0 4px 20px rgba(0,0,0,0.3);">
+      <div id="users-bulk-bar" style="display:none; align-items:center; justify-content:space-between; background:linear-gradient(90deg, rgba(239,35,60,0.18), rgba(185,16,44,0.18)); border:1px solid rgba(239,68,68,0.45); border-radius:14px; padding:12px 20px; margin-bottom:18px; gap:12px; flex-wrap:wrap; box-shadow:0 4px 20px rgba(0,0,0,0.3);">
         <div style="display:flex; align-items:center; gap:10px;">
-          <span class="ap-badge ap-badge-purple" id="users-selected-count-badge" style="font-size:12px; font-weight:800; padding:4px 12px; background:rgba(168,85,247,0.25); border:1px solid #c084fc; color:#ffffff;">0 selected</span>
+          <span class="ap-badge ap-badge-red" id="users-selected-count-badge" style="font-size:12px; font-weight:800; padding:4px 12px; background:rgba(239,68,68,0.25); border:1px solid #ff4d6d; color:#ffffff;">0 selected</span>
           <span style="font-size:13.5px; color:var(--ap-text); font-weight:700;">Bulk Options:</span>
         </div>
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
@@ -1215,7 +1230,7 @@ async function apRenderAppUsers(app) {
           <thead>
             <tr>
               <th style="padding:14px 16px; width:44px; text-align:center;">
-                <input type="checkbox" id="users-select-all" style="width:16px; height:16px; accent-color:#a855f7; cursor:pointer;" onchange="apToggleSelectAllUsers(this)" title="Select All Users"/>
+                <input type="checkbox" id="users-select-all" style="width:16px; height:16px; accent-color:#ef4444; cursor:pointer;" onchange="apToggleSelectAllUsers(this)" title="Select All Users"/>
               </th>
               <th style="padding:14px 18px;">Username</th>
               <th style="padding:14px 18px;">Password</th>
@@ -1231,7 +1246,7 @@ async function apRenderAppUsers(app) {
             ` : users.map(u => `
               <tr data-username="${apAttr(u.username)}" data-hwid="${apAttr(u.hwid || '')}" class="user-data-row">
                 <td style="padding:16px 16px; text-align:center;">
-                  <input type="checkbox" class="user-row-checkbox" value="${u.id}" data-username="${apAttr(u.username)}" style="width:16px; height:16px; accent-color:#a855f7; cursor:pointer;" onchange="apUpdateUsersBulkBar()"/>
+                  <input type="checkbox" class="user-row-checkbox" value="${u.id}" data-username="${apAttr(u.username)}" style="width:16px; height:16px; accent-color:#ef4444; cursor:pointer;" onchange="apUpdateUsersBulkBar()"/>
                 </td>
                 <td style="padding:16px 18px;">
                   <div style="display:flex; align-items:center; gap:8px;">
@@ -1242,7 +1257,7 @@ async function apRenderAppUsers(app) {
                 </td>
                 <td style="padding:16px 18px; font-family:var(--ap-mono); font-size:12.5px;">
                   <span id="pw-mask-${u.id}">••••••••</span>
-                  <span id="pw-real-${u.id}" style="display:none; color:#c084fc; font-weight:700;">${apEsc(u.password)}</span>
+                  <span id="pw-real-${u.id}" style="display:none; color:#ff4d6d; font-weight:700;">${apEsc(u.password)}</span>
                   <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:2px 7px; font-size:11px; margin-left:6px;" onclick="
                     const m = document.getElementById('pw-mask-${u.id}');
                     const r = document.getElementById('pw-real-${u.id}');
@@ -1273,7 +1288,7 @@ async function apRenderAppUsers(app) {
                   ${u.banned ? '<span class="ap-badge ap-badge-red" style="padding:4px 10px; font-size:11px;">Banned</span>' : (u.active ? '<span class="ap-badge ap-badge-green" style="padding:4px 10px; font-size:11px;">Active</span>' : '<span class="ap-badge ap-badge-gray" style="padding:4px 10px; font-size:11px;">Paused</span>')}
                 </td>
                 <td style="padding:16px 18px; text-align:right;">
-                  <button class="ap-btn ap-btn-outline ap-btn-sm" style="font-size:12px; padding:4px 10px; margin-right:6px; color:#c084fc; border-color:rgba(168,85,247,0.4);" onclick="apOpenExtendUserModal(${u.id}, '${apAttr(u.username)}')">
+                  <button class="ap-btn ap-btn-outline ap-btn-sm" style="font-size:12px; padding:4px 10px; margin-right:6px; color:#ff4d6d; border-color:rgba(239,68,68,0.4);" onclick="apOpenExtendUserModal(${u.id}, '${apAttr(u.username)}')">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
                     Extend
                   </button>
@@ -1416,7 +1431,7 @@ function apBulkExtendUsersModal(appId) {
   }
 
   modal.innerHTML = `
-    <div class="ap-modal" style="width:440px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(168,85,247,0.3); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
+    <div class="ap-modal" style="width:440px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(239,68,68,0.3); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
       <div class="ap-modal-hd" style="display:flex; justify-content:space-between; align-items:center; padding:20px 24px; border-bottom:1px solid var(--ap-border);">
         <div style="display:flex; align-items:center; gap:10px;">
           <div style="width:38px; height:38px; border-radius:10px; background:rgba(56,189,248,0.18); color:#38bdf8; display:flex; align-items:center; justify-content:center;">
@@ -1435,10 +1450,10 @@ function apBulkExtendUsersModal(appId) {
       <form style="padding:22px 24px;" onsubmit="apSubmitBulkExtendUsers(event, ${appId})">
         <label style="display:block; font-size:12.5px; font-weight:700; color:var(--ap-muted); margin-bottom:8px;">Days to Add</label>
         <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; margin-bottom:14px;">
-          <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" style="border:1px solid rgba(168,85,247,0.3); font-weight:700;" onclick="document.getElementById('bulk-extend-days').value=7">7 Days</button>
-          <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" style="border:1px solid rgba(168,85,247,0.3); font-weight:700;" onclick="document.getElementById('bulk-extend-days').value=30">30 Days</button>
-          <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" style="border:1px solid rgba(168,85,247,0.3); font-weight:700;" onclick="document.getElementById('bulk-extend-days').value=90">90 Days</button>
-          <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" style="border:1px solid rgba(168,85,247,0.3); font-weight:700;" onclick="document.getElementById('bulk-extend-days').value=365">1 Year</button>
+          <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" style="border:1px solid rgba(239,68,68,0.3); font-weight:700;" onclick="document.getElementById('bulk-extend-days').value=7">7 Days</button>
+          <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" style="border:1px solid rgba(239,68,68,0.3); font-weight:700;" onclick="document.getElementById('bulk-extend-days').value=30">30 Days</button>
+          <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" style="border:1px solid rgba(239,68,68,0.3); font-weight:700;" onclick="document.getElementById('bulk-extend-days').value=90">90 Days</button>
+          <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" style="border:1px solid rgba(239,68,68,0.3); font-weight:700;" onclick="document.getElementById('bulk-extend-days').value=365">1 Year</button>
         </div>
         <input type="number" class="ap-input" id="bulk-extend-days" value="30" min="1" max="3650" style="width:100%; box-sizing:border-box; margin-bottom:20px; font-size:14px;"/>
 
@@ -1495,14 +1510,14 @@ async function apRenderAppLicenses(app) {
       </div>
 
       <!-- Keys Bulk Bar -->
-      <div id="keys-bulk-bar" style="display:none; align-items:center; justify-content:space-between; background:linear-gradient(90deg, rgba(147,51,234,0.18), rgba(88,28,135,0.15)); border:1px solid rgba(168,85,247,0.45); border-radius:14px; padding:12px 20px; margin-bottom:18px; gap:12px; flex-wrap:wrap; box-shadow:0 4px 20px rgba(0,0,0,0.3);">
+      <div id="keys-bulk-bar" style="display:none; align-items:center; justify-content:space-between; background:linear-gradient(90deg, rgba(239,35,60,0.18), rgba(185,16,44,0.18)); border:1px solid rgba(239,68,68,0.45); border-radius:14px; padding:12px 20px; margin-bottom:18px; gap:12px; flex-wrap:wrap; box-shadow:0 4px 20px rgba(0,0,0,0.3);">
         <div style="display:flex; align-items:center; gap:10px;">
-          <span class="ap-badge ap-badge-purple" id="keys-selected-count-badge" style="font-size:12px; font-weight:800; padding:4px 12px; background:rgba(168,85,247,0.25); border:1px solid #c084fc; color:#ffffff;">0 selected</span>
+          <span class="ap-badge ap-badge-red" id="keys-selected-count-badge" style="font-size:12px; font-weight:800; padding:4px 12px; background:rgba(239,68,68,0.25); border:1px solid #ff4d6d; color:#ffffff;">0 selected</span>
           <span style="font-size:13.5px; color:var(--ap-text); font-weight:700;">Bulk Options:</span>
         </div>
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
           <!-- Copy Selected Keys -->
-          <button class="ap-btn ap-btn-ghost ap-btn-sm" style="color:#c084fc; border:1px solid rgba(168,85,247,0.4); background:rgba(168,85,247,0.1); font-weight:700; padding:6px 14px;" onclick="apBulkCopyKeys()">
+          <button class="ap-btn ap-btn-ghost ap-btn-sm" style="color:#ff4d6d; border:1px solid rgba(239,68,68,0.4); background:rgba(239,68,68,0.1); font-weight:700; padding:6px 14px;" onclick="apBulkCopyKeys()">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14" style="margin-right:4px;"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             Copy Selected Keys
           </button>
@@ -1526,7 +1541,7 @@ async function apRenderAppLicenses(app) {
           <thead>
             <tr>
               <th style="padding:14px 16px; width:44px; text-align:center;">
-                <input type="checkbox" id="keys-select-all" style="width:16px; height:16px; accent-color:#a855f7; cursor:pointer;" onchange="apToggleSelectAllKeys(this)" title="Select All Licenses"/>
+                <input type="checkbox" id="keys-select-all" style="width:16px; height:16px; accent-color:#ef4444; cursor:pointer;" onchange="apToggleSelectAllKeys(this)" title="Select All Licenses"/>
               </th>
               <th style="padding:14px 18px;">License Key</th>
               <th style="padding:14px 18px;">Duration</th>
@@ -1542,7 +1557,7 @@ async function apRenderAppLicenses(app) {
             ` : keys.map(k => `
               <tr class="key-data-row">
                 <td style="padding:16px 16px; text-align:center;">
-                  <input type="checkbox" class="key-row-checkbox" value="${k.id}" data-key="${apAttr(k.key_value)}" style="width:16px; height:16px; accent-color:#a855f7; cursor:pointer;" onchange="apUpdateKeysBulkBar()"/>
+                  <input type="checkbox" class="key-row-checkbox" value="${k.id}" data-key="${apAttr(k.key_value)}" style="width:16px; height:16px; accent-color:#ef4444; cursor:pointer;" onchange="apUpdateKeysBulkBar()"/>
                 </td>
                 <td style="padding:16px 18px; font-family:var(--ap-mono); font-size:14px; font-weight:700; color:#ffffff;">
                   <span>${apEsc(k.key_value)}</span>
@@ -1557,7 +1572,7 @@ async function apRenderAppLicenses(app) {
                 <td style="padding:16px 18px; font-size:13px; color:#cbd5e1;">${apEsc(k.assigned_to || '—')}</td>
                 <td style="padding:16px 18px; font-size:12px; color:var(--ap-muted2);">${apEsc(k.created_at || '—')}</td>
                 <td style="padding:16px 18px; text-align:right;">
-                  <button class="ap-btn ap-btn-outline ap-btn-sm" style="font-size:12px; padding:4px 10px; margin-right:6px; color:#c084fc; border-color:rgba(168,85,247,0.4);" onclick="apOpenExtendKeyModal(${k.id}, '${apAttr(k.key_value)}')">
+                  <button class="ap-btn ap-btn-outline ap-btn-sm" style="font-size:12px; padding:4px 10px; margin-right:6px; color:#ff4d6d; border-color:rgba(239,68,68,0.4);" onclick="apOpenExtendKeyModal(${k.id}, '${apAttr(k.key_value)}')">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
                     Extend
                   </button>
@@ -1733,7 +1748,7 @@ async function apFilesPage() {
           <div>
             <div style="display:flex; align-items:center; gap:10px;">
               <h3 style="font-size:20px; font-weight:800; color:var(--ap-text);">Files &amp; Loader Hosting</h3>
-              <span class="ap-badge ap-badge-purple" style="font-size:11px; font-weight:700;">GitHub Style Raw CDN</span>
+              <span class="ap-badge ap-badge-red" style="font-size:11px; font-weight:700;">GitHub Style Raw CDN</span>
             </div>
             <p style="font-size:13px; color:var(--ap-muted2); margin-top:4px;">
               Upload DLLs, EXEs, cheat packages, or updates. Get instant, permanent direct raw download links for your loaders, bypasses, and software.
@@ -1757,7 +1772,7 @@ async function apFilesPage() {
           </div>
           <div style="background:var(--ap-bg-card); border:1px solid var(--ap-border); border-radius:12px; padding:16px 20px;">
             <div style="font-size:12px; font-weight:600; color:var(--ap-muted2); text-transform:uppercase; letter-spacing:0.5px;">Storage Used</div>
-            <div style="font-size:24px; font-weight:800; color:#c084fc; margin-top:4px;">${totalSizeFormatted}</div>
+            <div style="font-size:24px; font-weight:800; color:#ff4d6d; margin-top:4px;">${totalSizeFormatted}</div>
           </div>
           <div style="background:var(--ap-bg-card); border:1px solid var(--ap-border); border-radius:12px; padding:16px 20px;">
             <div style="font-size:12px; font-weight:600; color:var(--ap-muted2); text-transform:uppercase; letter-spacing:0.5px;">Direct CDN Engine</div>
@@ -1803,7 +1818,7 @@ function apBuildGlobalFilesTableHtml(files) {
   if (!files || files.length === 0) {
     return `
       <div style="text-align:center; padding:50px 20px; background:rgba(255,255,255,0.015); border-radius:14px; border:1px dashed var(--ap-border);">
-        <div style="width:56px; height:56px; border-radius:16px; background:rgba(168,85,247,0.12); color:#c084fc; display:flex; align-items:center; justify-content:center; margin:0 auto 16px;">
+        <div style="width:56px; height:56px; border-radius:16px; background:rgba(239,68,68,0.12); color:#ff4d6d; display:flex; align-items:center; justify-content:center; margin:0 auto 16px;">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="28" height="28"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="12" y2="18"/><line x1="15" y1="15" x2="12" y2="18"/></svg>
         </div>
         <h4 style="font-size:16px; font-weight:700; color:var(--ap-text);">No files uploaded yet</h4>
@@ -1835,8 +1850,8 @@ function apBuildGlobalFilesTableHtml(files) {
         <tbody>
           ${files.map(f => {
             const ext = (f.extension || 'FILE').toUpperCase();
-            let badgeStyle = 'background:rgba(168,85,247,0.18); color:#c084fc; border:1px solid rgba(168,85,247,0.35);';
-            if (ext === 'DLL') badgeStyle = 'background:rgba(147,51,234,0.22); color:#d8b4fe; border:1px solid rgba(192,132,252,0.45);';
+            let badgeStyle = 'background:rgba(239,68,68,0.18); color:#ff4d6d; border:1px solid rgba(239,68,68,0.35);';
+            if (ext === 'DLL') badgeStyle = 'background:rgba(239,35,60,0.22); color:#fecdd3; border:1px solid rgba(255,140,160,0.45);';
             else if (ext === 'EXE') badgeStyle = 'background:rgba(56,189,248,0.18); color:#38bdf8; border:1px solid rgba(56,189,248,0.35);';
             else if (ext === 'ZIP' || ext === 'RAR' || ext === '7Z') badgeStyle = 'background:rgba(245,158,11,0.18); color:#fbbf24; border:1px solid rgba(245,158,11,0.35);';
             else if (ext === 'SYS' || ext === 'BIN') badgeStyle = 'background:rgba(239,68,68,0.18); color:#f87171; border:1px solid rgba(239,68,68,0.35);';
@@ -1857,7 +1872,7 @@ function apBuildGlobalFilesTableHtml(files) {
                   </div>
                 </td>
                 <td style="padding:14px 16px;">
-                  <span class="ap-badge ap-badge-purple" style="font-size:11px; font-weight:700;">
+                  <span class="ap-badge ap-badge-red" style="font-size:11px; font-weight:700;">
                     ${apEsc(f.app_name || 'App #' + f.application_id)}
                   </span>
                 </td>
@@ -1877,7 +1892,7 @@ function apBuildGlobalFilesTableHtml(files) {
                     <span style="font-size:11.5px; font-family:var(--ap-mono); color:#94a3b8; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">
                       ${dlUrl}
                     </span>
-                    <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:3px 8px; font-size:11px; font-weight:700; flex-shrink:0; color:#c084fc; border:1px solid rgba(168,85,247,0.3);" onclick="apCopy('${dlUrl}', this)">
+                    <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:3px 8px; font-size:11px; font-weight:700; flex-shrink:0; color:#ff4d6d; border:1px solid rgba(239,68,68,0.3);" onclick="apCopy('${dlUrl}', this)">
                       Copy Link
                     </button>
                   </div>
@@ -1944,10 +1959,10 @@ function apOpenUploadGlobalFileModal() {
   }
 
   modal.innerHTML = `
-    <div class="ap-modal" style="width:520px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(168,85,247,0.3); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
+    <div class="ap-modal" style="width:520px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(239,68,68,0.3); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
       <div class="ap-modal-hd" style="display:flex; justify-content:space-between; align-items:center; padding:20px 24px; border-bottom:1px solid var(--ap-border);">
         <div style="display:flex; align-items:center; gap:10px;">
-          <div style="width:38px; height:38px; border-radius:10px; background:rgba(147,51,234,0.18); color:#c084fc; display:flex; align-items:center; justify-content:center;">
+          <div style="width:38px; height:38px; border-radius:10px; background:rgba(239,35,60,0.18); color:#ff4d6d; display:flex; align-items:center; justify-content:center;">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="12" y2="18"/><line x1="15" y1="15" x2="12" y2="18"/></svg>
           </div>
           <div>
@@ -1971,9 +1986,9 @@ function apOpenUploadGlobalFileModal() {
         </div>
 
         <!-- Drag & Drop Zone -->
-        <div id="file-drop-zone" style="border:2px dashed rgba(168,85,247,0.35); border-radius:14px; padding:28px 20px; text-align:center; background:rgba(255,255,255,0.015); cursor:pointer; transition:all 0.2s;" onclick="document.getElementById('file-input-field').click()">
+        <div id="file-drop-zone" style="border:2px dashed rgba(239,68,68,0.35); border-radius:14px; padding:28px 20px; text-align:center; background:rgba(255,255,255,0.015); cursor:pointer; transition:all 0.2s;" onclick="document.getElementById('file-input-field').click()">
           <input type="file" id="file-input-field" style="display:none;" onchange="apHandleFileSelect(this)"/>
-          <div style="width:48px; height:48px; border-radius:12px; background:rgba(168,85,247,0.15); color:#c084fc; display:flex; align-items:center; justify-content:center; margin:0 auto 12px;">
+          <div style="width:48px; height:48px; border-radius:12px; background:rgba(239,68,68,0.15); color:#ff4d6d; display:flex; align-items:center; justify-content:center; margin:0 auto 12px;">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="24" height="24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           </div>
           <div style="font-size:14px; font-weight:700; color:var(--ap-text);" id="file-drop-title">Click to browse or drop file here</div>
@@ -1994,10 +2009,10 @@ function apOpenUploadGlobalFileModal() {
         <div id="upload-progress-wrap" style="display:none; margin-top:16px;">
           <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:6px;">
             <span style="color:var(--ap-muted);">Uploading file...</span>
-            <span id="upload-progress-pct" style="color:#c084fc; font-weight:700;">0%</span>
+            <span id="upload-progress-pct" style="color:#ff4d6d; font-weight:700;">0%</span>
           </div>
           <div style="width:100%; height:6px; background:rgba(255,255,255,0.08); border-radius:3px; overflow:hidden;">
-            <div id="upload-progress-bar" style="width:0%; height:100%; background:linear-gradient(90deg, #9333ea, #a855f7); transition:width 0.2s;"></div>
+            <div id="upload-progress-bar" style="width:0%; height:100%; background:linear-gradient(90deg, #ef233c, #ef4444); transition:width 0.2s;"></div>
           </div>
         </div>
 
@@ -2018,14 +2033,14 @@ function apOpenUploadGlobalFileModal() {
     ['dragenter', 'dragover'].forEach(evt => {
       dropZone.addEventListener(evt, (e) => {
         e.preventDefault();
-        dropZone.style.borderColor = '#c084fc';
-        dropZone.style.background = 'rgba(168,85,247,0.08)';
+        dropZone.style.borderColor = '#ff4d6d';
+        dropZone.style.background = 'rgba(239,68,68,0.08)';
       });
     });
     ['dragleave', 'drop'].forEach(evt => {
       dropZone.addEventListener(evt, (e) => {
         e.preventDefault();
-        dropZone.style.borderColor = 'rgba(168,85,247,0.35)';
+        dropZone.style.borderColor = 'rgba(239,68,68,0.35)';
         dropZone.style.background = 'rgba(255,255,255,0.015)';
       });
     });
@@ -2198,7 +2213,7 @@ async function apRenderAppFiles(app) {
           <div>
             <div style="display:flex; align-items:center; gap:10px;">
               <h3 style="font-size:20px; font-weight:800; color:var(--ap-text);">Files &amp; Loader Hosting</h3>
-              <span class="ap-badge ap-badge-purple" style="font-size:11px; font-weight:700;">GitHub Style Raw CDN</span>
+              <span class="ap-badge ap-badge-red" style="font-size:11px; font-weight:700;">GitHub Style Raw CDN</span>
             </div>
             <p style="font-size:13px; color:var(--ap-muted2); margin-top:4px;">
               Upload DLLs, EXEs, cheat packages, or updates. Get instant, permanent direct raw download links for your loaders, bypasses, and software.
@@ -2222,7 +2237,7 @@ async function apRenderAppFiles(app) {
           </div>
           <div style="background:var(--ap-bg-card); border:1px solid var(--ap-border); border-radius:12px; padding:16px 20px;">
             <div style="font-size:12px; font-weight:600; color:var(--ap-muted2); text-transform:uppercase; letter-spacing:0.5px;">Storage Used</div>
-            <div style="font-size:24px; font-weight:800; color:#c084fc; margin-top:4px;" id="files-stat-size">${totalSizeFormatted}</div>
+            <div style="font-size:24px; font-weight:800; color:#ff4d6d; margin-top:4px;" id="files-stat-size">${totalSizeFormatted}</div>
           </div>
           <div style="background:var(--ap-bg-card); border:1px solid var(--ap-border); border-radius:12px; padding:16px 20px;">
             <div style="font-size:12px; font-weight:600; color:var(--ap-muted2); text-transform:uppercase; letter-spacing:0.5px;">Direct CDN Engine</div>
@@ -2259,7 +2274,7 @@ function apBuildFilesTableHtml(files, appId) {
   if (!files || files.length === 0) {
     return `
       <div style="text-align:center; padding:50px 20px; background:rgba(255,255,255,0.015); border-radius:14px; border:1px dashed var(--ap-border);">
-        <div style="width:56px; height:56px; border-radius:16px; background:rgba(168,85,247,0.12); color:#c084fc; display:flex; align-items:center; justify-content:center; margin:0 auto 16px;">
+        <div style="width:56px; height:56px; border-radius:16px; background:rgba(239,68,68,0.12); color:#ff4d6d; display:flex; align-items:center; justify-content:center; margin:0 auto 16px;">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="28" height="28"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="12" y2="18"/><line x1="15" y1="15" x2="12" y2="18"/></svg>
         </div>
         <h4 style="font-size:16px; font-weight:700; color:var(--ap-text);">No files uploaded yet</h4>
@@ -2290,8 +2305,8 @@ function apBuildFilesTableHtml(files, appId) {
         <tbody>
           ${files.map(f => {
             const ext = (f.extension || 'FILE').toUpperCase();
-            let badgeStyle = 'background:rgba(168,85,247,0.18); color:#c084fc; border:1px solid rgba(168,85,247,0.35);';
-            if (ext === 'DLL') badgeStyle = 'background:rgba(147,51,234,0.22); color:#d8b4fe; border:1px solid rgba(192,132,252,0.45);';
+            let badgeStyle = 'background:rgba(239,68,68,0.18); color:#ff4d6d; border:1px solid rgba(239,68,68,0.35);';
+            if (ext === 'DLL') badgeStyle = 'background:rgba(239,35,60,0.22); color:#fecdd3; border:1px solid rgba(255,140,160,0.45);';
             else if (ext === 'EXE') badgeStyle = 'background:rgba(56,189,248,0.18); color:#38bdf8; border:1px solid rgba(56,189,248,0.35);';
             else if (ext === 'ZIP' || ext === 'RAR' || ext === '7Z') badgeStyle = 'background:rgba(245,158,11,0.18); color:#fbbf24; border:1px solid rgba(245,158,11,0.35);';
             else if (ext === 'SYS' || ext === 'BIN') badgeStyle = 'background:rgba(239,68,68,0.18); color:#f87171; border:1px solid rgba(239,68,68,0.35);';
@@ -2327,7 +2342,7 @@ function apBuildFilesTableHtml(files, appId) {
                     <span style="font-size:11.5px; font-family:var(--ap-mono); color:#94a3b8; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">
                       ${dlUrl}
                     </span>
-                    <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:3px 8px; font-size:11px; font-weight:700; flex-shrink:0; color:#c084fc; border:1px solid rgba(168,85,247,0.3);" onclick="apCopy('${dlUrl}', this)">
+                    <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:3px 8px; font-size:11px; font-weight:700; flex-shrink:0; color:#ff4d6d; border:1px solid rgba(239,68,68,0.3);" onclick="apCopy('${dlUrl}', this)">
                       Copy Link
                     </button>
                   </div>
@@ -2384,10 +2399,10 @@ function apOpenUploadAppFileModal(appId) {
   }
 
   modal.innerHTML = `
-    <div class="ap-modal" style="width:520px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(168,85,247,0.3); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
+    <div class="ap-modal" style="width:520px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(239,68,68,0.3); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
       <div class="ap-modal-hd" style="display:flex; justify-content:space-between; align-items:center; padding:20px 24px; border-bottom:1px solid var(--ap-border);">
         <div style="display:flex; align-items:center; gap:10px;">
-          <div style="width:38px; height:38px; border-radius:10px; background:rgba(147,51,234,0.18); color:#c084fc; display:flex; align-items:center; justify-content:center;">
+          <div style="width:38px; height:38px; border-radius:10px; background:rgba(239,35,60,0.18); color:#ff4d6d; display:flex; align-items:center; justify-content:center;">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="12" y2="18"/><line x1="15" y1="15" x2="12" y2="18"/></svg>
           </div>
           <div>
@@ -2403,9 +2418,9 @@ function apOpenUploadAppFileModal(appId) {
       <form id="app-upload-file-form" style="padding:22px 24px;" onsubmit="apSubmitAppFileUpload(event, ${appId})">
         
         <!-- Drag & Drop Zone -->
-        <div id="file-drop-zone" style="border:2px dashed rgba(168,85,247,0.35); border-radius:14px; padding:28px 20px; text-align:center; background:rgba(255,255,255,0.015); cursor:pointer; transition:all 0.2s;" onclick="document.getElementById('file-input-field').click()">
+        <div id="file-drop-zone" style="border:2px dashed rgba(239,68,68,0.35); border-radius:14px; padding:28px 20px; text-align:center; background:rgba(255,255,255,0.015); cursor:pointer; transition:all 0.2s;" onclick="document.getElementById('file-input-field').click()">
           <input type="file" id="file-input-field" style="display:none;" onchange="apHandleFileSelect(this)"/>
-          <div style="width:48px; height:48px; border-radius:12px; background:rgba(168,85,247,0.15); color:#c084fc; display:flex; align-items:center; justify-content:center; margin:0 auto 12px;">
+          <div style="width:48px; height:48px; border-radius:12px; background:rgba(239,68,68,0.15); color:#ff4d6d; display:flex; align-items:center; justify-content:center; margin:0 auto 12px;">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="24" height="24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           </div>
           <div style="font-size:14px; font-weight:700; color:var(--ap-text);" id="file-drop-title">Click to browse or drop file here</div>
@@ -2426,10 +2441,10 @@ function apOpenUploadAppFileModal(appId) {
         <div id="upload-progress-wrap" style="display:none; margin-top:16px;">
           <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:6px;">
             <span style="color:var(--ap-muted);">Uploading file...</span>
-            <span id="upload-progress-pct" style="color:#c084fc; font-weight:700;">0%</span>
+            <span id="upload-progress-pct" style="color:#ff4d6d; font-weight:700;">0%</span>
           </div>
           <div style="width:100%; height:6px; background:rgba(255,255,255,0.08); border-radius:3px; overflow:hidden;">
-            <div id="upload-progress-bar" style="width:0%; height:100%; background:linear-gradient(90deg, #9333ea, #a855f7); transition:width 0.2s;"></div>
+            <div id="upload-progress-bar" style="width:0%; height:100%; background:linear-gradient(90deg, #ef233c, #ef4444); transition:width 0.2s;"></div>
           </div>
         </div>
 
@@ -2450,14 +2465,14 @@ function apOpenUploadAppFileModal(appId) {
     ['dragenter', 'dragover'].forEach(evt => {
       dropZone.addEventListener(evt, (e) => {
         e.preventDefault();
-        dropZone.style.borderColor = '#c084fc';
-        dropZone.style.background = 'rgba(168,85,247,0.08)';
+        dropZone.style.borderColor = '#ff4d6d';
+        dropZone.style.background = 'rgba(239,68,68,0.08)';
       });
     });
     ['dragleave', 'drop'].forEach(evt => {
       dropZone.addEventListener(evt, (e) => {
         e.preventDefault();
-        dropZone.style.borderColor = 'rgba(168,85,247,0.35)';
+        dropZone.style.borderColor = 'rgba(239,68,68,0.35)';
         dropZone.style.background = 'rgba(255,255,255,0.015)';
       });
     });
@@ -2674,7 +2689,7 @@ curl -L -o "${fileName}" "${url}"
 Invoke-WebRequest -Uri "${url}" -OutFile "${fileName}"`;
 
   modal.innerHTML = `
-    <div class="ap-modal" style="width:680px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(168,85,247,0.3); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
+    <div class="ap-modal" style="width:680px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(239,68,68,0.3); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
       <div class="ap-modal-hd" style="display:flex; justify-content:space-between; align-items:center; padding:20px 24px; border-bottom:1px solid var(--ap-border);">
         <div style="display:flex; align-items:center; gap:10px;">
           <div style="width:38px; height:38px; border-radius:10px; background:rgba(56,189,248,0.18); color:#38bdf8; display:flex; align-items:center; justify-content:center;">
@@ -2707,11 +2722,11 @@ Invoke-WebRequest -Uri "${url}" -OutFile "${fileName}"`;
           </button>
         </div>
 
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:16px; background:rgba(168,85,247,0.08); border:1px solid rgba(168,85,247,0.22); border-radius:10px; padding:10px 14px;">
-          <div style="font-size:12px; color:#c084fc; font-family:var(--ap-mono); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:480px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:16px; background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.22); border-radius:10px; padding:10px 14px;">
+          <div style="font-size:12px; color:#ff4d6d; font-family:var(--ap-mono); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:480px;">
             ${url}
           </div>
-          <button class="ap-btn ap-btn-ghost ap-btn-sm" style="color:#c084fc; font-weight:700;" onclick="apCopy('${url}', this)">
+          <button class="ap-btn ap-btn-ghost ap-btn-sm" style="color:#ff4d6d; font-weight:700;" onclick="apCopy('${url}', this)">
             Copy Link
           </button>
         </div>
@@ -3104,12 +3119,12 @@ $deleteKey = callEliteAPI('/keys/ELITE-XXXXX-XXXXX', 'DELETE');
 
   target.innerHTML = `
     <!-- Top Dedicated API Key Card -->
-    <div class="ap-card" style="margin:0 0 24px; padding:24px 28px; border-radius:18px; border:1px solid rgba(168,85,247,0.3); background:linear-gradient(135deg, rgba(20,20,35,0.85), rgba(10,10,20,0.95)); box-shadow:0 0 30px rgba(168,85,247,0.1);">
+    <div class="ap-card" style="margin:0 0 24px; padding:24px 28px; border-radius:18px; border:1px solid rgba(239,68,68,0.3); background:linear-gradient(135deg, rgba(20,20,35,0.85), rgba(10,10,20,0.95)); box-shadow:0 0 30px rgba(239,68,68,0.1);">
       <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:16px; margin-bottom:16px;">
         <div>
           <div style="display:flex; align-items:center; gap:10px; margin-bottom:6px;">
             <h3 style="font-size:20px; font-weight:800; color:#ffffff; margin:0;">Application REST API &amp; Storefront Integration</h3>
-            <span class="ap-badge ap-badge-purple" style="font-size:11px; font-weight:800; padding:4px 10px;">DEDICATED APP KEY</span>
+            <span class="ap-badge ap-badge-red" style="font-size:11px; font-weight:800; padding:4px 10px;">DEDICATED APP KEY</span>
           </div>
           <p style="font-size:13.5px; color:var(--ap-muted2); margin:0; max-width:800px; line-height:1.5;">
             This API Key connects exclusively to <strong>${apEsc(app.name)}</strong> (App ID: ${app.id}). Give this API key and documentation to external websites, storefronts (Sellix, WooCommerce, Shoppy, custom bots) to automate license generation, HWID resets, duration modification, and user management.
@@ -3128,8 +3143,8 @@ $deleteKey = callEliteAPI('/keys/ELITE-XXXXX-XXXXX', 'DELETE');
       </div>
 
       <!-- Key Input Box -->
-      <div style="display:flex; align-items:center; gap:12px; background:#07070d; border:1px solid rgba(168,85,247,0.3); border-radius:12px; padding:12px 16px;">
-        <span style="font-size:12px; font-weight:800; color:#c084fc; letter-spacing:0.8px; white-space:nowrap;">API KEY:</span>
+      <div style="display:flex; align-items:center; gap:12px; background:#07070d; border:1px solid rgba(239,68,68,0.3); border-radius:12px; padding:12px 16px;">
+        <span style="font-size:12px; font-weight:800; color:#ff4d6d; letter-spacing:0.8px; white-space:nowrap;">API KEY:</span>
         <input type="text" readonly value="${apiKey}" style="flex:1; background:transparent; border:none; color:#f1f5f9; font-family:var(--ap-mono); font-size:14px; font-weight:600; outline:none;" onclick="this.select()"/>
         <span style="font-size:12px; color:var(--ap-muted2); white-space:nowrap;">Header: <code style="color:#38bdf8;">x-api-key: ${apiKey.substring(0, 16)}...</code></span>
       </div>
@@ -3157,9 +3172,9 @@ $deleteKey = callEliteAPI('/keys/ELITE-XXXXX-XXXXX', 'DELETE');
       </div>
 
       <!-- Code Box -->
-      <div style="position:relative; background:#040407; border:1px solid rgba(168,85,247,0.25); border-radius:14px; overflow:hidden;">
+      <div style="position:relative; background:#040407; border:1px solid rgba(239,68,68,0.25); border-radius:14px; overflow:hidden;">
         <div style="background:#0a0a12; padding:10px 18px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid rgba(255,255,255,0.06); font-size:12px; color:var(--ap-muted2);">
-          <span style="font-family:var(--ap-mono); font-weight:700; color:#c084fc;" id="app-docs-code-lang-label">cURL / Shell Command</span>
+          <span style="font-family:var(--ap-mono); font-weight:700; color:#ff4d6d;" id="app-docs-code-lang-label">cURL / Shell Command</span>
           <span>Pre-filled with Application Key</span>
         </div>
         <pre id="app-docs-code-pre" style="padding:20px 22px; color:#e2e8f0; font-family:var(--ap-mono); font-size:13px; line-height:1.65; overflow-x:auto; margin:0; max-height:450px;">${apEsc(snippets[apAppDocsCurrentLang] || snippets.curl)}</pre>
@@ -3186,7 +3201,7 @@ $deleteKey = callEliteAPI('/keys/ELITE-XXXXX-XXXXX', 'DELETE');
           </div>
           <p style="font-size:13px; color:var(--ap-muted2); margin-bottom:10px;">Generates 1 to 50 license keys bound to <strong>${apEsc(app.name)}</strong>.</p>
           <div style="background:#050508; border-radius:8px; padding:10px 14px; font-family:var(--ap-mono); font-size:12.5px; color:#94a3b8;">
-            <span style="color:#c084fc;">Body (JSON):</span> {"days": 30, "count": 1, "notes": "Order #1234", "assigned_to": "buyer@email.com"}
+            <span style="color:#ff4d6d;">Body (JSON):</span> {"days": 30, "count": 1, "notes": "Order #1234", "assigned_to": "buyer@email.com"}
           </div>
         </div>
 
@@ -3201,7 +3216,7 @@ $deleteKey = callEliteAPI('/keys/ELITE-XXXXX-XXXXX', 'DELETE');
           </div>
           <p style="font-size:13px; color:var(--ap-muted2); margin-bottom:10px;">Validates whether a license key exists, is unused, and not expired.</p>
           <div style="background:#050508; border-radius:8px; padding:10px 14px; font-family:var(--ap-mono); font-size:12.5px; color:#94a3b8;">
-            <span style="color:#c084fc;">Body (JSON):</span> {"key": "ELITE-XXXXX-XXXXX"}
+            <span style="color:#ff4d6d;">Body (JSON):</span> {"key": "ELITE-XXXXX-XXXXX"}
           </div>
         </div>
 
@@ -3228,7 +3243,7 @@ $deleteKey = callEliteAPI('/keys/ELITE-XXXXX-XXXXX', 'DELETE');
           </div>
           <p style="font-size:13px; color:var(--ap-muted2); margin-bottom:10px;">Registers an active user credential directly in <strong>${apEsc(app.name)}</strong>.</p>
           <div style="background:#050508; border-radius:8px; padding:10px 14px; font-family:var(--ap-mono); font-size:12.5px; color:#94a3b8;">
-            <span style="color:#c084fc;">Body (JSON):</span> {"username": "gamer1", "password": "SecretPassword123", "days": 30, "hwid": "none"}
+            <span style="color:#ff4d6d;">Body (JSON):</span> {"username": "gamer1", "password": "SecretPassword123", "days": 30, "hwid": "none"}
           </div>
         </div>
 
@@ -3245,7 +3260,7 @@ $deleteKey = callEliteAPI('/keys/ELITE-XXXXX-XXXXX', 'DELETE');
             Modify user subscription time: pass a positive number (e.g. <code style="color:#22c55e;">"days": 30</code>) to add days, or a negative number (e.g. <code style="color:#f87171;">"days": -7</code>) to reduce days.
           </p>
           <div style="background:#050508; border-radius:8px; padding:10px 14px; font-family:var(--ap-mono); font-size:12.5px; color:#94a3b8;">
-            <span style="color:#c084fc;">Body (JSON):</span> {"username": "gamer1", "days": 30}
+            <span style="color:#ff4d6d;">Body (JSON):</span> {"username": "gamer1", "days": 30}
           </div>
         </div>
 
@@ -3260,7 +3275,7 @@ $deleteKey = callEliteAPI('/keys/ELITE-XXXXX-XXXXX', 'DELETE');
           </div>
           <p style="font-size:13px; color:var(--ap-muted2); margin-bottom:10px;">Clears the hardware ID lock for the specified user so they can bind a new computer.</p>
           <div style="background:#050508; border-radius:8px; padding:10px 14px; font-family:var(--ap-mono); font-size:12.5px; color:#94a3b8;">
-            <span style="color:#c084fc;">Body (JSON):</span> {"username": "gamer1"}
+            <span style="color:#ff4d6d;">Body (JSON):</span> {"username": "gamer1"}
           </div>
         </div>
 
@@ -3275,7 +3290,7 @@ $deleteKey = callEliteAPI('/keys/ELITE-XXXXX-XXXXX', 'DELETE');
           </div>
           <p style="font-size:13px; color:var(--ap-muted2); margin-bottom:10px;">Immediately revoke access or reactivate a banned user account.</p>
           <div style="background:#050508; border-radius:8px; padding:10px 14px; font-family:var(--ap-mono); font-size:12.5px; color:#94a3b8;">
-            <span style="color:#c084fc;">Ban Body:</span> {"username": "gamer1", "reason": "Violation"} | <span style="color:#22c55e;">Unban Body:</span> {"username": "gamer1"}
+            <span style="color:#ff4d6d;">Ban Body:</span> {"username": "gamer1", "reason": "Violation"} | <span style="color:#22c55e;">Unban Body:</span> {"username": "gamer1"}
           </div>
         </div>
 
@@ -3430,14 +3445,14 @@ async function apRenderAppSettings(app) {
             <h3 style="font-size:18px; font-weight:800; color:var(--ap-text); margin-bottom:6px;">Login Webhooks</h3>
             <p style="font-size:12.5px; color:var(--ap-muted2); line-height:1.6; max-width:640px;">Is application ke users jab login / register karenge, log automatic is webhook par jayega. Webhook tab tak save rahega jab tak aap khud delete na karo.</p>
           </div>
-          <span class="ap-badge ap-badge-purple">${appHooks.length} webhook${appHooks.length === 1 ? '' : 's'}</span>
+          <span class="ap-badge ap-badge-red">${appHooks.length} webhook${appHooks.length === 1 ? '' : 's'}</span>
         </div>
 
         <div style="display:flex; flex-direction:column; gap:10px; margin:16px 0 20px;">
-          ${appHooks.length === 0 ? `<div style="border:1px dashed rgba(168,85,247,0.3); border-radius:12px; padding:16px; color:var(--ap-muted2); font-size:12.5px;">Koi webhook add nahi hua. Neeche Discord webhook URL daalo.</div>` : appHooks.map(wh => `
-            <div style="border:1px solid rgba(168,85,247,0.22); background:rgba(168,85,247,0.04); border-radius:12px; padding:12px 14px; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+          ${appHooks.length === 0 ? `<div style="border:1px dashed rgba(239,68,68,0.3); border-radius:12px; padding:16px; color:var(--ap-muted2); font-size:12.5px;">Koi webhook add nahi hua. Neeche Discord webhook URL daalo.</div>` : appHooks.map(wh => `
+            <div style="border:1px solid rgba(239,68,68,0.22); background:rgba(239,68,68,0.04); border-radius:12px; padding:12px 14px; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
               <div style="min-width:0;">
-                <div style="font-family:var(--ap-mono); font-size:12px; color:#c084fc; word-break:break-all;">${apEsc(wh.url)}</div>
+                <div style="font-family:var(--ap-mono); font-size:12px; color:#ff4d6d; word-break:break-all;">${apEsc(wh.url)}</div>
                 <div style="font-size:11px; color:var(--ap-muted2); margin-top:4px;">Events: ${apEsc(wh.events || 'all')} • Last trigger: ${apEsc(wh.last_trigger || 'never')}</div>
               </div>
               <div style="display:flex; gap:8px; flex-shrink:0;">
@@ -3464,7 +3479,7 @@ async function apRenderAppSettings(app) {
           <h3 style="font-size:18px; font-weight:800; color:#ef4444; margin-bottom:8px;">Danger Zone</h3>
           <p style="font-size:13px; color:var(--ap-muted2); margin-bottom:20px;">Regenerating application secret or deleting the application cannot be undone.</p>
           <div style="display:flex; gap:14px; flex-wrap:wrap;">
-            <button class="ap-btn ap-btn-ghost" style="padding:11px 20px; font-size:13.5px; font-weight:600; border-color:rgba(168,85,247,0.4);" onclick="apResetSecretFromWs(${app.id})">Regenerate App Secret</button>
+            <button class="ap-btn ap-btn-ghost" style="padding:11px 20px; font-size:13.5px; font-weight:600; border-color:rgba(239,68,68,0.4);" onclick="apResetSecretFromWs(${app.id})">Regenerate App Secret</button>
             <button class="ap-btn ap-btn-danger" style="padding:11px 20px; font-size:13.5px; font-weight:600;" onclick="apDelApp(${app.id})">Delete Application</button>
           </div>
         </div>
@@ -4153,7 +4168,7 @@ async function apKeys() {
       <!-- Header -->
       <div class="authcloud-header">
         <div class="authcloud-header-left">
-          <div class="authcloud-icon-box" style="color:#c084fc;background:rgba(192,132,252,0.12);border-color:rgba(192,132,252,0.25)">
+          <div class="authcloud-icon-box" style="color:#ff4d6d;background:rgba(239,35,60,0.12);border-color:rgba(239,35,60,0.25)">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
             </svg>
@@ -4192,7 +4207,7 @@ async function apKeys() {
         </div>
         <div class="authcloud-stat-card">
           <div class="authcloud-stat-label">Active App</div>
-          <div class="authcloud-stat-val" style="color:#c084fc;font-size:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${apEsc(activeApp.name||'EX AI')}</div>
+          <div class="authcloud-stat-val" style="color:#ff4d6d;font-size:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${apEsc(activeApp.name||'EX AI')}</div>
         </div>
       </div>
 
@@ -4241,7 +4256,7 @@ async function apKeys() {
                   <td>
                     <div class="ac-user-col">
                       <div class="ac-username">
-                        <span style="font-family:var(--ap-mono);color:#c084fc">${apEsc(k.key_value)}</span>
+                        <span style="font-family:var(--ap-mono);color:#ff4d6d">${apEsc(k.key_value)}</span>
                         <span class="ac-copy-icon" title="Copy key" onclick="apCopy('${apAttr(k.key_value||'')}')">
                           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                         </span>
@@ -4270,7 +4285,7 @@ async function apKeys() {
                   </td>
                   <td>
                     <div class="ac-badge-user-gen">
-                      <span class="ac-user-avatar-mini" style="background:#9333ea">${(AP_USER?.username || 'A').charAt(0).toUpperCase()}</span>
+                      <span class="ac-user-avatar-mini" style="background:#ef233c">${(AP_USER?.username || 'A').charAt(0).toUpperCase()}</span>
                       <span>${apEsc(AP_USER?.username || 'alex1455')}</span>
                     </div>
                   </td>
@@ -4316,7 +4331,7 @@ function apEnsureKeyModal() {
     <div style="background:#090d16;border:1px solid #1e293b;border-radius:14px;width:480px;max-width:calc(100vw - 32px);box-shadow:0 20px 60px rgba(0,0,0,0.8);overflow:hidden;">
       <div style="padding:18px 22px;background:#0d121f;border-bottom:1px solid #1e293b;display:flex;align-items:center;justify-content:space-between">
         <div style="display:flex;align-items:center;gap:12px">
-          <div class="authcloud-icon-box" style="width:36px;height:36px;color:#c084fc;background:rgba(192,132,252,0.12);border-color:rgba(192,132,252,0.25)">
+          <div class="authcloud-icon-box" style="width:36px;height:36px;color:#ff4d6d;background:rgba(239,35,60,0.12);border-color:rgba(239,35,60,0.25)">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
           </div>
           <div>
@@ -4336,10 +4351,10 @@ function apEnsureKeyModal() {
           <input id="ap-key-mask" style="background:#0d121f;border:1px solid #1e293b;color:#f1f5f9;border-radius:8px;padding:10px 12px;width:100%" value="******-******-******-******-******-******" placeholder="******-******-******-******-******-******"/>
           <div style="display:flex; align-items:center; gap:20px; margin-top:8px;">
             <label style="display:flex; align-items:center; gap:7px; font-size:12px; color:#94a3b8; cursor:pointer;">
-              <input type="checkbox" id="ap-key-lowercase" style="accent-color:#a855f7; width:15px; height:15px;"/> Lowercase Letters
+              <input type="checkbox" id="ap-key-lowercase" style="accent-color:#ef4444; width:15px; height:15px;"/> Lowercase Letters
             </label>
             <label style="display:flex; align-items:center; gap:7px; font-size:12px; color:#94a3b8; cursor:pointer;">
-              <input type="checkbox" id="ap-key-uppercase" checked style="accent-color:#a855f7; width:15px; height:15px;"/> Uppercase Letters
+              <input type="checkbox" id="ap-key-uppercase" checked style="accent-color:#ef4444; width:15px; height:15px;"/> Uppercase Letters
             </label>
           </div>
         </div>
@@ -4428,7 +4443,7 @@ async function apWebhooks() {
           <tbody>
             ${whs.length===0?`<tr><td colspan="6" class="ap-empty">No webhooks configured yet. Click "+ Add Webhook" above.</td></tr>`:
             whs.map(w=>`<tr>
-              <td style="font-size:12px;font-weight:700;color:#c084fc;">${apEsc(w.app_name || (w.application_id ? 'App #' + w.application_id : 'All Applications'))}</td>
+              <td style="font-size:12px;font-weight:700;color:#ff4d6d;">${apEsc(w.app_name || (w.application_id ? 'App #' + w.application_id : 'All Applications'))}</td>
               <td class="ap-mono" style="font-size:11px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${apEsc(w.url)}</td>
               <td style="font-size:11px">${apEsc(w.events||'all')}</td>
               <td>${w.active?`<span class="ap-badge ap-badge-green">Active</span>`:`<span class="ap-badge ap-badge-gray">Inactive</span>`}</td>
@@ -4815,7 +4830,7 @@ curl -X POST "${serverUrl}/" \\
         </div>
         <div style="display:flex; align-items:center; gap:12px;">
           <label style="font-size:13px; font-weight:700; color:var(--ap-text); white-space:nowrap;">Application:</label>
-          <select id="ap-sdk-app" onchange="apSdkAppChanged(this.value)" style="min-width:240px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.3); border-radius:10px; padding:9px 14px; color:var(--ap-text); font-size:13.5px; font-weight:600; outline:none;">
+          <select id="ap-sdk-app" onchange="apSdkAppChanged(this.value)" style="min-width:240px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.3); border-radius:10px; padding:9px 14px; color:var(--ap-text); font-size:13.5px; font-weight:600; outline:none;">
             ${opts}
           </select>
         </div>
@@ -4823,18 +4838,18 @@ curl -X POST "${serverUrl}/" \\
     </div>
 
     <!-- Application Credentials Quick-Copy Card -->
-    <div class="ap-card" style="margin-bottom:20px; padding:24px 28px; border-radius:18px; border:1px solid rgba(168,85,247,0.35); background:linear-gradient(135deg, rgba(20,20,35,0.85), rgba(10,10,20,0.95)); box-shadow:0 0 30px rgba(168,85,247,0.1);">
+    <div class="ap-card" style="margin-bottom:20px; padding:24px 28px; border-radius:18px; border:1px solid rgba(239,68,68,0.35); background:linear-gradient(135deg, rgba(20,20,35,0.85), rgba(10,10,20,0.95)); box-shadow:0 0 30px rgba(239,68,68,0.1);">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; flex-wrap:wrap; gap:16px;">
         <div>
           <div style="display:flex; align-items:center; gap:10px;">
             <h4 style="font-size:18px; font-weight:800; color:#ffffff; margin:0;">Application Details &amp; Credentials</h4>
-            <span class="ap-badge ap-badge-purple" style="font-size:11px; font-weight:800; padding:4px 10px; cursor:pointer;" onclick="apCopyAllAppCredentials(this)">📋 CLICK TO COPY ALL</span>
+            <span class="ap-badge ap-badge-red" style="font-size:11px; font-weight:800; padding:4px 10px; cursor:pointer;" onclick="apCopyAllAppCredentials(this)">📋 CLICK TO COPY ALL</span>
           </div>
           <p style="font-size:13px; color:var(--ap-muted2); margin-top:5px; margin-bottom:0;">
             Quickly copy your application credentials to configure your software, cheat loader, or launcher.
           </p>
         </div>
-        <button class="ap-btn ap-btn-primary" style="padding:10px 22px; font-size:13.5px; font-weight:700; display:flex; align-items:center; gap:8px; box-shadow:0 0 20px rgba(168,85,247,0.35);" onclick="apCopyAllAppCredentials(this)">
+        <button class="ap-btn ap-btn-primary" style="padding:10px 22px; font-size:13.5px; font-weight:700; display:flex; align-items:center; gap:8px; box-shadow:0 0 20px rgba(239,68,68,0.35);" onclick="apCopyAllAppCredentials(this)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="16" height="16"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
           📋 Copy All Application Details
         </button>
@@ -4863,7 +4878,7 @@ curl -X POST "${serverUrl}/" \\
         <div style="background:#07070d; border:1px solid rgba(255,255,255,0.08); border-radius:12px; padding:12px 16px;">
           <div style="font-size:11px; font-weight:700; color:var(--ap-muted2); text-transform:uppercase; letter-spacing:0.5px;">Secret Key</div>
           <div style="display:flex; align-items:center; justify-content:space-between; margin-top:6px; gap:8px;">
-            <span style="font-family:var(--ap-mono); font-size:13px; font-weight:600; color:#c084fc; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${apAttr(appSecret)}">${appSecret ? (appSecret.substring(0, 16) + '...') : '—'}</span>
+            <span style="font-family:var(--ap-mono); font-size:13px; font-weight:600; color:#ff4d6d; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${apAttr(appSecret)}">${appSecret ? (appSecret.substring(0, 16) + '...') : '—'}</span>
             <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:4px 10px; font-size:11.5px; font-weight:700;" onclick="apCopy('${apAttr(appSecret)}')">Copy</button>
           </div>
         </div>
@@ -4888,7 +4903,7 @@ curl -X POST "${serverUrl}/" \\
       </div>
 
       <!-- 1-Click Copy All Bar -->
-      <div style="margin-top:14px; background:#040408; border:1px dashed rgba(168,85,247,0.4); border-radius:12px; padding:12px 18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+      <div style="margin-top:14px; background:#040408; border:1px dashed rgba(239,68,68,0.4); border-radius:12px; padding:12px 18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
         <div style="font-size:12.5px; color:#cbd5e1; display:flex; align-items:center; gap:8px;">
           <span style="color:#22c55e; font-weight:800;">✓ Ready to paste:</span>
           <span>Copies Application Name, Owner ID, Secret Key, Version, and Server URL serial by serial.</span>
@@ -4928,9 +4943,9 @@ curl -X POST "${serverUrl}/" \\
       </div>
 
       <!-- Code Box -->
-      <div style="position:relative; background:#040407; border:1px solid rgba(168,85,247,0.25); border-radius:14px; overflow:hidden;">
+      <div style="position:relative; background:#040407; border:1px solid rgba(239,68,68,0.25); border-radius:14px; overflow:hidden;">
         <div style="background:#0a0a12; padding:10px 18px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid rgba(255,255,255,0.06); font-size:12px; color:var(--ap-muted2);">
-          <span style="font-family:var(--ap-mono); font-weight:700; color:#c084fc;" id="sdk-code-lang-label">C++ (KeyAuth SDK Loader)</span>
+          <span style="font-family:var(--ap-mono); font-weight:700; color:#ff4d6d;" id="sdk-code-lang-label">C++ (KeyAuth SDK Loader)</span>
           <span>Ready to compile</span>
         </div>
         <pre id="sdk-code-pre" style="padding:20px 22px; color:#e2e8f0; font-family:var(--ap-mono); font-size:13px; line-height:1.65; overflow-x:auto; margin:0; max-height:420px;">${apEsc(sdkSnippets[apSdkCurrentLang] || sdkSnippets.cpp)}</pre>
@@ -4953,7 +4968,7 @@ curl -X POST "${serverUrl}/" \\
           const id = l.id || l;
           const info = langInfo[id] || { icon: '📦', label: l.label || l, ext: 'zip' };
           return `
-            <div class="ap-card" style="margin:0; text-align:center; padding:18px 12px; border-radius:14px; background:var(--ap-bg3); border:1px solid rgba(255,255,255,0.06); transition:all .2s; cursor:pointer;" onmouseover="this.style.borderColor='rgba(168,85,247,0.5)'; this.style.transform='translateY(-2px)';" onmouseout="this.style.borderColor='rgba(255,255,255,0.06)'; this.style.transform='none';">
+            <div class="ap-card" style="margin:0; text-align:center; padding:18px 12px; border-radius:14px; background:var(--ap-bg3); border:1px solid rgba(255,255,255,0.06); transition:all .2s; cursor:pointer;" onmouseover="this.style.borderColor='rgba(239,68,68,0.5)'; this.style.transform='translateY(-2px)';" onmouseout="this.style.borderColor='rgba(255,255,255,0.06)'; this.style.transform='none';">
               <div style="font-size:32px; margin-bottom:8px;">${info.icon}</div>
               <div style="font-size:13px; font-weight:700; color:var(--ap-text); margin-bottom:12px;">${info.label}</div>
               <button class="ap-btn ${id === 'all' ? 'ap-btn-primary' : 'ap-btn-secondary'} ap-btn-sm" style="width:100%; justify-content:center; padding:6px 0; font-size:12px; font-weight:700;" onclick="apDownloadSdk('${id}')">
@@ -4975,7 +4990,7 @@ curl -X POST "${serverUrl}/" \\
         <div><span style="color:#ef4444; font-weight:700;">KEYAUTH PROTOCOL URL:</span> <span style="color:#22c55e;">${serverUrl}/api/1.3/</span> <span style="color:#94a3b8; font-size:11.5px;">(or ${serverUrl}/)</span></div>
         <div><span style="color:#38bdf8; font-weight:700;">DIRECT REST LOGIN:</span> <span style="color:#22c55e;">${serverUrl}/api/sdk/user-login</span></div>
         <div style="margin-top:6px; color:var(--ap-muted2);">
-          Application ID: <span style="color:#c084fc; font-weight:700;">${currentAppId}</span> | 
+          Application ID: <span style="color:#ff4d6d; font-weight:700;">${currentAppId}</span> | 
           Owner ID: <span style="color:#ef4444; font-weight:700;">${apEsc(ownerId)}</span> | 
           Secret Key: <span style="color:#94a3b8;">${appSecret ? appSecret.substring(0, 12) + '...' : '—'}</span>
         </div>
@@ -5066,7 +5081,7 @@ async function apPlatformUsers() {
           </div>
           <div class="ap-card-sub">Create dedicated client accounts. All their applications, licenses, and users are strictly isolated and will never appear on your main dashboard.</div>
         </div>
-        <button class="ap-btn ap-btn-primary ap-btn-sm" style="display:flex; align-items:center; gap:6px; box-shadow:0 0 15px rgba(168,85,247,0.3);" onclick="apOpenPUModal()">
+        <button class="ap-btn ap-btn-primary ap-btn-sm" style="display:flex; align-items:center; gap:6px; box-shadow:0 0 15px rgba(239,68,68,0.3);" onclick="apOpenPUModal()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="13" height="13"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
           + Create Account
         </button>
@@ -5128,10 +5143,10 @@ async function apPlatformUsers() {
                 <td style="text-align:right;">
                   <div style="display:inline-flex; align-items:center; gap:6px;">
                     ${isRoot ? `
-                      <span class="ap-badge ap-badge-purple" style="font-size:11px; padding:4px 10px; font-weight:800; border:1px solid rgba(168,85,247,0.4);">🛡️ Protected Root</span>
+                      <span class="ap-badge ap-badge-red" style="font-size:11px; padding:4px 10px; font-weight:800; border:1px solid rgba(239,68,68,0.4);">🛡️ Protected Root</span>
                       <button class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apOpenPUModal(${u.id},'${apAttr(u.username)}','${apAttr(u.email||'')}','${apAttr(u.role)}','${apAttr(u.plan||'Enterprise')}',${u.credits},'${apAttr(u.display_name||'')}','${apAttr(u.assigned_app_ids||'all')}')">Edit</button>
                     ` : `
-                      <button class="ap-btn ap-btn-primary ap-btn-sm" style="background:linear-gradient(135deg,#9333ea,#7c3aed); border:none; padding:4px 10px; font-size:11.5px; display:flex; align-items:center; gap:5px;" onclick="apImpersonateUser(${u.id}, '${apAttr(u.username)}')">
+                      <button class="ap-btn ap-btn-primary ap-btn-sm" style="background:linear-gradient(135deg,#ef233c,#c8102e); border:none; padding:4px 10px; font-size:11.5px; display:flex; align-items:center; gap:5px;" onclick="apImpersonateUser(${u.id}, '${apAttr(u.username)}')">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg>
                         Login as User
                       </button>
@@ -5272,17 +5287,17 @@ function apEnsurePUModal() {
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
           <label style="font-weight:700; font-size:12.5px; color:#f1f5f9; margin:0;">Application Access (Tick to Assign)</label>
           <div style="display:flex; gap:6px;">
-            <button type="button" class="ap-btn ap-btn-ghost ap-btn-xs" style="padding:2px 8px; font-size:11px; color:#c084fc; border:1px solid rgba(192,132,252,0.3); border-radius:4px;" onclick="apSelectAllPUApps(true)">Tick All</button>
+            <button type="button" class="ap-btn ap-btn-ghost ap-btn-xs" style="padding:2px 8px; font-size:11px; color:#ff4d6d; border:1px solid rgba(239,35,60,0.3); border-radius:4px;" onclick="apSelectAllPUApps(true)">Tick All</button>
             <button type="button" class="ap-btn ap-btn-ghost ap-btn-xs" style="padding:2px 8px; font-size:11px; color:var(--ap-muted); border:1px solid var(--ap-border); border-radius:4px;" onclick="apSelectAllPUApps(false)">Untick All</button>
           </div>
         </div>
-        <div id="ap-pu-apps-list" style="max-height:160px; overflow-y:auto; background:#07070d; border:1px solid rgba(168,85,247,0.3); border-radius:8px; padding:8px 12px; display:flex; flex-direction:column; gap:6px;">
+        <div id="ap-pu-apps-list" style="max-height:160px; overflow-y:auto; background:#07070d; border:1px solid rgba(239,68,68,0.3); border-radius:8px; padding:8px 12px; display:flex; flex-direction:column; gap:6px;">
           <div style="color:var(--ap-muted); font-size:12px; padding:6px;">Loading applications...</div>
         </div>
         <p class="ap-hint" style="margin-top:5px; font-size:11px; color:var(--ap-muted2);">Select each application this user should be allowed to view and manage.</p>
       </div>
       <input type="hidden" id="ap-pu-role" value="free_user"/>
-      <button class="ap-btn ap-btn-primary" style="width:100%; justify-content:center; margin-top:8px; background:linear-gradient(135deg, #9333ea, #7c3aed); border:none;" onclick="apSubmitPU()">
+      <button class="ap-btn ap-btn-primary" style="width:100%; justify-content:center; margin-top:8px; background:linear-gradient(135deg, #ef233c, #c8102e); border:none;" onclick="apSubmitPU()">
         Save &amp; Create Account
       </button>
     </div>
@@ -5337,10 +5352,10 @@ async function apOpenPUModal(id, user, email, role, plan, credits, display_name,
       appListEl.innerHTML = apps.map(app => {
         const isChecked = assignedSet.has(String(app.id));
         return `
-          <label style="display:flex; align-items:center; gap:9px; padding:6px 8px; border-radius:6px; cursor:pointer; font-size:12.5px; color:#f1f5f9; background:rgba(255,255,255,0.02); transition:background 0.15s;" onmouseover="this.style.background='rgba(168,85,247,0.1)'" onmouseout="this.style.background='rgba(255,255,255,0.02)'">
-            <input type="checkbox" class="ap-pu-app-cb" value="${app.id}" ${isChecked ? 'checked' : ''} style="accent-color:#a855f7; width:15px; height:15px; cursor:pointer; flex-shrink:0;"/>
+          <label style="display:flex; align-items:center; gap:9px; padding:6px 8px; border-radius:6px; cursor:pointer; font-size:12.5px; color:#f1f5f9; background:rgba(255,255,255,0.02); transition:background 0.15s;" onmouseover="this.style.background='rgba(239,68,68,0.1)'" onmouseout="this.style.background='rgba(255,255,255,0.02)'">
+            <input type="checkbox" class="ap-pu-app-cb" value="${app.id}" ${isChecked ? 'checked' : ''} style="accent-color:#ef4444; width:15px; height:15px; cursor:pointer; flex-shrink:0;"/>
             <span style="font-weight:600; color:#ffffff;">${apEsc(app.name)}</span>
-            <span style="font-size:11px; color:#c084fc; margin-left:4px;">(ID: ${app.id})</span>
+            <span style="font-size:11px; color:#ff4d6d; margin-left:4px;">(ID: ${app.id})</span>
             <span style="font-size:11px; color:var(--ap-muted); margin-left:auto;">v${apEsc(app.version || '1.0.0')}</span>
           </label>
         `;
@@ -5971,7 +5986,7 @@ function apSettings() {
             </div>
 
             <div class="theme-card ${currentTheme==='cyberpunk'?'active':''}" data-theme="cyberpunk" onclick="apApplyTheme('cyberpunk')">
-              <div class="theme-preview" style="background:#0a0512; border:1px solid rgba(168,85,247,0.15);">
+              <div class="theme-preview" style="background:#0a0512; border:1px solid rgba(239,68,68,0.15);">
                 <div class="theme-preview-dot" style="background:#d946ef;"></div>
                 <div class="theme-preview-dot" style="background:#06b6d4;"></div>
                 <div class="theme-preview-dot" style="background:#fb7185;"></div>
@@ -6612,10 +6627,10 @@ function apOpenAddAppUserModal(appId) {
   }
 
   modal.innerHTML = `
-    <div class="ap-modal" style="width:500px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(168,85,247,0.3); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
+    <div class="ap-modal" style="width:500px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(239,68,68,0.3); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
       <div class="ap-modal-hd" style="display:flex; justify-content:space-between; align-items:center; padding:20px 24px; border-bottom:1px solid var(--ap-border);">
         <div style="display:flex; align-items:center; gap:10px;">
-          <div style="width:38px; height:38px; border-radius:10px; background:rgba(147,51,234,0.18); color:#c084fc; display:flex; align-items:center; justify-content:center;">
+          <div style="width:38px; height:38px; border-radius:10px; background:rgba(239,35,60,0.18); color:#ff4d6d; display:flex; align-items:center; justify-content:center;">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
           </div>
           <div>
@@ -6630,13 +6645,13 @@ function apOpenAddAppUserModal(appId) {
         <input type="hidden" id="ws-new-user-appid"/>
         <div class="ap-field" style="margin-bottom:16px;">
           <label style="font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:6px; display:block;">Username *</label>
-          <input type="text" id="ws-new-user-name" placeholder="client_user123" class="ap-input" style="width:100% !important; padding:11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text); outline:none;"/>
+          <input type="text" id="ws-new-user-name" placeholder="client_user123" class="ap-input" style="width:100% !important; padding:11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text); outline:none;"/>
         </div>
 
         <div style="margin-bottom:16px;">
           <label style="display:block; font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:6px;">Password *</label>
           <div style="position:relative; display:flex; align-items:center;">
-            <input type="text" id="ws-new-user-pass" value="" placeholder="Type password, or click Generate →" class="ap-input" style="width:100% !important; padding:11px 110px 11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text); font-family:var(--ap-mono); outline:none;"/>
+            <input type="text" id="ws-new-user-pass" value="" placeholder="Type password, or click Generate →" class="ap-input" style="width:100% !important; padding:11px 110px 11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text); font-family:var(--ap-mono); outline:none;"/>
             <button type="button" class="input-corner-btn" onclick="
               const pass = Math.random().toString(36).slice(-8) + Math.random().toString(36).slice(-4);
               document.getElementById('ws-new-user-pass').value = pass;
@@ -6651,7 +6666,7 @@ function apOpenAddAppUserModal(appId) {
 
         <div class="ap-field" style="margin-bottom:16px;">
           <label style="font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:6px; display:block;">Access Duration</label>
-          <select id="ws-new-user-days" class="ap-select" style="width:100% !important; padding:11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text); outline:none;">
+          <select id="ws-new-user-days" class="ap-select" style="width:100% !important; padding:11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text); outline:none;">
             <option value="1">1 Day (Trial)</option>
             <option value="3">3 Days</option>
             <option value="7">7 Days (1 Week)</option>
@@ -6664,7 +6679,7 @@ function apOpenAddAppUserModal(appId) {
 
         <div class="ap-field" style="margin-bottom:16px;">
           <label style="font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:6px; display:block;">Hardware ID (HWID Lock Mode)</label>
-          <select id="ws-new-user-hwid-mode" class="ap-select" style="width:100% !important; padding:11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text); outline:none;" onchange="
+          <select id="ws-new-user-hwid-mode" class="ap-select" style="width:100% !important; padding:11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text); outline:none;" onchange="
             const mode = this.value;
             const customBox = document.getElementById('ws-new-user-custom-hwid-box');
             const hint = document.getElementById('ws-hwid-hint');
@@ -6685,7 +6700,7 @@ function apOpenAddAppUserModal(appId) {
           </select>
 
           <div id="ws-new-user-custom-hwid-box" style="display:none; margin-top:8px;">
-            <input type="text" id="ws-new-user-hwid" value="none" placeholder="Paste specific HWID here..." class="ap-input" style="width:100% !important; padding:10px 14px !important; font-size:13px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.3); color:var(--ap-text); font-family:var(--ap-mono); outline:none;"/>
+            <input type="text" id="ws-new-user-hwid" value="none" placeholder="Paste specific HWID here..." class="ap-input" style="width:100% !important; padding:10px 14px !important; font-size:13px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.3); color:var(--ap-text); font-family:var(--ap-mono); outline:none;"/>
           </div>
           <small id="ws-hwid-hint" style="color:var(--ap-muted2); font-size:11px; margin-top:5px; display:block;">
             Auto-Lock: Locks to the customer's PC on first login. You can reset or unlock anytime from the table.
@@ -6694,7 +6709,7 @@ function apOpenAddAppUserModal(appId) {
 
         <div class="ap-field" style="margin-bottom:20px;">
           <label style="font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:6px; display:block;">Notes (Optional)</label>
-          <input type="text" id="ws-new-user-notes" placeholder="Customer name, discord tag, etc." class="ap-input" style="width:100% !important; padding:11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text); outline:none;"/>
+          <input type="text" id="ws-new-user-notes" placeholder="Customer name, discord tag, etc." class="ap-input" style="width:100% !important; padding:11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text); outline:none;"/>
         </div>
 
         <button class="ap-btn ap-btn-primary" style="width:100%; padding:13px; font-size:14.5px; font-weight:700; justify-content:center;" onclick="apSubmitAddAppUser()">
@@ -6768,7 +6783,7 @@ function apShowCreatedUserModal({ username, password, days, hwidMode, hwid }) {
   const formattedInfo = `Username : ${username}\nPassword : ${password}\nDuration : ${days} Days`;
 
   modal.innerHTML = `
-    <div class="ap-modal" style="width:500px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(168,85,247,0.35); border-radius:18px; box-shadow:0 14px 44px rgba(0,0,0,0.65);">
+    <div class="ap-modal" style="width:500px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(239,68,68,0.35); border-radius:18px; box-shadow:0 14px 44px rgba(0,0,0,0.65);">
       <div class="ap-modal-hd" style="display:flex; justify-content:space-between; align-items:center; padding:20px 24px; border-bottom:1px solid var(--ap-border);">
         <div style="display:flex; align-items:center; gap:12px;">
           <div style="width:40px; height:40px; border-radius:12px; background:rgba(34,197,94,0.18); color:#22c55e; display:flex; align-items:center; justify-content:center;">
@@ -6786,9 +6801,9 @@ function apShowCreatedUserModal({ username, password, days, hwidMode, hwid }) {
         <!-- Username Card -->
         <div style="margin-bottom:12px;">
           <label style="font-size:11.5px; font-weight:700; color:var(--ap-muted2); text-transform:uppercase; letter-spacing:0.6px; display:block; margin-bottom:6px;">Username</label>
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; background:#080612; border:1px solid rgba(168,85,247,0.25); border-radius:12px; padding:10px 14px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; background:#080612; border:1px solid rgba(239,68,68,0.25); border-radius:12px; padding:10px 14px;">
             <span style="font-family:var(--ap-mono); font-size:14.5px; font-weight:700; color:#ffffff;">${apEsc(username)}</span>
-            <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:4px 12px; font-size:12px; font-weight:700; border:1px solid rgba(168,85,247,0.3);" onclick="apCopy('${apAttr(username)}')">
+            <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:4px 12px; font-size:12px; font-weight:700; border:1px solid rgba(239,68,68,0.3);" onclick="apCopy('${apAttr(username)}')">
               📋 Copy
             </button>
           </div>
@@ -6797,9 +6812,9 @@ function apShowCreatedUserModal({ username, password, days, hwidMode, hwid }) {
         <!-- Password Card -->
         <div style="margin-bottom:16px;">
           <label style="font-size:11.5px; font-weight:700; color:var(--ap-muted2); text-transform:uppercase; letter-spacing:0.6px; display:block; margin-bottom:6px;">Password</label>
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; background:#080612; border:1px solid rgba(168,85,247,0.25); border-radius:12px; padding:10px 14px;">
-            <span style="font-family:var(--ap-mono); font-size:14.5px; font-weight:700; color:#c084fc;">${apEsc(password)}</span>
-            <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:4px 12px; font-size:12px; font-weight:700; border:1px solid rgba(168,85,247,0.3);" onclick="apCopy('${apAttr(password)}')">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; background:#080612; border:1px solid rgba(239,68,68,0.25); border-radius:12px; padding:10px 14px;">
+            <span style="font-family:var(--ap-mono); font-size:14.5px; font-weight:700; color:#ff4d6d;">${apEsc(password)}</span>
+            <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:4px 12px; font-size:12px; font-weight:700; border:1px solid rgba(239,68,68,0.3);" onclick="apCopy('${apAttr(password)}')">
               📋 Copy
             </button>
           </div>
@@ -6807,7 +6822,7 @@ function apShowCreatedUserModal({ username, password, days, hwidMode, hwid }) {
 
         <!-- Big 1-Click Copy All Button -->
         <div style="display:flex; gap:10px; margin-bottom:16px;">
-          <button class="ap-btn ap-btn-primary" style="flex:1; padding:12px; font-size:14px; font-weight:800; justify-content:center; box-shadow:0 0 20px rgba(168,85,247,0.35);" onclick="apCopy('${apAttr(credentialsPair)}')">
+          <button class="ap-btn ap-btn-primary" style="flex:1; padding:12px; font-size:14px; font-weight:800; justify-content:center; box-shadow:0 0 20px rgba(239,68,68,0.35);" onclick="apCopy('${apAttr(credentialsPair)}')">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="16" height="16"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             📋 Copy Username &amp; Password
           </button>
@@ -6895,10 +6910,10 @@ function apOpenGenerateAppKeyModal(appId) {
     modal.className = 'ap-modal-overlay hidden';
     modal.id = 'ws-app-key-modal';
     modal.innerHTML = `
-      <div class="ap-modal" style="width:500px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(168,85,247,0.3); border-radius:16px;">
+      <div class="ap-modal" style="width:500px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(239,68,68,0.3); border-radius:16px;">
         <div class="ap-modal-hd" style="display:flex; justify-content:space-between; align-items:center; padding:20px 24px; border-bottom:1px solid var(--ap-border);">
           <div style="display:flex; align-items:center; gap:10px;">
-            <div style="width:36px; height:36px; border-radius:10px; background:rgba(147,51,234,0.18); color:#c084fc; display:flex; align-items:center; justify-content:center;">
+            <div style="width:36px; height:36px; border-radius:10px; background:rgba(239,35,60,0.18); color:#ff4d6d; display:flex; align-items:center; justify-content:center;">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
             </div>
             <div>
@@ -6912,23 +6927,23 @@ function apOpenGenerateAppKeyModal(appId) {
           <input type="hidden" id="ws-new-key-appid"/>
           <div class="ap-field" style="margin-bottom:16px;">
             <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:6px; display:block;">License Amount *</label>
-            <input type="number" id="ws-new-key-count" value="1" min="1" max="100" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text);"/>
+            <input type="number" id="ws-new-key-count" value="1" min="1" max="100" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text);"/>
           </div>
           <div class="ap-field" style="margin-bottom:16px;">
             <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:6px; display:block;">License Mask *</label>
-            <input type="text" id="ws-new-key-mask" value="******-******-******-******-******-******" placeholder="******-******-******-******-******-******" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text);"/>
+            <input type="text" id="ws-new-key-mask" value="******-******-******-******-******-******" placeholder="******-******-******-******-******-******" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text);"/>
             <div style="display:flex; align-items:center; gap:20px; margin-top:8px;">
               <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--ap-muted); cursor:pointer;">
-                <input type="checkbox" id="ws-new-key-lowercase" style="accent-color:#a855f7; width:16px; height:16px;"/> Lowercase Letters
+                <input type="checkbox" id="ws-new-key-lowercase" style="accent-color:#ef4444; width:16px; height:16px;"/> Lowercase Letters
               </label>
               <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--ap-muted); cursor:pointer;">
-                <input type="checkbox" id="ws-new-key-uppercase" checked style="accent-color:#a855f7; width:16px; height:16px;"/> Uppercase Letters
+                <input type="checkbox" id="ws-new-key-uppercase" checked style="accent-color:#ef4444; width:16px; height:16px;"/> Uppercase Letters
               </label>
             </div>
           </div>
           <div class="ap-field" style="margin-bottom:16px;">
             <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:6px; display:block;">Expiry Duration *</label>
-            <select id="ws-new-key-days" class="ap-select" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text);">
+            <select id="ws-new-key-days" class="ap-select" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text);">
               <option value="1">1 Day</option>
               <option value="3">3 Days</option>
               <option value="7">7 Days</option>
@@ -6940,7 +6955,7 @@ function apOpenGenerateAppKeyModal(appId) {
           </div>
           <div class="ap-field" style="margin-bottom:20px;">
             <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:6px; display:block;">License Note (Optional)</label>
-            <input type="text" id="ws-new-key-notes" placeholder="Batch note, reseller tag, etc." class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text);"/>
+            <input type="text" id="ws-new-key-notes" placeholder="Batch note, reseller tag, etc." class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text);"/>
           </div>
           <div style="display:flex; justify-content:flex-end; gap:12px; margin-top:24px;">
             <button type="button" class="ap-btn" style="padding:10px 20px; font-size:13.5px; font-weight:600; background:#1e293b; color:#cbd5e1; border-radius:8px; border:none; cursor:pointer;" onclick="apCloseModal('ws-app-key-modal')">Cancel</button>
@@ -7014,7 +7029,7 @@ function apShowGeneratedKeysModal(keys, days) {
   if (keyValues.length === 1) {
     const singleKey = keyValues[0];
     modal.innerHTML = `
-      <div class="ap-modal" style="width:480px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(168,85,247,0.35); border-radius:18px; box-shadow:0 14px 44px rgba(0,0,0,0.65);">
+      <div class="ap-modal" style="width:480px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(239,68,68,0.35); border-radius:18px; box-shadow:0 14px 44px rgba(0,0,0,0.65);">
         <div class="ap-modal-hd" style="display:flex; justify-content:space-between; align-items:center; padding:20px 24px; border-bottom:1px solid var(--ap-border);">
           <div style="display:flex; align-items:center; gap:12px;">
             <div style="width:40px; height:40px; border-radius:12px; background:rgba(34,197,94,0.18); color:#22c55e; display:flex; align-items:center; justify-content:center;">
@@ -7030,15 +7045,15 @@ function apShowGeneratedKeysModal(keys, days) {
 
         <div class="ap-modal-body" style="padding:22px 24px;">
           <label style="font-size:11.5px; font-weight:700; color:var(--ap-muted2); text-transform:uppercase; letter-spacing:0.6px; display:block; margin-bottom:8px;">License Key</label>
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; background:#080612; border:1px solid rgba(168,85,247,0.35); border-radius:14px; padding:14px 18px; margin-bottom:18px; box-shadow:0 4px 20px rgba(0,0,0,0.5);">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; background:#080612; border:1px solid rgba(239,68,68,0.35); border-radius:14px; padding:14px 18px; margin-bottom:18px; box-shadow:0 4px 20px rgba(0,0,0,0.5);">
             <span style="font-family:var(--ap-mono); font-size:17.5px; font-weight:800; color:#a7f3d0; letter-spacing:1px;">${apEsc(singleKey)}</span>
-            <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:5px 12px; font-size:12px; font-weight:700; border:1px solid rgba(168,85,247,0.3);" onclick="apCopy('${apAttr(singleKey)}')">
+            <button class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:5px 12px; font-size:12px; font-weight:700; border:1px solid rgba(239,68,68,0.3);" onclick="apCopy('${apAttr(singleKey)}')">
               📋 Copy
             </button>
           </div>
 
           <!-- Big Action Button -->
-          <button class="ap-btn ap-btn-primary" style="width:100%; padding:13px; font-size:14.5px; font-weight:800; justify-content:center; box-shadow:0 0 25px rgba(168,85,247,0.4); margin-bottom:14px;" onclick="apCopy('${apAttr(singleKey)}')">
+          <button class="ap-btn ap-btn-primary" style="width:100%; padding:13px; font-size:14.5px; font-weight:800; justify-content:center; box-shadow:0 0 25px rgba(239,68,68,0.4); margin-bottom:14px;" onclick="apCopy('${apAttr(singleKey)}')">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="16" height="16"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             📋 Copy License Key
           </button>
@@ -7057,7 +7072,7 @@ function apShowGeneratedKeysModal(keys, days) {
     `;
   } else {
     modal.innerHTML = `
-      <div class="ap-modal" style="width:540px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(168,85,247,0.35); border-radius:18px; box-shadow:0 14px 44px rgba(0,0,0,0.65);">
+      <div class="ap-modal" style="width:540px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(239,68,68,0.35); border-radius:18px; box-shadow:0 14px 44px rgba(0,0,0,0.65);">
         <div class="ap-modal-hd" style="display:flex; justify-content:space-between; align-items:center; padding:20px 24px; border-bottom:1px solid var(--ap-border);">
           <div style="display:flex; align-items:center; gap:12px;">
             <div style="width:40px; height:40px; border-radius:12px; background:rgba(34,197,94,0.18); color:#22c55e; display:flex; align-items:center; justify-content:center;">
@@ -7075,7 +7090,7 @@ function apShowGeneratedKeysModal(keys, days) {
 
         <div class="ap-modal-body" style="padding:22px 24px;">
           <div style="display:flex; gap:10px; margin-bottom:14px;">
-            <button class="ap-btn ap-btn-primary" style="flex:1; padding:12px; font-size:14px; font-weight:800; justify-content:center; box-shadow:0 0 20px rgba(168,85,247,0.35);" onclick="
+            <button class="ap-btn ap-btn-primary" style="flex:1; padding:12px; font-size:14px; font-weight:800; justify-content:center; box-shadow:0 0 20px rgba(239,68,68,0.35);" onclick="
               navigator.clipboard.writeText(decodeURIComponent('${encodeURIComponent(allKeysText)}')).then(() => {
                 apToast('📋 All ${keyValues.length} keys copied to clipboard!', 'success');
               }).catch(() => {
@@ -7101,7 +7116,7 @@ function apShowGeneratedKeysModal(keys, days) {
 
           <div style="margin-bottom:8px;">
             <label style="font-size:12px; font-weight:700; color:var(--ap-muted2); display:block; margin-bottom:6px;">All Generated Keys:</label>
-            <textarea readonly style="width:100%; height:170px; padding:12px 14px; font-family:var(--ap-mono); font-size:13.5px; font-weight:700; line-height:1.7; border-radius:12px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.25); color:#a7f3d0; resize:vertical; outline:none;" onclick="this.select()">${apEsc(allKeysText)}</textarea>
+            <textarea readonly style="width:100%; height:170px; padding:12px 14px; font-family:var(--ap-mono); font-size:13.5px; font-weight:700; line-height:1.7; border-radius:12px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.25); color:#a7f3d0; resize:vertical; outline:none;" onclick="this.select()">${apEsc(allKeysText)}</textarea>
           </div>
           <small style="font-size:11.5px; color:var(--ap-muted2); display:block; text-align:center;">Click anywhere inside the box to select all, or click "Copy All Keys".</small>
         </div>
@@ -7127,15 +7142,15 @@ function apOpenExtendUserModal(credId, username) {
   }
 
   modal.innerHTML = `
-    <div class="ap-modal" style="width:460px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(168,85,247,0.3); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
+    <div class="ap-modal" style="width:460px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(239,68,68,0.3); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
       <div class="ap-modal-hd" style="display:flex; justify-content:space-between; align-items:center; padding:20px 24px; border-bottom:1px solid var(--ap-border);">
         <div style="display:flex; align-items:center; gap:10px;">
-          <div style="width:38px; height:38px; border-radius:10px; background:rgba(147,51,234,0.18); color:#c084fc; display:flex; align-items:center; justify-content:center;">
+          <div style="width:38px; height:38px; border-radius:10px; background:rgba(239,35,60,0.18); color:#ff4d6d; display:flex; align-items:center; justify-content:center;">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
           </div>
           <div>
             <h3 style="font-size:17.5px; font-weight:800; color:var(--ap-text);">Extend User Time</h3>
-            <p style="font-size:12px; color:var(--ap-muted2); margin-top:2px;">User: <span style="color:#c084fc; font-weight:700;">${apEsc(username)}</span></p>
+            <p style="font-size:12px; color:var(--ap-muted2); margin-top:2px;">User: <span style="color:#ff4d6d; font-weight:700;">${apEsc(username)}</span></p>
           </div>
         </div>
         <button class="ap-modal-close" onclick="apCloseModal('ws-extend-user-modal')">&times;</button>
@@ -7156,7 +7171,7 @@ function apOpenExtendUserModal(credId, username) {
 
         <div class="ap-field" style="margin-bottom:20px;">
           <label style="font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:6px; display:block;">Custom Days to Add</label>
-          <input type="number" id="ws-extend-user-days" value="30" min="1" max="9999" class="ap-input" style="width:100% !important; padding:11px 14px !important; font-size:14px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text); outline:none;"/>
+          <input type="number" id="ws-extend-user-days" value="30" min="1" max="9999" class="ap-input" style="width:100% !important; padding:11px 14px !important; font-size:14px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text); outline:none;"/>
         </div>
 
         <button class="ap-btn ap-btn-primary" style="width:100%; padding:13px; font-size:14.5px; font-weight:700; justify-content:center;" onclick="apSubmitExtendUser()">
@@ -7198,15 +7213,15 @@ function apOpenExtendKeyModal(keyId, keyValue) {
   }
 
   modal.innerHTML = `
-    <div class="ap-modal" style="width:460px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(168,85,247,0.3); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
+    <div class="ap-modal" style="width:460px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(239,68,68,0.3); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
       <div class="ap-modal-hd" style="display:flex; justify-content:space-between; align-items:center; padding:20px 24px; border-bottom:1px solid var(--ap-border);">
         <div style="display:flex; align-items:center; gap:10px;">
-          <div style="width:38px; height:38px; border-radius:10px; background:rgba(147,51,234,0.18); color:#c084fc; display:flex; align-items:center; justify-content:center;">
+          <div style="width:38px; height:38px; border-radius:10px; background:rgba(239,35,60,0.18); color:#ff4d6d; display:flex; align-items:center; justify-content:center;">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
           </div>
           <div>
             <h3 style="font-size:17.5px; font-weight:800; color:var(--ap-text);">Extend License Duration</h3>
-            <p style="font-size:12px; color:var(--ap-muted2); margin-top:2px;">Key: <span style="color:#c084fc; font-family:var(--ap-mono); font-weight:700;">${apEsc(keyValue)}</span></p>
+            <p style="font-size:12px; color:var(--ap-muted2); margin-top:2px;">Key: <span style="color:#ff4d6d; font-family:var(--ap-mono); font-weight:700;">${apEsc(keyValue)}</span></p>
           </div>
         </div>
         <button class="ap-modal-close" onclick="apCloseModal('ws-extend-key-modal')">&times;</button>
@@ -7227,7 +7242,7 @@ function apOpenExtendKeyModal(keyId, keyValue) {
 
         <div class="ap-field" style="margin-bottom:20px;">
           <label style="font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:6px; display:block;">Custom Days to Add</label>
-          <input type="number" id="ws-extend-key-days" value="30" min="1" max="9999" class="ap-input" style="width:100% !important; padding:11px 14px !important; font-size:14px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text); outline:none;"/>
+          <input type="number" id="ws-extend-key-days" value="30" min="1" max="9999" class="ap-input" style="width:100% !important; padding:11px 14px !important; font-size:14px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text); outline:none;"/>
         </div>
 
         <button class="ap-btn ap-btn-primary" style="width:100%; padding:13px; font-size:14.5px; font-weight:700; justify-content:center;" onclick="apSubmitExtendKey()">
@@ -7286,10 +7301,10 @@ function apOpenAddTeamModal(appId) {
     modal.className = 'ap-modal-overlay hidden';
     modal.id = 'ws-app-team-modal';
     modal.innerHTML = `
-      <div class="ap-modal" style="width:500px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(168,85,247,0.3); border-radius:16px;">
+      <div class="ap-modal" style="width:500px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(239,68,68,0.3); border-radius:16px;">
         <div class="ap-modal-hd" style="display:flex; justify-content:space-between; align-items:center; padding:20px 24px; border-bottom:1px solid var(--ap-border);">
           <div style="display:flex; align-items:center; gap:10px;">
-            <div style="width:36px; height:36px; border-radius:10px; background:rgba(147,51,234,0.18); color:#c084fc; display:flex; align-items:center; justify-content:center;">
+            <div style="width:36px; height:36px; border-radius:10px; background:rgba(239,35,60,0.18); color:#ff4d6d; display:flex; align-items:center; justify-content:center;">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
             </div>
             <div>
@@ -7303,22 +7318,22 @@ function apOpenAddTeamModal(appId) {
           <input type="hidden" id="ws-team-appid"/>
           <div class="ap-field" style="margin-bottom:16px;">
             <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:6px; display:block;">Username *</label>
-            <input type="text" id="ws-team-username" placeholder="developer_alex" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text);"/>
+            <input type="text" id="ws-team-username" placeholder="developer_alex" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text);"/>
           </div>
           <div class="ap-field" style="margin-bottom:16px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
               <label style="font-size:12px; font-weight:700; color:var(--ap-text);">Password *</label>
               <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" style="font-size:11px; padding:2px 8px;" onclick="document.getElementById('ws-team-password').value = Math.random().toString(36).slice(-8) + Math.random().toString(36).slice(-4);">Generate</button>
             </div>
-            <input type="text" id="ws-team-password" placeholder="Enter password for team member" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text);"/>
+            <input type="text" id="ws-team-password" placeholder="Enter password for team member" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text);"/>
           </div>
           <div class="ap-field" style="margin-bottom:18px;">
             <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:6px; display:block;">Role Title</label>
-            <input type="text" id="ws-team-role" value="Developer" placeholder="e.g. Developer, Support, Manager" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text);"/>
+            <input type="text" id="ws-team-role" value="Developer" placeholder="e.g. Developer, Support, Manager" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text);"/>
           </div>
           <div class="ap-field" style="margin-bottom:22px;">
             <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:8px; display:block;">App Permissions</label>
-            <div style="background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.18); border-radius:10px; padding:12px 16px; display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div style="background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.18); border-radius:10px; padding:12px 16px; display:grid; grid-template-columns:1fr 1fr; gap:10px;">
               <label style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--ap-text); cursor:pointer;">
                 <input type="checkbox" id="ws-perm-users" checked/> Users
               </label>
@@ -7397,7 +7412,7 @@ function apOpenEditTeamModal(appId, memberId, username, roleTitle, permsStr) {
     modal.className = 'ap-modal-overlay hidden';
     modal.id = 'ws-edit-team-modal';
     modal.innerHTML = `
-      <div class="ap-modal" style="width:480px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(168,85,247,0.3); border-radius:16px;">
+      <div class="ap-modal" style="width:480px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(239,68,68,0.3); border-radius:16px;">
         <div class="ap-modal-hd" style="display:flex; justify-content:space-between; align-items:center; padding:20px 24px; border-bottom:1px solid var(--ap-border);">
           <h3 style="font-size:17px; font-weight:800; color:var(--ap-text);" id="ws-edit-team-title">Edit Team Member</h3>
           <button class="ap-modal-close" onclick="apCloseModal('ws-edit-team-modal')">&times;</button>
@@ -7411,15 +7426,15 @@ function apOpenEditTeamModal(appId, memberId, username, roleTitle, permsStr) {
           </div>
           <div class="ap-field" style="margin-bottom:16px;">
             <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:6px; display:block;">Role Title</label>
-            <input type="text" id="ws-edit-team-role" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text);"/>
+            <input type="text" id="ws-edit-team-role" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text);"/>
           </div>
           <div class="ap-field" style="margin-bottom:16px;">
             <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:6px; display:block;">Change Password</label>
-            <input type="password" id="ws-edit-team-pass" placeholder="Leave empty to keep existing password" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text);"/>
+            <input type="password" id="ws-edit-team-pass" placeholder="Leave empty to keep existing password" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text);"/>
           </div>
           <div class="ap-field" style="margin-bottom:22px;">
             <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:8px; display:block;">App Permissions</label>
-            <div style="background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.18); border-radius:10px; padding:12px 16px; display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div style="background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.18); border-radius:10px; padding:12px 16px; display:grid; grid-template-columns:1fr 1fr; gap:10px;">
               <label style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--ap-text); cursor:pointer;">
                 <input type="checkbox" id="ws-edit-perm-users"/> Users
               </label>
@@ -7559,7 +7574,7 @@ async function apTeam() {
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:22px; gap:16px; flex-wrap:wrap;">
           <div style="position:relative; width:340px; max-width:100%;">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15" style="position:absolute; left:14px; top:50%; transform:translateY(-50%); color:var(--ap-muted2); pointer-events:none;"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input type="text" id="ws-team-search" placeholder="Search team members..." style="width:100%; padding:10px 14px 10px 38px; font-size:13px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.25); color:var(--ap-text); outline:none;" oninput="apFilterGlobalTeamTable()"/>
+            <input type="text" id="ws-team-search" placeholder="Search team members..." style="width:100%; padding:10px 14px 10px 38px; font-size:13px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.25); color:var(--ap-text); outline:none;" oninput="apFilterGlobalTeamTable()"/>
           </div>
           <div style="font-size:13px; color:var(--ap-muted2); font-weight:600;" id="ws-team-count-tag">
             ${team.length} ${team.length === 1 ? 'member' : 'members'} registered
@@ -7590,7 +7605,7 @@ async function apTeam() {
                   <tr data-username="${apAttr(m.username)}" data-role="${apAttr(m.role_title)}">
                     <td style="padding:16px 18px;">
                       <div style="display:flex; align-items:center; gap:12px;">
-                        <div style="width:36px; height:36px; border-radius:10px; background:linear-gradient(135deg, #6366f1, #a855f7); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:14px;">
+                        <div style="width:36px; height:36px; border-radius:10px; background:linear-gradient(135deg, rgba(255, 59, 92, 0.9), rgba(185, 16, 44, 0.9)); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:14px;">
                           ${(m.username[0] || 'T').toUpperCase()}
                         </div>
                         <div>
@@ -7609,7 +7624,7 @@ async function apTeam() {
                         ${appsAssigned.length === 0 ? `
                           <span style="font-size:12px; color:var(--ap-muted2);">None</span>
                         ` : appsAssigned.map(a => `
-                          <span style="background:rgba(147,51,234,0.18); color:#c084fc; border:1px solid rgba(168,85,247,0.3); padding:3px 9px; border-radius:6px; font-size:12px; font-weight:600;">
+                          <span style="background:rgba(239,35,60,0.18); color:#ff4d6d; border:1px solid rgba(239,68,68,0.3); padding:3px 9px; border-radius:6px; font-size:12px; font-weight:600;">
                             ${apEsc(a.name)}
                           </span>
                         `).join('')}
@@ -7671,7 +7686,7 @@ function apOpenAddGlobalTeamModal() {
   const apps = apAllAppsForTeam || [];
 
   modal.innerHTML = `
-    <div class="ap-modal" style="width:520px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(168,85,247,0.32); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
+    <div class="ap-modal" style="width:520px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(239,68,68,0.32); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
       <div class="ap-modal-hd" style="display:flex; justify-content:space-between; align-items:center; padding:20px 26px; border-bottom:1px solid var(--ap-border);">
         <div style="display:flex; align-items:center; gap:12px;">
           <div style="width:40px; height:40px; border-radius:12px; background:linear-gradient(135deg, #0ea5e9, #38bdf8); color:#fff; display:flex; align-items:center; justify-content:center; box-shadow:0 4px 16px rgba(56,189,248,0.35);">
@@ -7689,14 +7704,14 @@ function apOpenAddGlobalTeamModal() {
         <!-- Username -->
         <div style="margin-bottom:16px;">
           <label style="display:block; font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:6px;">Username *</label>
-          <input type="text" id="gt-username" placeholder="e.g. staff_alex" class="ap-input" style="width:100% !important; padding:11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text); outline:none;"/>
+          <input type="text" id="gt-username" placeholder="e.g. staff_alex" class="ap-input" style="width:100% !important; padding:11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text); outline:none;"/>
         </div>
 
         <!-- Password (Empty by default with Corner Generate button) -->
         <div style="margin-bottom:16px;">
           <label style="display:block; font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:6px;">Password *</label>
           <div style="position:relative; display:flex; align-items:center;">
-            <input type="text" id="gt-password" value="" placeholder="Type password, or click Generate →" class="ap-input" style="width:100% !important; padding:11px 110px 11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text); font-family:var(--ap-mono); outline:none;"/>
+            <input type="text" id="gt-password" value="" placeholder="Type password, or click Generate →" class="ap-input" style="width:100% !important; padding:11px 110px 11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text); font-family:var(--ap-mono); outline:none;"/>
             <button type="button" class="input-corner-btn" onclick="
               const pass = Math.random().toString(36).slice(-8) + Math.random().toString(36).slice(-4);
               document.getElementById('gt-password').value = pass;
@@ -7712,19 +7727,19 @@ function apOpenAddGlobalTeamModal() {
         <!-- Role Title -->
         <div style="margin-bottom:18px;">
           <label style="display:block; font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:6px;">Role Title</label>
-          <input type="text" id="gt-role" value="Developer" placeholder="e.g. Support Staff, Moderator, Developer" class="ap-input" style="width:100% !important; padding:11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text); outline:none;"/>
+          <input type="text" id="gt-role" value="Developer" placeholder="e.g. Support Staff, Moderator, Developer" class="ap-input" style="width:100% !important; padding:11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text); outline:none;"/>
         </div>
 
         <!-- Application Access (Clean Paired Checkboxes) -->
         <div style="margin-bottom:18px;">
           <label style="display:block; font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:8px;">Application Access</label>
-          <div style="background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); border-radius:12px; padding:12px; max-height:165px; overflow-y:auto; display:flex; flex-direction:column; gap:8px;">
-            <label class="team-checkbox-item" style="background:rgba(147,51,234,0.14) !important; border-color:rgba(168,85,247,0.35) !important;">
+          <div style="background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); border-radius:12px; padding:12px; max-height:165px; overflow-y:auto; display:flex; flex-direction:column; gap:8px;">
+            <label class="team-checkbox-item" style="background:rgba(239,35,60,0.14) !important; border-color:rgba(239,68,68,0.35) !important;">
               <input type="checkbox" id="gt-app-all" checked onchange="
                 const checked = this.checked;
                 document.querySelectorAll('.gt-app-item').forEach(cb => { cb.checked = checked; cb.disabled = checked; });
               "/>
-              <div class="team-checkbox-label" style="color:#c084fc !important; font-weight:700 !important;">
+              <div class="team-checkbox-label" style="color:#ff4d6d !important; font-weight:700 !important;">
                 <span>All Current &amp; Future Applications</span>
               </div>
             </label>
@@ -7846,7 +7861,7 @@ function apOpenEditGlobalTeamModal(memberId) {
   const permsStr = (member.permissions || 'users,keys,docs').toLowerCase();
 
   modal.innerHTML = `
-    <div class="ap-modal" style="width:520px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(168,85,247,0.32); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
+    <div class="ap-modal" style="width:520px; max-width:calc(100vw - 32px); background:var(--ap-bg2); border:1px solid rgba(239,68,68,0.32); border-radius:18px; box-shadow:0 12px 40px rgba(0,0,0,0.6);">
       <div class="ap-modal-hd" style="display:flex; justify-content:space-between; align-items:center; padding:20px 26px; border-bottom:1px solid var(--ap-border);">
         <h3 style="font-size:18px; font-weight:800; color:var(--ap-text);">Edit Team Member</h3>
         <button class="ap-modal-close" onclick="apCloseModal('global-team-edit-modal')">&times;</button>
@@ -7864,14 +7879,14 @@ function apOpenEditGlobalTeamModal(memberId) {
         <!-- Role Title -->
         <div style="margin-bottom:16px;">
           <label style="display:block; font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:6px;">Role Title</label>
-          <input type="text" id="gt-edit-role" value="${apAttr(member.role_title || 'Developer')}" class="ap-input" style="width:100% !important; padding:11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text); outline:none;"/>
+          <input type="text" id="gt-edit-role" value="${apAttr(member.role_title || 'Developer')}" class="ap-input" style="width:100% !important; padding:11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text); outline:none;"/>
         </div>
 
         <!-- New Password (Optional with Corner Generate button) -->
         <div style="margin-bottom:18px;">
           <label style="display:block; font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:6px;">Update Password</label>
           <div style="position:relative; display:flex; align-items:center;">
-            <input type="text" id="gt-edit-pass" value="" placeholder="Leave blank to keep current, or type new →" class="ap-input" style="width:100% !important; padding:11px 110px 11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text); font-family:var(--ap-mono); outline:none;"/>
+            <input type="text" id="gt-edit-pass" value="" placeholder="Leave blank to keep current, or type new →" class="ap-input" style="width:100% !important; padding:11px 110px 11px 14px !important; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); color:var(--ap-text); font-family:var(--ap-mono); outline:none;"/>
             <button type="button" class="input-corner-btn" onclick="
               const pass = Math.random().toString(36).slice(-8) + Math.random().toString(36).slice(-4);
               document.getElementById('gt-edit-pass').value = pass;
@@ -7886,13 +7901,13 @@ function apOpenEditGlobalTeamModal(memberId) {
         <!-- Application Access (Clean Paired Checkboxes) -->
         <div style="margin-bottom:18px;">
           <label style="display:block; font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:8px;">Application Access</label>
-          <div style="background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); border-radius:12px; padding:12px; max-height:165px; overflow-y:auto; display:flex; flex-direction:column; gap:8px;">
-            <label class="team-checkbox-item" style="background:rgba(147,51,234,0.14) !important; border-color:rgba(168,85,247,0.35) !important;">
+          <div style="background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.22); border-radius:12px; padding:12px; max-height:165px; overflow-y:auto; display:flex; flex-direction:column; gap:8px;">
+            <label class="team-checkbox-item" style="background:rgba(239,35,60,0.14) !important; border-color:rgba(239,68,68,0.35) !important;">
               <input type="checkbox" id="gt-edit-app-all" ${isAll ? 'checked' : ''} onchange="
                 const checked = this.checked;
                 document.querySelectorAll('.gt-edit-app-item').forEach(cb => { cb.checked = checked; cb.disabled = checked; });
               "/>
-              <div class="team-checkbox-label" style="color:#c084fc !important; font-weight:700 !important;">
+              <div class="team-checkbox-label" style="color:#ff4d6d !important; font-weight:700 !important;">
                 <span>All Current &amp; Future Applications</span>
               </div>
             </label>
@@ -8050,7 +8065,7 @@ async function apDiscordBotPage() {
       <div class="ap-card" style="margin:0; padding:26px 30px; border-radius:18px;">
         <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:16px;">
           <div style="display:flex; align-items:center; gap:14px;">
-            <div style="width:48px; height:48px; border-radius:14px; background:linear-gradient(135deg, rgba(88,101,242,0.22), rgba(147,51,234,0.22)); border:1px solid rgba(88,101,242,0.45); color:#818cf8; display:flex; align-items:center; justify-content:center; box-shadow:0 0 20px rgba(88,101,242,0.25);">
+            <div style="width:48px; height:48px; border-radius:14px; background:linear-gradient(135deg, rgba(88,101,242,0.22), rgba(239,35,60,0.22)); border:1px solid rgba(88,101,242,0.45); color:#818cf8; display:flex; align-items:center; justify-content:center; box-shadow:0 0 20px rgba(88,101,242,0.25);">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="26" height="26"><path d="M18 6h-2a6 6 0 0 0-12 0H2a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2a6 6 0 0 0 12 0h2a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2z"/><circle cx="8" cy="12" r="1.5"/><circle cx="16" cy="12" r="1.5"/><line x1="8" y1="2" x2="8" y2="4"/><line x1="16" y1="2" x2="16" y2="4"/></svg>
             </div>
             <div>
@@ -8080,7 +8095,7 @@ async function apDiscordBotPage() {
                 Restart
               </button>
             ` : `
-              <button class="ap-btn ap-btn-primary" style="padding:10px 22px; font-weight:700; font-size:13px; background:linear-gradient(135deg, #5865f2, #7c3aed);" onclick="apDiscordBotAction('start', this)">
+              <button class="ap-btn ap-btn-primary" style="padding:10px 22px; font-weight:700; font-size:13px; background:linear-gradient(135deg, #5865f2, #c8102e);" onclick="apDiscordBotAction('start', this)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14"><polygon points="5 3 19 12 5 21 5 3"/></svg>
                 Start Bot
               </button>
@@ -8100,10 +8115,10 @@ async function apDiscordBotPage() {
       <div style="display:grid; grid-template-columns:1.2fr 0.8fr; gap:24px;" class="ap-bot-grid">
         
         <!-- Left: Configuration Form -->
-        <div class="ap-card" style="margin:0; padding:28px 32px; border-radius:20px; background:linear-gradient(145deg, #120e24 0%, #0a0815 100%); border:1px solid rgba(168,85,247,0.3); box-shadow:0 10px 40px rgba(0,0,0,0.5);">
+        <div class="ap-card" style="margin:0; padding:28px 32px; border-radius:20px; background:linear-gradient(145deg, #120e24 0%, #0a0815 100%); border:1px solid rgba(239,68,68,0.3); box-shadow:0 10px 40px rgba(0,0,0,0.5);">
           <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:22px; padding-bottom:14px; border-bottom:1px solid rgba(255,255,255,0.06);">
             <div style="display:flex; align-items:center; gap:10px;">
-              <div style="width:36px; height:36px; border-radius:10px; background:rgba(168,85,247,0.18); border:1px solid rgba(168,85,247,0.35); color:#c084fc; display:flex; align-items:center; justify-content:center;">
+              <div style="width:36px; height:36px; border-radius:10px; background:rgba(239,68,68,0.18); border:1px solid rgba(239,68,68,0.35); color:#ff4d6d; display:flex; align-items:center; justify-content:center;">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06-.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
               </div>
               <div>
@@ -8111,7 +8126,7 @@ async function apDiscordBotPage() {
                 <p style="font-size:12px; color:var(--ap-muted2); margin:2px 0 0 0;">Secure credentials and restriction parameters for Discord</p>
               </div>
             </div>
-            <span class="ap-badge ap-badge-purple" style="font-size:11px; font-weight:700;">Live Sync</span>
+            <span class="ap-badge ap-badge-red" style="font-size:11px; font-weight:700;">Live Sync</span>
           </div>
 
           <form onsubmit="apSaveDiscordBotConfig(event)">
@@ -8147,7 +8162,7 @@ async function apDiscordBotPage() {
             <div style="margin-bottom:20px;">
               <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:7px;">
                 <label style="font-size:13px; font-weight:700; color:#f1f5f9; display:flex; align-items:center; gap:6px;">
-                  Allowed Server ID <span class="ap-badge ap-badge-purple" style="font-size:10.5px; padding:2px 8px;">Guild Lock</span>
+                  Allowed Server ID <span class="ap-badge ap-badge-red" style="font-size:10.5px; padding:2px 8px;">Guild Lock</span>
                 </label>
                 <span style="font-size:11px; color:#64748b;">Optional</span>
               </div>
@@ -8240,7 +8255,7 @@ async function apDiscordBotPage() {
               </div>
             </label>
 
-            <button type="submit" class="ap-btn ap-btn-primary" id="bot-save-btn" style="padding:12px 28px; font-weight:800; font-size:13.5px; background:linear-gradient(135deg, #7c3aed, #a855f7); border-radius:11px; box-shadow:0 6px 20px rgba(124,58,237,0.35);">
+            <button type="submit" class="ap-btn ap-btn-primary" id="bot-save-btn" style="padding:12px 28px; font-weight:800; font-size:13.5px; background:linear-gradient(135deg, #c8102e, #ef4444); border-radius:11px; box-shadow:0 6px 20px rgba(200,16,46,0.35);">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="16" height="16"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
               Save Configuration
             </button>
@@ -8256,7 +8271,7 @@ async function apDiscordBotPage() {
             </h4>
             <div style="display:flex; flex-direction:column; gap:10px; font-size:12.5px;">
               <div style="background:rgba(0,0,0,0.3); border:1px solid var(--ap-border); border-radius:8px; padding:8px 12px;">
-                <div style="font-family:var(--ap-mono); color:#c084fc; font-weight:700;">/genkey [app] [days] [count]</div>
+                <div style="font-family:var(--ap-mono); color:#ff4d6d; font-weight:700;">/genkey [app] [days] [count]</div>
                 <div style="color:var(--ap-muted2); font-size:11.5px; margin-top:2px;">Generate license keys with instant App selection dropdown</div>
               </div>
               <div style="background:rgba(0,0,0,0.3); border:1px solid var(--ap-border); border-radius:8px; padding:8px 12px;">
@@ -8407,11 +8422,24 @@ async function apDiscordBotAction(action, btnEl) {
 }
 
 
-// ── Global Specular Pointer Highlight for Buttons (React Bits Animation) ──
+// ── Global Specular Pointer Highlight for Buttons & 3D Tilt for Cards (React Bits Animation) ──
 document.addEventListener('pointermove', function(e) {
-  const btn = e.target.closest?.('.ap-btn, .authcloud-btn-primary, .btn-client-login, .btn-admin-login, .btn-hero-primary, .btn-hero-outline, .ah-dev-touch, .ah-dev-bookmark, .ah-dev-share, .ap-modal-close, .ap-tab-btn, .rb-pill-tab, button');
-  if (!btn) return;
-  const r = btn.getBoundingClientRect();
-  btn.style.setProperty('--rx', (e.clientX - r.left).toFixed(0) + 'px');
-  btn.style.setProperty('--ry', (e.clientY - r.top).toFixed(0) + 'px');
+  const btn = e.target.closest?.('.ap-btn, .authcloud-btn-primary, .btn-client-login, .btn-admin-login, .btn-hero-primary, .btn-hero-outline, .ah-dev-touch, .ah-dev-bookmark, .ah-dev-share, .ap-modal-close, .ap-tab-btn, .rb-pill-tab, .app-ws-tab, button');
+  if (btn) {
+    const r = btn.getBoundingClientRect();
+    btn.style.setProperty('--rx', (e.clientX - r.left).toFixed(0) + 'px');
+    btn.style.setProperty('--ry', (e.clientY - r.top).toFixed(0) + 'px');
+  }
+  const card = e.target.closest?.('.ap-card, .rb-3d-preview, .app-metric-card, .app-ql-card');
+  document.querySelectorAll('.ap-card, .rb-3d-preview, .app-metric-card, .app-ql-card').forEach(c => {
+    if (c !== card && c.style.transform) c.style.transform = '';
+  });
+  if (card) {
+    const r = card.getBoundingClientRect();
+    const px = (e.clientX - r.left) / r.width - 0.5;
+    const py = (e.clientY - r.top) / r.height - 0.5;
+    card.style.setProperty('--mx', (e.clientX - r.left).toFixed(0) + 'px');
+    card.style.setProperty('--my', (e.clientY - r.top).toFixed(0) + 'px');
+    card.style.transform = 'perspective(900px) rotateX(' + (-py * 6).toFixed(2) + 'deg) rotateY(' + (px * 6).toFixed(2) + 'deg) translateY(-2px)';
+  }
 }, { passive: true });
