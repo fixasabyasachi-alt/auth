@@ -8405,3 +8405,13 @@ async function apDiscordBotAction(action, btnEl) {
     setTimeout(apDiscordBotPage, 1500);
   }
 }
+
+
+// ── Global Specular Pointer Highlight for Buttons (React Bits Animation) ──
+document.addEventListener('pointermove', function(e) {
+  const btn = e.target.closest?.('.ap-btn, .authcloud-btn-primary, .btn-client-login, .btn-admin-login, .btn-hero-primary, .btn-hero-outline, .ah-dev-touch, .ah-dev-bookmark, .ah-dev-share, .ap-modal-close, .ap-tab-btn, .rb-pill-tab, button');
+  if (!btn) return;
+  const r = btn.getBoundingClientRect();
+  btn.style.setProperty('--rx', (e.clientX - r.left).toFixed(0) + 'px');
+  btn.style.setProperty('--ry', (e.clientY - r.top).toFixed(0) + 'px');
+}, { passive: true });

@@ -10,12 +10,17 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/auth-platform.css') }}?v=20.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/lighting.css') }}?v=1.0"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/silk.css') }}"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/light-rays.css') }}"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/shiny-text.css') }}"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/star-border.css') }}"/>
 <style>
 html, body { height: auto !important; min-height: 100% !important; overflow: visible !important; }
 body { overflow-x: hidden !important; overflow-y: auto !important; background: #07040d; color: #f1f5f9; font-family: 'Outfit', sans-serif; margin: 0; padding: 0; }
-.docs-header { padding: 48px 24px 24px; text-align: center; background: radial-gradient(circle at 50% 0%, rgba(168,85,247,0.15), transparent 70%); }
+.navbar, .docs-header, .docs-container, footer { position: relative; z-index: 1; }
+.docs-header { padding: 92px 24px 24px; text-align: center; background: transparent; }
 .docs-container { max-width: 1200px; margin: 0 auto; padding: 20px 24px 80px; }
-.code-box { background: #0c0817; border: 1px solid rgba(168,85,247,0.25); border-radius: 14px; padding: 18px 22px; font-family: 'JetBrains Mono', monospace; font-size: 13.5px; line-height: 1.6; color: #a7f3d0; overflow-x: auto; margin-bottom: 24px; }
+.code-box { background: rgba(10, 10, 15, 0.48); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 14px; padding: 18px 22px; font-family: 'JetBrains Mono', monospace; font-size: 13.5px; line-height: 1.6; color: #fecdd3; overflow-x: auto; margin-bottom: 24px; }
 .ep-badge { background: rgba(34,197,94,0.18); color: #22c55e; border: 1px solid rgba(34,197,94,0.35); padding: 4px 10px; border-radius: 6px; font-weight: 800; font-size: 12px; }
 </style>
 </head>
@@ -37,7 +42,7 @@ body { overflow-x: hidden !important; overflow-y: auto !important; background: #
   </div>
 </nav>
 
-<div class="docs-header">
+<div class="docs-header" data-animated-content data-trigger="mount" data-distance="40" data-duration="0.7" data-stagger="0.07">
   <div style="display:inline-flex; align-items:center; gap:8px; padding:6px 16px; border-radius:100px; background:rgba(168,85,247,0.15); border:1px solid rgba(168,85,247,0.3); color:#c084fc; font-size:12px; font-weight:700; margin-bottom:14px; text-transform:uppercase; letter-spacing:1px;">
     Integration Guide
   </div>
@@ -45,7 +50,7 @@ body { overflow-x: hidden !important; overflow-y: auto !important; background: #
   <p style="color:#94a3b8; font-size:16px; max-width:600px; margin:0 auto;">Integrate ELITE Licensing API into your software, loader, or website in minutes.</p>
 </div>
 
-<div class="docs-container">
+<div class="docs-container" data-animated-content data-distance="60" data-duration="0.75" data-stagger="0.1" data-blur="4">
   <!-- Endpoint Card -->
   <div class="ap-card" style="margin-bottom:28px; padding:24px 28px; border-radius:16px; border:1px solid rgba(168,85,247,0.25);">
     <h3 style="font-size:19px; font-weight:800; color:#ffffff; margin:0 0 12px 0;">Primary KeyAuth-Compatible Client Endpoint</h3>
@@ -111,5 +116,27 @@ if (KeyAuthApp.response.success) {
   &copy; 2026 ELITE AUTH. All Rights Reserved.
 </footer>
 
+<script>
+(() => {
+  const navbar = document.getElementById('navbar');
+  if (!navbar) return;
+  let ticking = false;
+  const updateNav = () => {
+    const y = window.scrollY || 0;
+    if (y <= 24) { navbar.classList.add('nav-compact'); navbar.classList.remove('nav-full'); }
+    else { navbar.classList.remove('nav-compact'); navbar.classList.add('nav-full'); }
+    ticking = false;
+  };
+  window.addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(updateNav); } }, { passive: true });
+  updateNav();
+})();
+</script>
+<script src="{{ url_for('static', filename='js/silk-bg.js') }}" data-color="#a81028" data-sheen="#ff8fa3" data-speed="3.6" data-rotation="-0.785398"></script>
+<script src="{{ url_for('static', filename='js/light-rays-bg.js') }}" data-origin="top-center" data-color="#e11d38" data-opacity="0.25" data-glow="0.28" data-atmosphere="0.08" data-intensity="0.72"></script>
+<script src="{{ url_for('static', filename='js/shiny-text.js') }}"></script>
+<script src="{{ url_for('static', filename='js/star-border.js') }}"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+<script src="{{ url_for('static', filename='js/animated-content.js') }}"></script>
 </body>
 </html>

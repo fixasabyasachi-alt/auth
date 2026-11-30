@@ -10,17 +10,21 @@
 <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}?v=6.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/lighting.css') }}?v=1.0"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/silk.css') }}"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/light-rays.css') }}"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/shiny-text.css') }}"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/star-border.css') }}"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/spotlight-card.css') }}"/>
 <style>
-html,body{width:100%;overflow-x:hidden}
+html,body{width:100%;overflow-x:clip}
 /* HERO split layout */
 .ah-hero{
-  width:100%;min-height:calc(100vh - 64px);
+  width:100%;min-height:100vh;
   display:flex;align-items:center;justify-content:center;
-  position:relative;overflow:hidden;padding:60px 32px;
+  position:relative;z-index:1;overflow:hidden;padding:96px 32px 60px;
   background:
     radial-gradient(ellipse 80% 60% at 30% 40%, rgba(200,16,46,0.12), transparent 65%),
-    radial-gradient(ellipse 60% 50% at 80% 60%, rgba(200,16,46,0.07), transparent 60%),
-    var(--bg);
+    radial-gradient(ellipse 60% 50% at 80% 60%, rgba(200,16,46,0.07), transparent 60%);
 }
 .ah-hero-glow{
   position:absolute;top:-80px;left:50%;transform:translateX(-50%);
@@ -62,10 +66,12 @@ html,body{width:100%;overflow-x:hidden}
 .ah-right{display:flex;align-items:center;justify-content:center}
 .ah-mockup{
   position:relative;
-  background:linear-gradient(180deg,#131316,#0d0d10);
-  border:1px solid rgba(200,16,46,.24);
+  background:rgba(12,12,18,0.42);
+  backdrop-filter:blur(18px) saturate(140%);
+  -webkit-backdrop-filter:blur(18px) saturate(140%);
+  border:1px solid rgba(255,255,255,.14);
   border-radius:18px;overflow:hidden;width:100%;max-width:420px;
-  box-shadow:0 30px 90px rgba(0,0,0,.85),0 0 46px rgba(200,16,46,.18),inset 0 1px 0 rgba(255,255,255,.06);
+  box-shadow:0 30px 90px rgba(0,0,0,.65),0 0 46px rgba(200,16,46,.14),inset 0 1px 0 rgba(255,255,255,.16);
   animation:ahFade .7s .2s ease both, ahFloat 7s 1.2s ease-in-out infinite;
   transform:perspective(1000px) rotateY(-1.2deg);
   transition:transform .35s ease, box-shadow .35s ease;
@@ -96,8 +102,8 @@ html,body{width:100%;overflow-x:hidden}
 .ah-mbar{
   position:relative;z-index:1;
   display:flex;align-items:center;gap:6px;
-  padding:10px 14px;background:linear-gradient(90deg,#17171b,#121216);
-  border-bottom:1px solid rgba(255,255,255,.07);
+  padding:10px 14px;background:rgba(255,255,255,0.03);
+  border-bottom:1px solid rgba(255,255,255,.08);
 }
 .ah-mdot{width:11px;height:11px;border-radius:50%;display:inline-block}
 .ah-mdot:nth-child(1){background:#ff5f57}
@@ -113,11 +119,11 @@ html,body{width:100%;overflow-x:hidden}
 @keyframes ahShimmer{to{background-position:200% 0}}
 .ah-mbody{position:relative;z-index:1;padding:18px;display:flex;flex-direction:column;gap:12px}
 .ah-mstats{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
-.ah-mstat{background:linear-gradient(180deg,#1c1c21,#151519);border:1px solid rgba(255,255,255,.07);border-radius:10px;padding:11px 10px;text-align:center;transition:border-color .25s ease,transform .25s ease}
+.ah-mstat{background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:11px 10px;text-align:center;transition:border-color .25s ease,transform .25s ease}
 .ah-mstat:hover{border-color:rgba(200,16,46,.35);transform:translateY(-2px)}
-.ah-msl{font-size:9px;color:rgba(255,255,255,.4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+.ah-msl{font-size:9px;color:rgba(255,255,255,.45);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
 .ah-msv{font-size:20px;font-weight:700;color:var(--red);font-family:monospace}
-.ah-mcard{background:linear-gradient(180deg,#1c1c21,#151519);border:1px solid rgba(255,255,255,.07);border-radius:10px;padding:13px;display:flex;flex-direction:column;gap:8px;transition:border-color .25s ease}
+.ah-mcard{background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:13px;display:flex;flex-direction:column;gap:8px;transition:border-color .25s ease}
 .ah-mcard:hover{border-color:rgba(255,255,255,.14)}
 .ah-mrow{display:flex;justify-content:space-between;align-items:center}
 .ah-mlabel{font-size:11px;color:rgba(255,255,255,.4)}
@@ -126,6 +132,8 @@ html,body{width:100%;overflow-x:hidden}
 @keyframes ahFloat{0%,100%{translate:0 0}50%{translate:0 -7px}}
 @keyframes ahFade{from{opacity:0}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){.ah-mockup,.ah-mtitle{animation:none!important}}
+.ah-mtab{background:transparent;border:none;color:rgba(255,255,255,.65);font-size:10.5px;font-weight:600;padding:3px 9px;border-radius:999px;cursor:pointer;transition:all .2s}
+.ah-mtab.active{background:rgba(255,255,255,.14);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
 /* Responsive */
 @media(max-width:860px){
   .ah-hero-inner{grid-template-columns:1fr}
@@ -139,22 +147,49 @@ html,body{width:100%;overflow-x:hidden}
   .ah-right{display:flex!important}
 }
 /* Features */
-.ah-features{width:100%;padding:64px 40px 80px;background:var(--bg)}
+.ah-features{width:100%;padding:64px 40px 80px;background:transparent;position:relative;z-index:1}
+.footer{position:relative;z-index:1;background:rgba(10,10,15,0.34);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid rgba(255,255,255,0.08)}
 .ah-feat-inner{max-width:1280px;margin:0 auto}
 .ah-feat-hdr{text-align:center;margin-bottom:46px}
 .ah-feat-label{font-size:11px;font-weight:700;letter-spacing:2.5px;color:var(--red);text-transform:uppercase;margin-bottom:10px}
 .ah-feat-title{font-family:var(--font-head);font-size:clamp(26px,4vw,42px);font-weight:700;letter-spacing:2px;color:#fff}
-.ah-feat-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:20px}
-.ah-feat-card{background:var(--bg2);border:1px solid var(--border);border-radius:12px;padding:26px;transition:transform .25s,border-color .25s,box-shadow .25s}
-.ah-feat-card:hover{transform:translateY(-5px);border-color:rgba(200,16,46,.3);box-shadow:0 12px 36px rgba(200,16,46,.13)}
-.ah-feat-ico{width:44px;height:44px;border-radius:10px;background:rgba(200,16,46,.1);border:1px solid rgba(200,16,46,.25);display:flex;align-items:center;justify-content:center;color:var(--red);margin-bottom:16px}
+.ah-feat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+@media(max-width:980px){.ah-feat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:640px){.ah-feat-grid{grid-template-columns:1fr}}
+.ah-feat-card{background:rgba(12,12,18,0.34);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,0.12);box-shadow:0 12px 32px rgba(0,0,0,0.3),inset 0 1px 0 rgba(255,255,255,0.12);border-radius:16px;padding:26px;transition:transform .25s,border-color .25s,box-shadow .25s,background .25s}
+.ah-feat-card:hover{transform:translateY(-5px);background:rgba(18,18,26,0.44);border-color:rgba(255,255,255,0.24);box-shadow:0 18px 40px rgba(0,0,0,0.4),inset 0 1px 0 rgba(255,255,255,0.2)}
+.ah-feat-ico{width:44px;height:44px;border-radius:10px;background:rgba(200,16,46,.14);border:1px solid rgba(200,16,46,.28);display:flex;align-items:center;justify-content:center;color:var(--red);margin-bottom:16px}
 .ah-feat-ico svg{width:22px;height:22px}
 .ah-feat-name{font-family:var(--font-head);font-size:18px;font-weight:700;color:#fff;margin-bottom:8px;letter-spacing:.5px}
-.ah-feat-desc{font-size:13px;color:#888;line-height:1.65}
-.ah-cta{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;margin-top:44px;background:linear-gradient(135deg,rgba(200,16,46,.12),rgba(200,16,46,.04));border:1px solid rgba(200,16,46,.25);border-radius:14px;padding:28px 32px}
+.ah-feat-desc{font-size:13px;color:#cbd5e1;line-height:1.65}
+.ah-cta{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;margin-top:44px;background:rgba(16,12,18,0.36);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,0.14);box-shadow:0 14px 36px rgba(0,0,0,0.35),inset 0 1px 0 rgba(255,255,255,0.14);border-radius:16px;padding:28px 32px}
 .ah-cta-title{font-family:var(--font-head);font-size:22px;font-weight:700;color:#fff;margin-bottom:5px}
 .ah-cta-sub{font-size:13px;color:#888}
 @media(max-width:600px){.ah-cta{flex-direction:column;text-align:center}}
+/* Developer SpotlightCard Section (React Bits Profile Card Layout) */
+.ah-dev-sec{width:100%;padding:20px 24px 84px;background:transparent;position:relative;z-index:1}
+.ah-dev-inner{max-width:1160px;margin:0 auto}
+.ah-dev-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;align-items:stretch}
+@media(max-width:1040px){.ah-dev-grid{grid-template-columns:repeat(2,minmax(0,1fr));max-width:820px;margin:0 auto}}
+@media(max-width:680px){.ah-dev-grid{grid-template-columns:1fr;max-width:400px;margin:0 auto}}
+.ah-dev-card{display:flex;flex-direction:column;gap:0;text-align:left}
+.ah-dev-header{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:18px}
+.ah-dev-avatar{width:68px;height:68px;border-radius:50%;object-fit:cover;display:block;background:#1a1a1f;border:1px solid rgba(255,255,255,0.12)}
+.ah-dev-share{width:34px;height:34px;border-radius:10px;background:transparent;border:1px solid transparent;color:#a1a1aa;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:all .2s}
+.ah-dev-share:hover{color:#fff;background:rgba(255,255,255,0.06);border-color:rgba(255,255,255,0.1)}
+.ah-dev-name{font-family:'Outfit',sans-serif;font-size:24px;font-weight:700;letter-spacing:-0.2px;color:#fff;line-height:1.2;margin-bottom:4px}
+.ah-dev-role{font-size:14px;color:#9ca3af;font-weight:400;margin-bottom:16px}
+.ah-dev-tags{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:22px}
+.ah-dev-tag{padding:5px 12px;border-radius:9px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.08);color:#e4e4e7;font-size:12px;font-weight:500}
+.ah-dev-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:4px 0 22px;text-align:center}
+.ah-dev-stat-val{font-size:15px;font-weight:700;color:#fff;margin-bottom:3px}
+.ah-dev-stat-lbl{font-size:12px;color:#9ca3af}
+.ah-dev-actions{display:flex;align-items:center;gap:10px}
+.ah-dev-touch{flex:1;height:46px;border-radius:999px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.08);color:#fff;font-size:14px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:all .2s}
+.ah-dev-touch:hover{background:rgba(255,255,255,0.14);border-color:rgba(255,255,255,0.18)}
+.ah-dev-bookmark{width:46px;height:46px;flex-shrink:0;border-radius:50%;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.08);color:#e4e4e7;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:all .2s}
+.ah-dev-bookmark:hover{background:rgba(255,255,255,0.14);border-color:rgba(255,255,255,0.18);color:#fff}
+.ah-dev-toast{margin-top:10px;text-align:center;font-size:11.5px;color:#4ade80;min-height:16px}
 </style>
 </head>
 <body>
@@ -174,6 +209,7 @@ html,body{width:100%;overflow-x:hidden}
     </a>
     <div class="nav-links">
       <a href="#features">Features</a>
+      <a href="#developer">Developer</a>
       <a href="/docs">Docs & SDK</a>
       <a href="/integrate">Integrate</a>
     </div>
@@ -188,15 +224,14 @@ html,body{width:100%;overflow-x:hidden}
 <!-- HERO -->
 <section class="ah-hero">
   <div class="ah-hero-glow"></div>
-  <div class="ah-hero-grid"></div>
   <div class="ah-hero-inner">
     <!-- LEFT -->
-    <div class="ah-left">
+    <div class="ah-left" data-animated-content data-trigger="mount" data-distance="50" data-duration="0.75" data-stagger="0.08">
       <div class="ah-badge">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         Enterprise Authentication
       </div>
-      <h1 class="ah-title">Protect Your Software<br/>with <span class="brand-highlight">ELITE AUTH</span></h1>
+      <h1 class="ah-title"><span class="ah-title-main">Protect Your Software</span><br/><span class="ah-title-main">with</span> <span class="brand-highlight">ELITE AUTH</span></h1>
       <p class="ah-sub">Professional authentication platform. License keys, HWID locking, credential management, webhooks, and multi-language SDKs — all in one dashboard.</p>
       <div class="ah-btns">
         <a href="/login" class="btn-hero-primary">Sign In to Dashboard →</a>
@@ -210,14 +245,21 @@ html,body{width:100%;overflow-x:hidden}
         <div class="stat-item"><span class="stat-num">API</span><span class="stat-label">KeyAuth Compatible</span></div>
       </div>
     </div>
-    <!-- RIGHT: Dashboard mockup -->
-    <div class="ah-right">
+    <!-- RIGHT: Interactive 3D Dashboard Mockup -->
+    <div class="ah-right" data-animated-content data-trigger="mount" data-direction="horizontal" data-distance="60" data-duration="0.85" data-delay="0.12">
       <div class="ah-mockup">
-        <div class="ah-mbar">
-          <span class="ah-mdot"></span><span class="ah-mdot"></span><span class="ah-mdot"></span>
-          <span class="ah-mtitle">elite auth — dashboard</span>
+        <div class="ah-mbar" style="justify-content:space-between;">
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span class="ah-mdot"></span><span class="ah-mdot"></span><span class="ah-mdot"></span>
+            <span class="ah-mtitle">elite auth</span>
+          </div>
+          <div style="display:flex;gap:4px;background:rgba(255,255,255,0.05);padding:3px;border-radius:999px;border:1px solid rgba(255,255,255,0.1);">
+            <button type="button" class="ah-mtab active" onclick="ahMockTab('overview',this)">Preview</button>
+            <button type="button" class="ah-mtab" onclick="ahMockTab('keys',this)">Keys</button>
+            <button type="button" class="ah-mtab" onclick="ahMockTab('code',this)">Code</button>
+          </div>
         </div>
-        <div class="ah-mbody">
+        <div class="ah-mbody" id="ah-mock-overview">
           <div class="ah-mstats">
             <div class="ah-mstat"><div class="ah-msl">Apps</div><div class="ah-msv">12</div></div>
             <div class="ah-mstat"><div class="ah-msl">Users</div><div class="ah-msv" style="color:#22c55e">847</div></div>
@@ -237,6 +279,26 @@ html,body{width:100%;overflow-x:hidden}
             <div class="ah-mrow"><span class="ah-mlabel">HWID Lock</span><span class="ah-mval">Single Device</span></div>
           </div>
         </div>
+        <div class="ah-mbody" id="ah-mock-keys" style="display:none;">
+          <div class="ah-mcard">
+            <div class="ah-mrow"><span class="ah-mlabel">ELITE-K9M2P-8X4QW</span><span class="ah-mbadge">30d · Unused</span></div>
+            <div class="ah-mrow"><span class="ah-mlabel">ELITE-7A3DF-1Z9VC</span><span class="ah-mbadge">90d · Active</span></div>
+            <div class="ah-mrow"><span class="ah-mlabel">ELITE-L5T8N-4B2YR</span><span style="font-size:10px;color:#ef4444;">Lifetime</span></div>
+          </div>
+          <div class="ah-mcard">
+            <div class="ah-mrow"><span class="ah-mlabel">HWID Reset</span><span class="ah-mval" style="color:#22c55e">Instant API</span></div>
+          </div>
+        </div>
+        <div class="ah-mbody" id="ah-mock-code" style="display:none;">
+          <pre style="margin:0;font-family:monospace;font-size:11px;line-height:1.55;color:#fecdd3;background:rgba(0,0,0,0.35);padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.08);overflow-x:auto;">api KeyAuthApp(
+  "AURA PREMIUM",
+  "3SZAPCN9MV",
+  "app_secret",
+  "1.0"
+);
+KeyAuthApp.init();
+KeyAuthApp.license(key);</pre>
+        </div>
       </div>
     </div>
   </div>
@@ -245,11 +307,11 @@ html,body{width:100%;overflow-x:hidden}
 <!-- FEATURES -->
 <section class="ah-features" id="features">
   <div class="ah-feat-inner">
-    <div class="ah-feat-hdr">
+    <div class="ah-feat-hdr" data-animated-content data-distance="45" data-duration="0.7">
       <div class="ah-feat-label">Features</div>
       <h2 class="ah-feat-title">Everything You Need</h2>
     </div>
-    <div class="ah-feat-grid">
+    <div class="ah-feat-grid" data-animated-content data-distance="70" data-duration="0.75" data-stagger="0.08" data-blur="4">
       <div class="ah-feat-card">
         <div class="ah-feat-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
         <div class="ah-feat-name">Applications</div>
@@ -281,12 +343,161 @@ html,body{width:100%;overflow-x:hidden}
         <div class="ah-feat-desc">HTTP POST event notifications for login, register, ban, key-use. Secured with shared secret signatures.</div>
       </div>
     </div>
-    <div class="ah-cta">
+    <div class="ah-cta" data-animated-content data-distance="60" data-duration="0.75" data-blur="3">
       <div>
         <div class="ah-cta-title">Ready to get started?</div>
-        <div class="ah-cta-sub">Sign in and create your first protected application in minutes.</div>
+        <div class="ah-cta-sub">Sign in to the platform or message the developer directly on Discord.</div>
       </div>
-      <a href="/login" class="btn-hero-primary" style="font-size:14px;padding:12px 26px;white-space:nowrap">Sign In to Auth Platform →</a>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;">
+        <a href="https://discord.com/users/1352309642721755137" target="_blank" rel="noopener noreferrer" class="btn-hero-outline" style="font-size:14px;padding:12px 22px;white-space:nowrap">Get Started (Discord DM)</a>
+        <a href="/login" class="btn-hero-primary" style="font-size:14px;padding:12px 26px;white-space:nowrap">Sign In to Auth Platform →</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- DEVELOPER SPOTLIGHT -->
+<section class="ah-dev-sec" id="developer">
+  <div class="ah-dev-inner">
+    <div class="ah-feat-hdr" style="margin-bottom:28px;" data-animated-content data-distance="45" data-duration="0.7">
+      <div class="ah-feat-label">Developers</div>
+      <h2 class="ah-feat-title">Meet the Team</h2>
+    </div>
+    <div class="ah-dev-grid" data-animated-content data-distance="70" data-duration="0.8" data-stagger="0.12" data-blur="4">
+      <div data-spotlight-card data-spotlight-color="#ffffff" data-intensity="0.15" data-spotlight-size="240" data-softness="0.7" data-shape="circle" data-border-glow="0.6" data-proximity="80" data-ambient="false" data-flare="true">
+        <div class="ah-dev-card">
+          <div class="ah-dev-header">
+            <img src="{{ url_for('static', filename='img/zixa-avatar.webp') }}?v=2.0" alt="zixa" class="ah-dev-avatar" id="zixa-avatar-img"/>
+            <button type="button" class="ah-dev-share" title="Copy Discord Profile Link" onclick="navigator.clipboard?.writeText('https://discord.com/users/1352309642721755137');document.getElementById('zixa-copy-msg').textContent='Discord link copied!';setTimeout(()=>document.getElementById('zixa-copy-msg').textContent='',1800)">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+            </button>
+          </div>
+
+          <div class="ah-dev-name">zixa</div>
+          <div class="ah-dev-role">UI &amp; IMGUI Developer</div>
+
+          <div class="ah-dev-tags">
+            <span class="ah-dev-tag">IMGUI</span>
+            <span class="ah-dev-tag">UI Design</span>
+            <span class="ah-dev-tag">C++ / WebGL</span>
+          </div>
+
+          <div class="ah-dev-stats">
+            <div>
+              <div class="ah-dev-stat-val">★ 5.0</div>
+              <div class="ah-dev-stat-lbl">Rating</div>
+            </div>
+            <div>
+              <div class="ah-dev-stat-val">50+</div>
+              <div class="ah-dev-stat-lbl">UI &amp; IMGUI</div>
+            </div>
+            <div>
+              <div class="ah-dev-stat-val">4+ Yrs</div>
+              <div class="ah-dev-stat-lbl">Experience</div>
+            </div>
+          </div>
+
+          <div class="ah-dev-actions">
+            <a href="https://discord.com/users/1352309642721755137" target="_blank" rel="noopener noreferrer" class="ah-dev-touch" title="Open Direct DM on Discord (1352309642721755137)">
+              Get in touch
+            </a>
+            <button type="button" class="ah-dev-bookmark" title="Copy Discord ID: 1352309642721755137" onclick="navigator.clipboard?.writeText('1352309642721755137');document.getElementById('zixa-copy-msg').textContent='Discord ID copied: 1352309642721755137';setTimeout(()=>document.getElementById('zixa-copy-msg').textContent='',2000)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+            </button>
+          </div>
+          <div class="ah-dev-toast" id="zixa-copy-msg"></div>
+        </div>
+      </div>
+
+      <div data-spotlight-card data-spotlight-color="#ffffff" data-intensity="0.15" data-spotlight-size="240" data-softness="0.7" data-shape="circle" data-border-glow="0.6" data-proximity="80" data-ambient="false" data-flare="true">
+        <div class="ah-dev-card">
+          <div class="ah-dev-header">
+            <img src="{{ url_for('static', filename='img/dhruv-avatar.webp') }}?v=2.0" alt="Dhruv" class="ah-dev-avatar" id="dhruv-avatar-img"/>
+            <button type="button" class="ah-dev-share" title="Copy Discord Profile Link" onclick="navigator.clipboard?.writeText('https://discord.com/users/1561247459164823621');document.getElementById('dhruv-copy-msg').textContent='Discord link copied!';setTimeout(()=>document.getElementById('dhruv-copy-msg').textContent='',1800)">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+            </button>
+          </div>
+
+          <div class="ah-dev-name">Dhruv</div>
+          <div class="ah-dev-role">Core Developer &amp; Manager</div>
+
+          <div class="ah-dev-tags">
+            <span class="ah-dev-tag">Full-Stack</span>
+            <span class="ah-dev-tag">Backend &amp; APIs</span>
+            <span class="ah-dev-tag">Management</span>
+          </div>
+
+          <div class="ah-dev-stats">
+            <div>
+              <div class="ah-dev-stat-val">★ 5.0</div>
+              <div class="ah-dev-stat-lbl">Rating</div>
+            </div>
+            <div>
+              <div class="ah-dev-stat-val">60+</div>
+              <div class="ah-dev-stat-lbl">Builds</div>
+            </div>
+            <div>
+              <div class="ah-dev-stat-val">4+ Yrs</div>
+              <div class="ah-dev-stat-lbl">Experience</div>
+            </div>
+          </div>
+
+          <div class="ah-dev-actions">
+            <a href="https://discord.com/users/1561247459164823621" target="_blank" rel="noopener noreferrer" class="ah-dev-touch" title="Open Direct DM on Discord (1561247459164823621)">
+              Get in touch
+            </a>
+            <button type="button" class="ah-dev-bookmark" title="Copy Discord ID: 1561247459164823621" onclick="navigator.clipboard?.writeText('1561247459164823621');document.getElementById('dhruv-copy-msg').textContent='Discord ID copied: 1561247459164823621';setTimeout(()=>document.getElementById('dhruv-copy-msg').textContent='',2000)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+            </button>
+          </div>
+          <div class="ah-dev-toast" id="dhruv-copy-msg"></div>
+        </div>
+      </div>
+
+      <div data-spotlight-card data-spotlight-color="#ffffff" data-intensity="0.15" data-spotlight-size="240" data-softness="0.7" data-shape="circle" data-border-glow="0.6" data-proximity="80" data-ambient="false" data-flare="true">
+        <div class="ah-dev-card">
+          <div class="ah-dev-header">
+            <img src="{{ url_for('static', filename='img/prince-avatar.webp') }}?v=1.0" alt="Pʀɪɴᴄᴇ" class="ah-dev-avatar" id="prince-avatar-img"/>
+            <button type="button" class="ah-dev-share" title="Copy Discord Profile Link" onclick="navigator.clipboard?.writeText('https://discord.com/users/1391084088655609928');document.getElementById('prince-copy-msg').textContent='Discord link copied!';setTimeout(()=>document.getElementById('prince-copy-msg').textContent='',1800)">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+            </button>
+          </div>
+
+          <div class="ah-dev-name">Pʀɪɴᴄᴇ</div>
+          <div class="ah-dev-role">Developer &amp; Systems Lead</div>
+
+          <div class="ah-dev-tags">
+            <span class="ah-dev-tag">C++ / Loaders</span>
+            <span class="ah-dev-tag">Security</span>
+            <span class="ah-dev-tag">Automation</span>
+          </div>
+
+          <div class="ah-dev-stats">
+            <div>
+              <div class="ah-dev-stat-val">★ 5.0</div>
+              <div class="ah-dev-stat-lbl">Rating</div>
+            </div>
+            <div>
+              <div class="ah-dev-stat-val">45+</div>
+              <div class="ah-dev-stat-lbl">Projects</div>
+            </div>
+            <div>
+              <div class="ah-dev-stat-val">4+ Yrs</div>
+              <div class="ah-dev-stat-lbl">Experience</div>
+            </div>
+          </div>
+
+          <div class="ah-dev-actions">
+            <a href="https://discord.com/users/1391084088655609928" target="_blank" rel="noopener noreferrer" class="ah-dev-touch" title="Open Direct DM on Discord (1391084088655609928)">
+              Get in touch
+            </a>
+            <button type="button" class="ah-dev-bookmark" title="Copy Discord ID: 1391084088655609928" onclick="navigator.clipboard?.writeText('1391084088655609928');document.getElementById('prince-copy-msg').textContent='Discord ID copied: 1391084088655609928';setTimeout(()=>document.getElementById('prince-copy-msg').textContent='',2000)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+            </button>
+          </div>
+          <div class="ah-dev-toast" id="prince-copy-msg"></div>
+        </div>
+      </div>
     </div>
   </div>
 </section>
@@ -309,7 +520,38 @@ html,body{width:100%;overflow-x:hidden}
 
 <script>
 const navbar = document.getElementById('navbar');
-window.addEventListener('scroll', () => navbar?.classList.toggle('scrolled', window.scrollY > 40));
+(() => {
+  if (!navbar) return;
+  let ticking = false;
+  const updateNav = () => {
+    const y = window.scrollY || 0;
+    if (y <= 24) {
+      // Top of page -> compact 50% rounded glass pill
+      navbar.classList.add('nav-compact');
+      navbar.classList.remove('nav-full');
+    } else {
+      // Scrolled down -> expands smoothly to full 100% bar
+      navbar.classList.remove('nav-compact');
+      navbar.classList.add('nav-full');
+    }
+    ticking = false;
+  };
+  window.addEventListener('scroll', () => {
+    if (!ticking) {
+      ticking = true;
+      requestAnimationFrame(updateNav);
+    }
+  }, { passive: true });
+  updateNav();
+})();
+// Specular pointer highlight on glass buttons
+document.addEventListener('pointermove', e => {
+  const btn = e.target.closest?.('.btn-client-login,.btn-admin-login,.btn-hero-primary,.btn-hero-outline');
+  if (!btn) return;
+  const r = btn.getBoundingClientRect();
+  btn.style.setProperty('--rx', `${(e.clientX - r.left).toFixed(0)}px`);
+  btn.style.setProperty('--ry', `${(e.clientY - r.top).toFixed(0)}px`);
+}, { passive: true });
 document.querySelectorAll('a[href^="#"]').forEach(a => {
   a.addEventListener('click', e => {
     const t = document.querySelector(a.getAttribute('href'));
@@ -363,6 +605,21 @@ document.querySelectorAll('a[href^="#"]').forEach(a => {
     card.style.removeProperty('--my');
   });
 })();
+function ahMockTab(mode, btn) {
+  ['overview', 'keys', 'code'].forEach(k => {
+    const el = document.getElementById('ah-mock-' + k);
+    if (el) el.style.display = k === mode ? '' : 'none';
+  });
+  btn?.parentElement?.querySelectorAll('.ah-mtab').forEach(b => b.classList.toggle('active', b === btn));
+}
 </script>
+<script src="{{ url_for('static', filename='js/silk-bg.js') }}" data-color="#a81028" data-sheen="#ff8fa3" data-speed="3.6" data-rotation="-0.785398"></script>
+<script src="{{ url_for('static', filename='js/light-rays-bg.js') }}" data-origin="top-center" data-color="#e11d38" data-opacity="0.28" data-glow="0.28" data-atmosphere="0.08" data-intensity="0.72"></script>
+<script src="{{ url_for('static', filename='js/shiny-text.js') }}"></script>
+<script src="{{ url_for('static', filename='js/star-border.js') }}"></script>
+<script src="{{ url_for('static', filename='js/spotlight-card.js') }}"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+<script src="{{ url_for('static', filename='js/animated-content.js') }}"></script>
 </body>
 </html>

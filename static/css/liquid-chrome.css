@@ -1,0 +1,32 @@
+.liquid-chrome {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.liquid-chrome__canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Fixed full-viewport backdrop host for Dashboard */
+.liquid-chrome-bg-host {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+  background: #070305;
+}
+
+.liquid-chrome-bg-scrim {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 55% 30%, rgba(8, 4, 6, 0.12), rgba(5, 2, 4, 0.42));
+  pointer-events: none;
+}
