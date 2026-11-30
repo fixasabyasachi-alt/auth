@@ -94,6 +94,9 @@ def generate_keys():
     key_type = (body.get("key_type") or "standard").strip()
     assigned_to = (body.get("assigned_to") or "").strip()
     notes = (body.get("notes") or "Generated via Website API").strip()
+    mask = (body.get("mask") or "").strip()
+    uppercase = bool(body.get("uppercase", True))
+    lowercase = bool(body.get("lowercase", False))
 
     app_id = auth.get("application_id") or body.get("application_id") or 0
     if not app_id:
@@ -114,6 +117,9 @@ def generate_keys():
             assigned_to=assigned_to,
             days=days,
             notes=notes,
+            mask=mask,
+            uppercase=uppercase,
+            lowercase=lowercase,
         )
         created_keys.append({
             "id": k["id"],
@@ -153,6 +159,10 @@ def verify_key():
     is_exp = db.is_expired(key.get("expires_at"))
     is_used = bool(key.get("used"))
 
+    import hashlib
+    proof_str = f"{key['key_value']}:{key.get('assigned_to')}:{key.get('created_at')}:{key.get('expires_at')}"
+    proof_hash = hashlib.sha256(proof_str.encode("utf-8")).hexdigest()
+
     return jsonify({
         "success": True,
         "valid": not is_exp and not is_used,
@@ -164,6 +174,14 @@ def verify_key():
             "is_expired": is_exp,
             "expires_at": key.get("expires_at", ""),
             "created_at": key.get("created_at", ""),
+        },
+        "anti_refund_proof": {
+            "is_redeemed": is_used,
+            "redeemed_by": key.get("assigned_to", ""),
+            "non_repudiation_hash": proof_hash,
+            "merchant_status": "DELIVERED_AND_ACTIVATED" if is_used else "DELIVERED_UNACTIVATED",
+            "refund_eligible": False if is_used else True,
+            "chargeback_defense": "Digital goods activated by end user with confirmed delivery hash." if is_used else "Digital license generated but unredeemed."
         }
     })
 

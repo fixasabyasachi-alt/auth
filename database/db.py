@@ -283,11 +283,29 @@ def gen_app_secret() -> str:
     return secrets.token_hex(32)
 
 
-def gen_license_key() -> str:
-    chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    p1 = "".join(secrets.choice(chars) for _ in range(5))
-    p2 = "".join(secrets.choice(chars) for _ in range(5))
-    return f"ELITE-{p1}-{p2}"
+def gen_license_key(mask: str = "", uppercase: bool = True, lowercase: bool = False, numbers: bool = True) -> str:
+    chars = ""
+    if uppercase:
+        chars += "ABCDEFGHJKLMNPQRSTUVWXYZ"
+    if lowercase:
+        chars += "abcdefghjkmnpqrstuvwxyz"
+    if numbers or not chars:
+        chars += "23456789"
+
+    clean_mask = (mask or "").strip()
+    if not clean_mask:
+        p1 = "".join(secrets.choice(chars) for _ in range(6))
+        p2 = "".join(secrets.choice(chars) for _ in range(6))
+        p3 = "".join(secrets.choice(chars) for _ in range(6))
+        return f"{p1}-{p2}-{p3}"
+
+    res = []
+    for c in clean_mask:
+        if c == "*":
+            res.append(secrets.choice(chars))
+        else:
+            res.append(c)
+    return "".join(res)
 
 
 def gen_api_key() -> str:
@@ -783,13 +801,15 @@ def list_license_keys(owner_user_id: Optional[int] = None, role: str = "", appli
 
 
 def create_license_key(*, owner_user_id: int, application_id: int = 0, key_type: str = "standard",
-                       assigned_to: str = "", days: int = 30, notes: str = "") -> dict:
-    kv = gen_license_key()
+                       assigned_to: str = "", days: int = 30, notes: str = "",
+                       mask: str = "", uppercase: bool = True, lowercase: bool = False,
+                       numbers: bool = True) -> dict:
+    kv = gen_license_key(mask=mask, uppercase=uppercase, lowercase=lowercase, numbers=numbers)
     expires_at = add_days(days)
     with get_conn() as conn:
         # Ensure unique key
         while conn.execute("SELECT 1 FROM license_keys WHERE key_value=?", (kv,)).fetchone():
-            kv = gen_license_key()
+            kv = gen_license_key(mask=mask, uppercase=uppercase, lowercase=lowercase, numbers=numbers)
         cur = conn.execute(
             """INSERT INTO license_keys(owner_user_id,application_id,key_value,key_type,assigned_to,days,notes,used,created_at,expires_at)
                VALUES(?,?,?,?,?,?,?,0,?,?)""",

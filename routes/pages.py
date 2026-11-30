@@ -38,8 +38,9 @@ def login_page():
 
 
 @pages_bp.route("/dashboard")
+@pages_bp.route("/dashboard/<path:subpath>")
 @login_required
-def dashboard_page():
+def dashboard_page(subpath=""):
     """Developer Control Panel."""
     user_id = session.get("user_id")
     from database import db

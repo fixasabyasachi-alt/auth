@@ -5,6 +5,7 @@ SynDex Auth Platform - Standalone Server & KeyAuth-Compatible Licensing API
 
 import os
 import secrets
+import time
 from datetime import datetime, timedelta
 from flask import Flask, jsonify, redirect, render_template, request, send_file, session, url_for
 from werkzeug.serving import WSGIRequestHandler
@@ -16,6 +17,10 @@ from config import (
 from database import db
 from services import webhook_service
 from routes import register_blueprints
+
+# In-memory stores for KeyAuth Anti-Crack & Security Protection
+_KEYAUTH_SESSIONS = {}
+_KEYAUTH_FAILED_ATTEMPTS = {}
 
 
 def _emit_hook(app_row, event, cred=None, *, username="", hwid="", expiry="", extra=""):
@@ -152,7 +157,25 @@ def create_app():
             import urllib.parse
             name = urllib.parse.unquote_plus(name).strip()
 
+        client_ip = request.headers.get("CF-Connecting-IP") or (request.headers.get("X-Forwarded-For", "").split(",")[0].strip()) or request.remote_addr or "unknown"
+        now_ts = time.time()
+
+        # Anti-Brute Force & Anti-Crack Protection: maximum 15 failed attempts per minute per IP
+        failures = [t for t in _KEYAUTH_FAILED_ATTEMPTS.get(client_ip, []) if now_ts - t < 60]
+        if len(failures) >= 15:
+            return jsonify({
+                "success": False,
+                "ownerid": ownerid,
+                "message": "Too many failed attempts. Temporary rate limit freeze (Anti-Brute Force Protection).",
+                "sessionid": ""
+            }), 429
+
         def resp(success, message="", sessionid="", info=None, appinfo=None, ownerid_val=""):
+            if not success:
+                _KEYAUTH_FAILED_ATTEMPTS.setdefault(client_ip, []).append(time.time())
+            else:
+                _KEYAUTH_FAILED_ATTEMPTS.pop(client_ip, None)
+
             out = {
                 "success": success,
                 "ownerid": ownerid_val or ownerid,
@@ -163,7 +186,11 @@ def create_app():
                 out["info"] = info
             if appinfo is not None:
                 out["appinfo"] = appinfo
-            return jsonify(out)
+            r = jsonify(out)
+            r.headers["X-Content-Type-Options"] = "nosniff"
+            r.headers["X-Frame-Options"] = "DENY"
+            r.headers["X-Auth-Protection"] = "High-Security"
+            return r
 
         app_row = db.find_app_by_ownerid_and_name(ownerid, name) if (name and ownerid) else None
         if not app_row:
@@ -202,7 +229,18 @@ def create_app():
                 "customerPanel": "",
                 "downloadLink": "",
             }
-            return resp(True, message="Initialized", sessionid=secrets.token_urlsafe(24), appinfo=appinfo)
+            session_token = f"sess_{secrets.token_hex(20)}"
+            _KEYAUTH_SESSIONS[session_token] = {
+                "app_id": app_row["id"],
+                "created_at": now_ts,
+                "ip": client_ip
+            }
+            if len(_KEYAUTH_SESSIONS) > 5000:
+                expired_keys = [k for k, v in _KEYAUTH_SESSIONS.items() if now_ts - v.get("created_at", 0) > 86400]
+                for k in expired_keys:
+                    _KEYAUTH_SESSIONS.pop(k, None)
+
+            return resp(True, message="Initialized", sessionid=session_token, appinfo=appinfo)
 
         # ── 2. Password Reset / Forgot
         if typ == "forgot":

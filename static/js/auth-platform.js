@@ -251,8 +251,9 @@ function apNav(page, el) {
   sessionStorage.removeItem('ap-active-app-id');
   sessionStorage.removeItem('ap-active-app-tab');
   try {
-    if (window.location.hash !== `#/${page}`) {
-      history.replaceState(null, '', `#/${page}`);
+    const cleanUrl = `/dashboard/${page}`;
+    if (window.location.pathname !== cleanUrl || window.location.hash) {
+      history.replaceState(null, '', cleanUrl);
     }
   } catch (e) {}
 
@@ -838,8 +839,9 @@ async function apOpenApp(appId, tab = 'overview') {
   sessionStorage.setItem('ap-active-app-id', apActiveAppId);
   sessionStorage.setItem('ap-active-app-tab', tab);
   try {
-    if (window.location.hash !== `#/app/${appId}/${tab}`) {
-      history.replaceState(null, '', `#/app/${appId}/${tab}`);
+    const cleanUrl = `/dashboard/app/${appId}/${tab}`;
+    if (window.location.pathname !== cleanUrl || window.location.hash) {
+      history.replaceState(null, '', cleanUrl);
     }
   } catch(e) {}
 
@@ -984,7 +986,7 @@ function apCloseApp() {
   sessionStorage.removeItem('ap-active-app-tab');
   sessionStorage.setItem('ap-current-page', 'applications');
   try {
-    history.replaceState(null, '', `#/applications`);
+    history.replaceState(null, '', `/dashboard/applications`);
   } catch(e) {}
   document.getElementById('ap-sb-app-workspace')?.style.setProperty('display', 'none');
   const appItem = document.querySelector('.ap-nav-item[data-page="applications"]');
@@ -996,8 +998,9 @@ function apSwitchAppTab(tab, el = null) {
   apActiveAppTab = tab;
   sessionStorage.setItem('ap-active-app-tab', tab);
   try {
-    if (window.location.hash !== `#/app/${apActiveApp.id}/${tab}`) {
-      history.replaceState(null, '', `#/app/${apActiveApp.id}/${tab}`);
+    const cleanUrl = `/dashboard/app/${apActiveApp.id}/${tab}`;
+    if (window.location.pathname !== cleanUrl || window.location.hash) {
+      history.replaceState(null, '', cleanUrl);
     }
   } catch(e) {}
 
@@ -4310,56 +4313,88 @@ function apEnsureKeyModal() {
   const m = document.createElement('div');
   m.className = 'ap-modal-overlay hidden'; m.id = 'ap-key-modal';
   m.innerHTML = `
-    <div style="background:#090d16;border:1px solid #1e293b;border-radius:14px;width:440px;max-width:calc(100vw - 32px);box-shadow:0 20px 60px rgba(0,0,0,0.8);overflow:hidden;">
+    <div style="background:#090d16;border:1px solid #1e293b;border-radius:14px;width:480px;max-width:calc(100vw - 32px);box-shadow:0 20px 60px rgba(0,0,0,0.8);overflow:hidden;">
       <div style="padding:18px 22px;background:#0d121f;border-bottom:1px solid #1e293b;display:flex;align-items:center;justify-content:space-between">
         <div style="display:flex;align-items:center;gap:12px">
           <div class="authcloud-icon-box" style="width:36px;height:36px;color:#c084fc;background:rgba(192,132,252,0.12);border-color:rgba(192,132,252,0.25)">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
           </div>
           <div>
-            <h3 style="font-size:16px;font-weight:700;color:#fff;margin:0">Create License</h3>
-            <div style="font-size:11px;color:#64748b;margin-top:2px">Generate ELITE-XXXXX redeemable token</div>
+            <h3 style="font-size:16px;font-weight:700;color:#fff;margin:0">Create a new license</h3>
+            <div style="font-size:11px;color:#64748b;margin-top:2px">Produce custom masked redeemable license keys</div>
           </div>
         </div>
         <button class="ap-modal-close" onclick="apCloseModal('ap-key-modal')">×</button>
       </div>
       <div style="padding:22px">
-        <div class="ap-form-row" style="margin-bottom:14px">
-          <div class="ap-field" style="margin-bottom:0">
-            <label style="color:#94a3b8;font-size:11px;font-weight:600;letter-spacing:.6px">TIER / TYPE</label>
-            <select id="ap-key-type" style="background:#0d121f;border:1px solid #1e293b;color:#f1f5f9;border-radius:8px;padding:10px 12px;width:100%">
-              <option value="standard" selected>Standard</option>
-              <option value="premium">Premium</option>
-              <option value="lifetime">Lifetime</option>
-              <option value="trial">Trial</option>
-            </select>
+        <div class="ap-field" style="margin-bottom:14px">
+          <label style="color:#94a3b8;font-size:11px;font-weight:700;letter-spacing:.6px">LICENSE AMOUNT *</label>
+          <input id="ap-key-count" type="number" style="background:#0d121f;border:1px solid #1e293b;color:#f1f5f9;border-radius:8px;padding:10px 12px;width:100%" value="1" min="1" max="100"/>
+        </div>
+        <div class="ap-field" style="margin-bottom:14px">
+          <label style="color:#94a3b8;font-size:11px;font-weight:700;letter-spacing:.6px">LICENSE MASK *</label>
+          <input id="ap-key-mask" style="background:#0d121f;border:1px solid #1e293b;color:#f1f5f9;border-radius:8px;padding:10px 12px;width:100%" value="******-******-******-******-******-******" placeholder="******-******-******-******-******-******"/>
+          <div style="display:flex; align-items:center; gap:20px; margin-top:8px;">
+            <label style="display:flex; align-items:center; gap:7px; font-size:12px; color:#94a3b8; cursor:pointer;">
+              <input type="checkbox" id="ap-key-lowercase" style="accent-color:#a855f7; width:15px; height:15px;"/> Lowercase Letters
+            </label>
+            <label style="display:flex; align-items:center; gap:7px; font-size:12px; color:#94a3b8; cursor:pointer;">
+              <input type="checkbox" id="ap-key-uppercase" checked style="accent-color:#a855f7; width:15px; height:15px;"/> Uppercase Letters
+            </label>
           </div>
-          <div class="ap-field" style="margin-bottom:0">
-            <label style="color:#94a3b8;font-size:11px;font-weight:600;letter-spacing:.6px">DAYS *</label>
-            <input id="ap-key-days" type="number" style="background:#0d121f;border:1px solid #1e293b;color:#f1f5f9;border-radius:8px;padding:10px 12px;width:100%" value="30" min="1"/>
-          </div>
         </div>
-        <div class="ap-field">
-          <label style="color:#94a3b8;font-size:11px;font-weight:600;letter-spacing:.6px">ASSIGN TO (OPTIONAL)</label>
-          <input id="ap-key-assign" style="background:#0d121f;border:1px solid #1e293b;color:#f1f5f9;border-radius:8px;padding:10px 12px;width:100%" placeholder="Discord or username"/>
+        <div class="ap-field" style="margin-bottom:14px">
+          <label style="color:#94a3b8;font-size:11px;font-weight:700;letter-spacing:.6px">EXPIRY DURATION *</label>
+          <select id="ap-key-days" style="background:#0d121f;border:1px solid #1e293b;color:#f1f5f9;border-radius:8px;padding:10px 12px;width:100%">
+            <option value="1">1 Day</option>
+            <option value="3">3 Days</option>
+            <option value="7">7 Days</option>
+            <option value="30" selected>30 Days (1 Month)</option>
+            <option value="90">90 Days</option>
+            <option value="365">365 Days (1 Year)</option>
+            <option value="9999">Lifetime</option>
+          </select>
         </div>
-        <div class="ap-field">
-          <label style="color:#94a3b8;font-size:11px;font-weight:600;letter-spacing:.6px">NOTES / ORDER ID</label>
-          <input id="ap-key-notes" style="background:#0d121f;border:1px solid #1e293b;color:#f1f5f9;border-radius:8px;padding:10px 12px;width:100%" placeholder="Reference note"/>
+        <div class="ap-field" style="margin-bottom:20px">
+          <label style="color:#94a3b8;font-size:11px;font-weight:700;letter-spacing:.6px">LICENSE NOTE (OPTIONAL)</label>
+          <input id="ap-key-notes" style="background:#0d121f;border:1px solid #1e293b;color:#f1f5f9;border-radius:8px;padding:10px 12px;width:100%" placeholder="Batch note, reseller tag, etc."/>
         </div>
-        <button class="authcloud-btn-primary" style="width:100%;justify-content:center;padding:12px;font-size:14px;border-radius:9px;margin-top:6px" onclick="apSubmitKey()">
-          Generate License
-        </button>
+        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:8px;">
+          <button type="button" style="padding:10px 18px; border-radius:8px; background:#1e293b; color:#cbd5e1; border:none; font-size:13px; font-weight:600; cursor:pointer;" onclick="apCloseModal('ap-key-modal')">Cancel</button>
+          <button type="button" class="authcloud-btn-primary" style="padding:10px 22px; font-size:13px; font-weight:700; border-radius:8px; cursor:pointer;" onclick="apSubmitKey()">
+            Create License
+          </button>
+        </div>
       </div>
     </div>`;
   document.body.appendChild(m);
 }
 
-function apOpenKeyModal() { apOpenModal('ap-key-modal'); }
+function apOpenKeyModal() { apEnsureKeyModal(); apOpenModal('ap-key-modal'); }
 async function apSubmitKey(){
-  const res=await apFetch('/keys','POST',{key_type:document.getElementById('ap-key-type').value,days:parseInt(document.getElementById('ap-key-days').value)||30,assigned_to:document.getElementById('ap-key-assign').value.trim(),notes:document.getElementById('ap-key-notes').value.trim()});
-  if(res.success){apToast('License generated!','success');apCloseModal('ap-key-modal');await apKeys();}
-  else apToast(res.message||'Failed','error');
+  const count = parseInt(document.getElementById('ap-key-count')?.value) || 1;
+  const days = parseInt(document.getElementById('ap-key-days')?.value) || 30;
+  const mask = (document.getElementById('ap-key-mask')?.value || '').trim();
+  const uppercase = document.getElementById('ap-key-uppercase')?.checked ?? true;
+  const lowercase = document.getElementById('ap-key-lowercase')?.checked ?? false;
+  const notes = (document.getElementById('ap-key-notes')?.value || '').trim();
+
+  const res = await apFetch('/keys', 'POST', {
+    count,
+    days,
+    key_type: 'standard',
+    mask,
+    uppercase,
+    lowercase,
+    notes
+  });
+  if (res.success) {
+    apToast(`${count} License key(s) generated!`, 'success');
+    apCloseModal('ap-key-modal');
+    await apKeys();
+  } else {
+    apToast(res.message || 'Failed', 'error');
+  }
 }
 async function apDelKey(id) {
   const ok = await apConfirm({
@@ -5420,10 +5455,11 @@ async function apBootstrap() {
 
     // Restore navigation / app workspace state on page reload / refresh
     let restored = false;
+    const path = window.location.pathname || '';
     const hash = window.location.hash || '';
 
-    // 1. Check if an application workspace was open (#/app/:appId/:tab or sessionStorage)
-    const appMatch = hash.match(/^#\/app\/(\d+)(?:\/([a-zA-Z0-9_-]+))?/);
+    // 1. Check if an application workspace was open (/dashboard/app/:appId/:tab, #/app/:appId/:tab or sessionStorage)
+    const appMatch = path.match(/\/dashboard\/app\/(\d+)(?:\/([a-zA-Z0-9_-]+))?/) || hash.match(/^#\/app\/(\d+)(?:\/([a-zA-Z0-9_-]+))?/);
     const savedAppId = appMatch ? appMatch[1] : (sessionStorage.getItem('ap-current-view') === 'app' ? sessionStorage.getItem('ap-active-app-id') : null);
     const savedAppTab = appMatch ? (appMatch[2] || 'overview') : (sessionStorage.getItem('ap-active-app-tab') || 'overview');
 
@@ -5440,8 +5476,10 @@ async function apBootstrap() {
         document.getElementById('ap-sb-main-nav')?.style.setProperty('display', 'none');
         await apOpenApp(AP_USER.assigned_app_id);
       } else {
-        const pageMatch = hash.match(/^#\/([a-zA-Z0-9_-]+)/);
-        const savedPage = pageMatch ? pageMatch[1] : (sessionStorage.getItem('ap-current-page') || 'applications');
+        const pathMatch = path.match(/\/dashboard\/([a-zA-Z0-9_-]+)/);
+        const hashMatch = hash.match(/^#\/([a-zA-Z0-9_-]+)/);
+        const pageFromUrl = (pathMatch && pathMatch[1] !== 'app') ? pathMatch[1] : (hashMatch ? hashMatch[1] : null);
+        const savedPage = pageFromUrl || (sessionStorage.getItem('ap-current-page') || 'applications');
         const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot'];
         const targetPage = validPages.includes(savedPage) ? savedPage : 'applications';
 
@@ -5458,9 +5496,10 @@ async function apBootstrap() {
   }
 }
 
-window.addEventListener('hashchange', () => {
+function apHandleRouteNavigation() {
+  const path = window.location.pathname || '';
   const hash = window.location.hash || '';
-  const appMatch = hash.match(/^#\/app\/(\d+)(?:\/([a-zA-Z0-9_-]+))?/);
+  const appMatch = path.match(/\/dashboard\/app\/(\d+)(?:\/([a-zA-Z0-9_-]+))?/) || hash.match(/^#\/app\/(\d+)(?:\/([a-zA-Z0-9_-]+))?/);
   if (appMatch) {
     const targetAppId = appMatch[1];
     const targetTab = appMatch[2] || 'overview';
@@ -5470,17 +5509,23 @@ window.addEventListener('hashchange', () => {
       apSwitchAppTab(targetTab);
     }
   } else {
-    const pageMatch = hash.match(/^#\/([a-zA-Z0-9_-]+)/);
-    const targetPage = pageMatch ? pageMatch[1] : 'applications';
+    const pathMatch = path.match(/\/dashboard\/([a-zA-Z0-9_-]+)/);
+    const hashMatch = hash.match(/^#\/([a-zA-Z0-9_-]+)/);
+    const targetPage = (pathMatch && pathMatch[1] !== 'app') ? pathMatch[1] : (hashMatch ? hashMatch[1] : 'applications');
+    const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot'];
+    const resolvedPage = validPages.includes(targetPage) ? targetPage : 'applications';
     if (apActiveApp) {
       document.getElementById('ap-sb-app-workspace')?.style.setProperty('display', 'none');
       apActiveApp = null;
       apActiveAppId = null;
     }
-    const navItem = document.querySelector(`.ap-nav-item[data-page="${targetPage}"]`);
-    apNav(targetPage, navItem);
+    const navItem = document.querySelector(`.ap-nav-item[data-page="${resolvedPage}"]`);
+    apNav(resolvedPage, navItem);
   }
-});
+}
+
+window.addEventListener('popstate', apHandleRouteNavigation);
+window.addEventListener('hashchange', apHandleRouteNavigation);
 
 document.addEventListener('DOMContentLoaded', apBootstrap);
 
@@ -6857,43 +6902,52 @@ function apOpenGenerateAppKeyModal(appId) {
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
             </div>
             <div>
-              <h3 style="font-size:17px; font-weight:800; color:var(--ap-text);">Generate License Keys</h3>
-              <p style="font-size:12px; color:var(--ap-muted2); margin-top:2px;">Bulk produce redeemable software licenses</p>
+              <h3 style="font-size:17px; font-weight:800; color:var(--ap-text);">Create a new license</h3>
+              <p style="font-size:12px; color:var(--ap-muted2); margin-top:2px;">Produce custom masked redeemable license keys</p>
             </div>
           </div>
           <button class="ap-modal-close" onclick="apCloseModal('ws-app-key-modal')">&times;</button>
         </div>
         <div class="ap-modal-body" style="padding:22px 24px;">
           <input type="hidden" id="ws-new-key-appid"/>
-          <div class="ap-form-row" style="display:flex; gap:14px; margin-bottom:16px;">
-            <div class="ap-field" style="flex:1;">
-              <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:6px; display:block;">Amount of Keys</label>
-              <input type="number" id="ws-new-key-count" value="1" min="1" max="100" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text);"/>
-            </div>
-            <div class="ap-field" style="flex:1;">
-              <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:6px; display:block;">Key Duration</label>
-              <select id="ws-new-key-days" class="ap-select" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text);">
-                <option value="1">1 Day</option>
-                <option value="3">3 Days</option>
-                <option value="7">7 Days</option>
-                <option value="30" selected>30 Days (1 Month)</option>
-                <option value="90">90 Days</option>
-                <option value="365">365 Days (1 Year)</option>
-                <option value="9999">Lifetime</option>
-              </select>
+          <div class="ap-field" style="margin-bottom:16px;">
+            <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:6px; display:block;">License Amount *</label>
+            <input type="number" id="ws-new-key-count" value="1" min="1" max="100" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text);"/>
+          </div>
+          <div class="ap-field" style="margin-bottom:16px;">
+            <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:6px; display:block;">License Mask *</label>
+            <input type="text" id="ws-new-key-mask" value="******-******-******-******-******-******" placeholder="******-******-******-******-******-******" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text);"/>
+            <div style="display:flex; align-items:center; gap:20px; margin-top:8px;">
+              <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--ap-muted); cursor:pointer;">
+                <input type="checkbox" id="ws-new-key-lowercase" style="accent-color:#a855f7; width:16px; height:16px;"/> Lowercase Letters
+              </label>
+              <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--ap-muted); cursor:pointer;">
+                <input type="checkbox" id="ws-new-key-uppercase" checked style="accent-color:#a855f7; width:16px; height:16px;"/> Uppercase Letters
+              </label>
             </div>
           </div>
           <div class="ap-field" style="margin-bottom:16px;">
-            <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:6px; display:block;">Assigned Customer / Order ID (Optional)</label>
-            <input type="text" id="ws-new-key-assigned" placeholder="e.g. buyer_discord_tag" class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text);"/>
+            <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:6px; display:block;">Expiry Duration *</label>
+            <select id="ws-new-key-days" class="ap-select" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text);">
+              <option value="1">1 Day</option>
+              <option value="3">3 Days</option>
+              <option value="7">7 Days</option>
+              <option value="30" selected>30 Days (1 Month)</option>
+              <option value="90">90 Days</option>
+              <option value="365">365 Days (1 Year)</option>
+              <option value="9999">Lifetime</option>
+            </select>
           </div>
           <div class="ap-field" style="margin-bottom:20px;">
-            <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:6px; display:block;">Notes (Optional)</label>
+            <label style="font-size:12px; font-weight:700; color:var(--ap-text); margin-bottom:6px; display:block;">License Note (Optional)</label>
             <input type="text" id="ws-new-key-notes" placeholder="Batch note, reseller tag, etc." class="ap-input" style="width:100%; padding:10px 14px; font-size:13.5px; border-radius:10px; background:var(--ap-bg3); border:1px solid rgba(168,85,247,0.22); color:var(--ap-text);"/>
           </div>
-          <button class="ap-btn ap-btn-primary" style="width:100%; padding:12px; font-size:14px; font-weight:700; justify-content:center;" onclick="apSubmitGenerateAppKey()">
-            Generate License Key(s)
-          </button>
+          <div style="display:flex; justify-content:flex-end; gap:12px; margin-top:24px;">
+            <button type="button" class="ap-btn" style="padding:10px 20px; font-size:13.5px; font-weight:600; background:#1e293b; color:#cbd5e1; border-radius:8px; border:none; cursor:pointer;" onclick="apCloseModal('ws-app-key-modal')">Cancel</button>
+            <button type="button" class="ap-btn ap-btn-primary" style="padding:10px 24px; font-size:13.5px; font-weight:700; background:#2563eb; color:#fff; border-radius:8px; border:none; cursor:pointer;" onclick="apSubmitGenerateAppKey()">
+              Create License
+            </button>
+          </div>
         </div>
       </div>
     `;
@@ -6902,8 +6956,10 @@ function apOpenGenerateAppKeyModal(appId) {
 
   document.getElementById('ws-new-key-appid').value = appId;
   document.getElementById('ws-new-key-count').value = 1;
+  document.getElementById('ws-new-key-mask').value = '******-******-******-******-******-******';
+  document.getElementById('ws-new-key-uppercase').checked = true;
+  document.getElementById('ws-new-key-lowercase').checked = false;
   document.getElementById('ws-new-key-days').value = '30';
-  document.getElementById('ws-new-key-assigned').value = '';
   document.getElementById('ws-new-key-notes').value = '';
   apOpenModal('ws-app-key-modal');
 }
@@ -6912,12 +6968,21 @@ async function apSubmitGenerateAppKey() {
   const appId = parseInt(document.getElementById('ws-new-key-appid')?.value) || (apActiveApp?.id);
   const count = parseInt(document.getElementById('ws-new-key-count')?.value) || 1;
   const days = parseInt(document.getElementById('ws-new-key-days')?.value) || 30;
-  const assigned_to = (document.getElementById('ws-new-key-assigned')?.value || '').trim();
+  const mask = (document.getElementById('ws-new-key-mask')?.value || '').trim();
+  const uppercase = document.getElementById('ws-new-key-uppercase')?.checked ?? true;
+  const lowercase = document.getElementById('ws-new-key-lowercase')?.checked ?? false;
   const notes = (document.getElementById('ws-new-key-notes')?.value || '').trim();
 
   const res = await apFetch('/keys', 'POST', {
     application_id: appId,
     count,
+    days,
+    key_type: 'standard',
+    mask,
+    uppercase,
+    lowercase,
+    notes
+  });
     days,
     key_type: 'standard',
     assigned_to,

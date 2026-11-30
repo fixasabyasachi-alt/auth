@@ -656,6 +656,9 @@ def create_key():
     key_type = (body.get("key_type") or "standard").strip()
     assigned_to = (body.get("assigned_to") or "").strip()
     notes = (body.get("notes") or "").strip()
+    mask = (body.get("mask") or "").strip()
+    uppercase = bool(body.get("uppercase", True))
+    lowercase = bool(body.get("lowercase", False))
 
     created = []
     for _ in range(count):
@@ -666,6 +669,9 @@ def create_key():
             assigned_to=assigned_to,
             days=days,
             notes=notes,
+            mask=mask,
+            uppercase=uppercase,
+            lowercase=lowercase,
         )
         created.append(k)
 
