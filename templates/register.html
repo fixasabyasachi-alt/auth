@@ -199,12 +199,12 @@
         <div style="width:190px; height:96px; margin-bottom:8px;">
           <img src="{{ url_for('static', filename='img/logo.png') }}?v=7.0" alt="ELITE AUTH" style="width:100%; height:100%; object-fit:contain; filter:drop-shadow(0 0 18px rgba(239,35,60,0.65));"/>
         </div>
-        <h1 class="brand-title">Create Free Account</h1>
+        <h1 class="brand-title">ELITE AUTH</h1>
         <div class="private-badge">
           <span class="private-badge-dot"></span>
-          Verified Gmail Registration
+          Create Account
         </div>
-        <p class="reg-heading">Verify your real Gmail with a 6-digit code to activate your Free Tier account</p>
+        <p class="reg-heading">Register your developer account to get started</p>
       </div>
 
       <div id="reg-status" class="status-box" role="alert"></div>
@@ -213,41 +213,41 @@
         <div class="form-grid">
           <div class="form-group">
             <label class="field-label" for="reg-name">Full Name</label>
-            <input id="reg-name" type="text" class="form-input" placeholder="e.g. Rahul Verma" required/>
+            <input id="reg-name" type="text" class="form-input" placeholder="Enter your name" required/>
           </div>
           <div class="form-group">
             <label class="field-label" for="reg-username">Username</label>
-            <input id="reg-username" type="text" class="form-input" placeholder="e.g. rahul_dev" required/>
+            <input id="reg-username" type="text" class="form-input" placeholder="Choose a username" required/>
           </div>
         </div>
 
         <div class="form-group">
-          <label class="field-label" for="reg-email">Real Gmail Address</label>
-          <input id="reg-email" type="email" class="form-input" placeholder="yourname@gmail.com" required/>
+          <label class="field-label" for="reg-email">Email Address</label>
+          <input id="reg-email" type="email" class="form-input" placeholder="Enter your Gmail address" required/>
         </div>
 
         <div class="form-group">
           <label class="field-label" for="reg-password">Password</label>
           <div class="input-wrapper">
-            <input id="reg-password" type="password" class="form-input" placeholder="Minimum 6 characters" autocomplete="new-password" style="padding-right:38px;" required/>
+            <input id="reg-password" type="password" class="form-input" placeholder="Enter password" autocomplete="new-password" style="padding-right:38px;" required/>
             <button type="button" class="password-toggle-btn" id="reg-toggle-pw" title="Show/Hide Password">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
             </button>
           </div>
         </div>
 
-        <!-- Step 2: 6-digit Gmail OTP Box -->
+        <!-- Step 2: 6-digit Email Verification Code -->
         <div id="otp-panel" class="otp-panel">
-          <label class="field-label" for="reg-code" style="color:#fecdd3;">6-Digit Gmail Verification Code</label>
+          <label class="field-label" for="reg-code" style="color:#fecdd3;">Verification Code</label>
           <input id="reg-code" type="text" class="form-input otp-input" placeholder="000000" maxlength="6" inputmode="numeric"/>
           <div class="otp-meta">
-            <span>Sent to <strong id="otp-sent-email" style="color:#fff;"></strong></span>
+            <span>Code sent to <strong id="otp-sent-email" style="color:#fff;"></strong></span>
             <button type="button" class="resend-btn" id="btn-resend-code">Resend Code</button>
           </div>
         </div>
 
         <button type="submit" class="btn-submit" id="btn-reg-submit">
-          <span id="btn-reg-text">Send Verification Code to Gmail &rarr;</span>
+          <span id="btn-reg-text">Create Account &rarr;</span>
         </button>
       </form>
 
@@ -333,7 +333,7 @@
         return;
       }
       submitBtn.disabled = true;
-      submitText.textContent = 'Sending verification code...';
+      submitText.textContent = 'Sending code...';
       try {
         const res = await fetch('/api/auth/register/send-code', {
           method: 'POST',
@@ -346,17 +346,17 @@
           otpPanel.classList.add('show');
           otpSentEmail.textContent = payload.email;
           document.getElementById('reg-email').readOnly = true;
-          showStatus(data.message || 'Verification code sent to your Gmail!', 'ok');
-          submitText.textContent = 'Verify Gmail & Create Account';
+          showStatus(data.message || 'Verification code sent to your email!', 'ok');
+          submitText.textContent = 'Verify & Continue →';
           startCooldown();
           setTimeout(() => document.getElementById('reg-code').focus(), 80);
         } else {
           showStatus(data.message || 'Could not send verification code.', 'err');
-          submitText.textContent = codeSent ? 'Verify Gmail & Create Account' : 'Send Verification Code to Gmail →';
+          submitText.textContent = codeSent ? 'Verify & Continue →' : 'Create Account →';
         }
       } catch (_) {
         showStatus('Network error. Please try again.', 'err');
-        submitText.textContent = codeSent ? 'Verify Gmail & Create Account' : 'Send Verification Code to Gmail →';
+        submitText.textContent = codeSent ? 'Verify & Continue →' : 'Create Account →';
       } finally {
         submitBtn.disabled = false;
       }
@@ -375,11 +375,11 @@
       const payload = getFields();
       payload.code = (document.getElementById('reg-code').value || '').trim();
       if (!payload.code || payload.code.length < 6) {
-        showStatus('Enter the 6-digit verification code from your Gmail.', 'err');
+        showStatus('Enter the 6-digit verification code sent to your email.', 'err');
         return;
       }
       submitBtn.disabled = true;
-      submitText.textContent = 'Verifying Gmail & Creating Account...';
+      submitText.textContent = 'Creating Account...';
       try {
         const res = await fetch('/api/auth/register', {
           method: 'POST',
@@ -389,17 +389,17 @@
         });
         const data = await res.json();
         if (res.ok && data.success) {
-          showStatus(data.message || 'Account verified! Opening dashboard...', 'ok');
+          showStatus(data.message || 'Account created! Redirecting...', 'ok');
           window.location.replace(data.redirect || '/dashboard');
         } else {
           showStatus(data.message || 'Verification failed.', 'err');
           submitBtn.disabled = false;
-          submitText.textContent = 'Verify Gmail & Create Account';
+          submitText.textContent = 'Verify & Continue →';
         }
       } catch (_) {
         showStatus('Server connection error. Please try again.', 'err');
         submitBtn.disabled = false;
-        submitText.textContent = 'Verify Gmail & Create Account';
+        submitText.textContent = 'Verify & Continue →';
       }
     });
   </script>
