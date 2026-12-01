@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>ELITE AUTH — Create Free Account</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"/>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}?v=7.0"/>
+  <script src="{{ url_for('static', filename='js/site-guard.js') }}?v=2.0"></script>
+
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg-base: #030306;
+      --card-bg: rgba(12, 12, 18, 0.28);
+      --card-border: rgba(255, 255, 255, 0.14);
+      --card-border-focus: rgba(239, 68, 68, 0.55);
+      --accent: #ef233c;
+      --accent-bright: #ff4d6d;
+      --input-bg: rgba(255, 255, 255, 0.04);
+      --input-border: rgba(255, 255, 255, 0.08);
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: var(--bg-base);
+      color: var(--text-main);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      overflow-x: hidden;
+      padding: 20px;
+    }
+
+    .bg-canvas { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+    .bg-glow-top {
+      position: absolute; top: -15%; left: 50%; transform: translateX(-50%);
+      width: 750px; height: 550px;
+      background: radial-gradient(ellipse at center, rgba(239, 35, 60, 0.22) 0%, rgba(185, 16, 44, 0.08) 45%, transparent 70%);
+      filter: blur(40px);
+    }
+    .bg-glow-bottom {
+      position: absolute; bottom: -10%; left: 50%; transform: translateX(-50%);
+      width: 600px; height: 400px;
+      background: radial-gradient(circle, rgba(255, 77, 109, 0.12) 0%, transparent 70%);
+      filter: blur(50px);
+    }
+
+    .reg-container {
+      position: relative; z-index: 1; width: 100%; max-width: 460px;
+      animation: fadeIn 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(16px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .reg-card {
+      background: var(--card-bg);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border: 1px solid var(--card-border);
+      border-radius: 20px;
+      padding: 32px 30px 26px;
+      box-shadow: 0 16px 45px rgba(0, 0, 0, 0.65), 0 0 40px rgba(239, 35, 60, 0.12);
+      position: relative;
+    }
+    .reg-card::before {
+      content: ''; position: absolute; top: 0; left: 15%; right: 15%; height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(255, 77, 109, 0.65), transparent);
+    }
+
+    .brand-header { display: flex; flex-direction: column; align-items: center; text-align: center; margin-bottom: 22px; }
+    .brand-title { font-size: 20px; font-weight: 800; letter-spacing: 0.5px; color: #ffffff; }
+    .private-badge {
+      display: inline-flex; align-items: center; gap: 6px; margin-top: 7px; padding: 3px 10px;
+      background: rgba(239, 35, 60, 0.15); border: 1px solid rgba(255, 77, 109, 0.35);
+      border-radius: 20px; font-size: 10.5px; font-weight: 600; color: #fecdd3;
+      letter-spacing: 0.6px; text-transform: uppercase;
+    }
+    .private-badge-dot { width: 6px; height: 6px; background: #ff3b5c; border-radius: 50%; box-shadow: 0 0 8px #ff3b5c; }
+    .reg-heading { font-size: 13.5px; color: var(--text-muted); margin-top: 8px; }
+
+    .status-box {
+      display: none; align-items: flex-start; gap: 9px; font-size: 12.5px; font-weight: 500;
+      padding: 10px 13px; border-radius: 10px; margin-bottom: 16px; line-height: 1.45;
+    }
+    .status-box.err { display: flex; background: rgba(239, 68, 68, 0.13); border: 1px solid rgba(239, 68, 68, 0.35); color: #fca5a5; }
+    .status-box.ok { display: flex; background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.35); color: #6ee7b7; }
+    .status-box.info { display: flex; background: rgba(239, 35, 60, 0.12); border: 1px solid rgba(255, 77, 109, 0.32); color: #fecdd3; }
+
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 480px) { .form-grid { grid-template-columns: 1fr; } }
+
+    .form-group { margin-bottom: 14px; }
+    .field-label {
+      display: block; font-size: 11px; font-weight: 600; text-transform: uppercase;
+      letter-spacing: 0.7px; color: var(--text-dim); margin-bottom: 7px;
+    }
+    .input-wrapper { position: relative; display: flex; align-items: center; }
+    .form-input {
+      width: 100%; background: var(--input-bg); border: 1px solid var(--input-border);
+      border-radius: 10px; padding: 11px 14px; color: var(--text-main); font-size: 13.5px;
+      font-family: inherit; transition: all 0.2s ease;
+    }
+    .form-input::placeholder { color: #475569; }
+    .form-input:focus {
+      outline: none; border-color: var(--card-border-focus);
+      background: rgba(24, 23, 38, 0.95);
+      box-shadow: 0 0 0 3px rgba(239, 35, 60, 0.15), 0 0 16px rgba(239, 35, 60, 0.2);
+    }
+    .password-toggle-btn {
+      position: absolute; right: 10px; background: transparent; border: none;
+      color: var(--text-dim); cursor: pointer; display: flex; padding: 4px;
+    }
+    .password-toggle-btn:hover { color: #fff; }
+
+    .otp-panel {
+      display: none; padding: 14px; border-radius: 12px; margin-bottom: 14px;
+      background: rgba(239, 35, 60, 0.08); border: 1px solid rgba(255, 77, 109, 0.32);
+    }
+    .otp-panel.show { display: block; }
+    .otp-input {
+      text-align: center; font-family: 'JetBrains Mono', monospace; font-size: 20px;
+      font-weight: 700; letter-spacing: 6px; padding: 12px 14px;
+    }
+    .otp-meta {
+      display: flex; align-items: center; justify-content: space-between; margin-top: 8px;
+      font-size: 11.5px; color: #94a3b8;
+    }
+    .resend-btn {
+      background: none; border: none; color: #ff6b81; font-weight: 600;
+      font-size: 11.5px; cursor: pointer; font-family: inherit;
+    }
+    .resend-btn:disabled { color: #64748b; cursor: not-allowed; }
+
+    .btn-submit {
+      width: 100%; margin-top: 4px;
+      background: linear-gradient(135deg, #ef233c 0%, #b9102c 100%);
+      color: #ffffff; font-family: inherit; font-size: 14px; font-weight: 600;
+      padding: 13px 18px; border: none; border-radius: 10px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      box-shadow: 0 4px 18px rgba(239, 35, 60, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+      transition: all 0.22s ease;
+    }
+    .btn-submit:hover {
+      background: linear-gradient(135deg, #ff3b5c 0%, #c8102e 100%);
+      box-shadow: 0 6px 24px rgba(239, 35, 60, 0.55); transform: translateY(-1.5px);
+    }
+    .btn-submit:disabled { opacity: 0.65; cursor: not-allowed; transform: none; }
+
+    .oauth-divider {
+      display: flex; align-items: center; gap: 12px; margin: 16px 0 12px;
+      color: #64748b; font-size: 11px; font-weight: 600; letter-spacing: 0.7px; text-transform: uppercase;
+    }
+    .oauth-divider::before, .oauth-divider::after {
+      content: ''; flex: 1; height: 1px; background: rgba(255, 255, 255, 0.08);
+    }
+
+    .btn-google {
+      width: 100%; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #f8fafc; font-family: inherit; font-size: 13.5px; font-weight: 600;
+      padding: 12px 16px; border-radius: 10px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      text-decoration: none; transition: all 0.22s ease;
+    }
+    .btn-google:hover {
+      background: rgba(255, 255, 255, 0.1); border-color: rgba(239, 35, 60, 0.45);
+      box-shadow: 0 4px 18px rgba(239, 35, 60, 0.18); transform: translateY(-1px);
+    }
+
+    .card-footer {
+      margin-top: 20px; padding-top: 15px; border-top: 1px solid rgba(255, 255, 255, 0.06);
+      text-align: center;
+    }
+    .brand-watermark { font-size: 11.5px; color: var(--text-dim); }
+    .brand-elite { font-weight: 700; color: #ef4444; }
+  </style>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/lighting.css') }}?v=1.0"/>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/silk.css') }}"/>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/light-rays.css') }}"/>
+</head>
+<body>
+  <div class="bg-canvas">
+    <div class="bg-glow-top"></div>
+    <div class="bg-glow-bottom"></div>
+  </div>
+
+  <div class="reg-container">
+    <div class="reg-card">
+      <div class="brand-header">
+        <div style="width:190px; height:96px; margin-bottom:8px;">
+          <img src="{{ url_for('static', filename='img/logo.png') }}?v=7.0" alt="ELITE AUTH" style="width:100%; height:100%; object-fit:contain; filter:drop-shadow(0 0 18px rgba(239,35,60,0.65));"/>
+        </div>
+        <h1 class="brand-title">Create Free Account</h1>
+        <div class="private-badge">
+          <span class="private-badge-dot"></span>
+          Verified Gmail Registration
+        </div>
+        <p class="reg-heading">Verify your real Gmail with a 6-digit code or continue with Google</p>
+      </div>
+
+      <div id="reg-status" class="status-box" role="alert"></div>
+
+      <form id="reg-form" autocomplete="off">
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="field-label" for="reg-name">Full Name</label>
+            <input id="reg-name" type="text" class="form-input" placeholder="e.g. Rahul Verma" required/>
+          </div>
+          <div class="form-group">
+            <label class="field-label" for="reg-username">Username</label>
+            <input id="reg-username" type="text" class="form-input" placeholder="e.g. rahul_dev" required/>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="field-label" for="reg-email">Real Gmail Address</label>
+          <input id="reg-email" type="email" class="form-input" placeholder="yourname@gmail.com" required/>
+        </div>
+
+        <div class="form-group">
+          <label class="field-label" for="reg-password">Password</label>
+          <div class="input-wrapper">
+            <input id="reg-password" type="password" class="form-input" placeholder="Minimum 6 characters" autocomplete="new-password" style="padding-right:38px;" required/>
+            <button type="button" class="password-toggle-btn" id="reg-toggle-pw" title="Show/Hide Password">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Step 2: 6-digit Gmail OTP Box -->
+        <div id="otp-panel" class="otp-panel">
+          <label class="field-label" for="reg-code" style="color:#fecdd3;">6-Digit Gmail Verification Code</label>
+          <input id="reg-code" type="text" class="form-input otp-input" placeholder="000000" maxlength="6" inputmode="numeric"/>
+          <div class="otp-meta">
+            <span>Sent to <strong id="otp-sent-email" style="color:#fff;"></strong></span>
+            <button type="button" class="resend-btn" id="btn-resend-code">Resend Code</button>
+          </div>
+        </div>
+
+        <button type="submit" class="btn-submit" id="btn-reg-submit">
+          <span id="btn-reg-text">Send Verification Code to Gmail &rarr;</span>
+        </button>
+      </form>
+
+      <div class="oauth-divider"><span>OR</span></div>
+
+      <a href="/auth/oauth/google" class="btn-google">
+        <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+          <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+          <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+          <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+          <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+        </svg>
+        <span>Continue with Google (Instant Verify)</span>
+      </a>
+
+      <div style="text-align:center; margin-top:15px; font-size:12.5px; color:#94a3b8;">
+        Already have an account? <a href="/login" style="color:#ff4d6d; font-weight:700; text-decoration:none;">Sign In &rarr;</a>
+      </div>
+
+      <div class="card-footer">
+        <div class="brand-watermark">Provided by <span class="brand-elite">Elite Auth</span></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById('reg-form');
+    const statusBox = document.getElementById('reg-status');
+    const otpPanel = document.getElementById('otp-panel');
+    const otpSentEmail = document.getElementById('otp-sent-email');
+    const submitBtn = document.getElementById('btn-reg-submit');
+    const submitText = document.getElementById('btn-reg-text');
+    const resendBtn = document.getElementById('btn-resend-code');
+    const pwInput = document.getElementById('reg-password');
+
+    let codeSent = false;
+    let resendCooldown = 0;
+    let resendTimer = null;
+
+    document.getElementById('reg-toggle-pw').addEventListener('click', () => {
+      pwInput.type = pwInput.type === 'password' ? 'text' : 'password';
+    });
+
+    function showStatus(msg, cls) {
+      statusBox.className = 'status-box ' + (cls || 'info');
+      statusBox.textContent = msg;
+    }
+
+    function startCooldown() {
+      resendCooldown = 60;
+      resendBtn.disabled = true;
+      if (resendTimer) clearInterval(resendTimer);
+      resendBtn.textContent = `Resend (${resendCooldown}s)`;
+      resendTimer = setInterval(() => {
+        resendCooldown -= 1;
+        if (resendCooldown <= 0) {
+          clearInterval(resendTimer);
+          resendBtn.disabled = false;
+          resendBtn.textContent = 'Resend Code';
+        } else {
+          resendBtn.textContent = `Resend (${resendCooldown}s)`;
+        }
+      }, 1000);
+    }
+
+    function getFields() {
+      return {
+        full_name: document.getElementById('reg-name').value.trim(),
+        username: document.getElementById('reg-username').value.trim(),
+        email: document.getElementById('reg-email').value.trim().toLowerCase(),
+        password: pwInput.value || '',
+      };
+    }
+
+    async function sendVerificationCode() {
+      const payload = getFields();
+      if (!payload.full_name || !payload.username || !payload.email || !payload.password) {
+        showStatus('Please fill in Full Name, Username, Gmail, and Password.', 'err');
+        return;
+      }
+      if (!/@(gmail\.com|googlemail\.com)$/i.test(payload.email)) {
+        showStatus('Please enter a valid real @gmail.com address.', 'err');
+        return;
+      }
+      submitBtn.disabled = true;
+      submitText.textContent = 'Sending verification code...';
+      try {
+        const res = await fetch('/api/auth/register/send-code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          codeSent = true;
+          otpPanel.classList.add('show');
+          otpSentEmail.textContent = payload.email;
+          document.getElementById('reg-email').readOnly = true;
+          showStatus(data.message || 'Verification code sent to your Gmail!', 'ok');
+          submitText.textContent = 'Verify Gmail & Create Account';
+          startCooldown();
+          setTimeout(() => document.getElementById('reg-code').focus(), 80);
+        } else {
+          showStatus(data.message || 'Could not send verification code.', 'err');
+          submitText.textContent = codeSent ? 'Verify Gmail & Create Account' : 'Send Verification Code to Gmail →';
+        }
+      } catch (_) {
+        showStatus('Network error. Please try again.', 'err');
+        submitText.textContent = codeSent ? 'Verify Gmail & Create Account' : 'Send Verification Code to Gmail →';
+      } finally {
+        submitBtn.disabled = false;
+      }
+    }
+
+    resendBtn.addEventListener('click', () => {
+      if (!resendBtn.disabled) sendVerificationCode();
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!codeSent) {
+        await sendVerificationCode();
+        return;
+      }
+      const payload = getFields();
+      payload.code = (document.getElementById('reg-code').value || '').trim();
+      if (!payload.code || payload.code.length < 6) {
+        showStatus('Enter the 6-digit verification code from your Gmail.', 'err');
+        return;
+      }
+      submitBtn.disabled = true;
+      submitText.textContent = 'Verifying Gmail & Creating Account...';
+      try {
+        const res = await fetch('/api/auth/register', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          showStatus(data.message || 'Account verified! Opening dashboard...', 'ok');
+          window.location.replace(data.redirect || '/dashboard');
+        } else {
+          showStatus(data.message || 'Verification failed.', 'err');
+          submitBtn.disabled = false;
+          submitText.textContent = 'Verify Gmail & Create Account';
+        }
+      } catch (_) {
+        showStatus('Server connection error. Please try again.', 'err');
+        submitBtn.disabled = false;
+        submitText.textContent = 'Verify Gmail & Create Account';
+      }
+    });
+  </script>
+  <script src="{{ url_for('static', filename='js/silk-bg.js') }}" data-color="#a81028" data-sheen="#ff8fa3" data-speed="3.6" data-rotation="-0.785398"></script>
+  <script src="{{ url_for('static', filename='js/light-rays-bg.js') }}" data-origin="top-center" data-color="#e11d38" data-opacity="0.26" data-glow="0.28" data-atmosphere="0.08" data-intensity="0.72"></script>
+</body>
+</html>

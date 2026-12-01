@@ -136,7 +136,7 @@ def create_app():
         if ENABLE_VERIFY_GATE and request.method == "GET":
             p = request.path or "/"
             is_home = p == "/"
-            is_sub_page = p in ("/login", "/docs", "/integrate", "/dashboard") or p.startswith("/dashboard/")
+            is_sub_page = p in ("/login", "/register", "/docs", "/integrate", "/dashboard") or p.startswith("/dashboard/")
             is_keyauth_get = bool(request.args.get("type") or request.args.get("ownerid"))
             ua_raw = request.headers.get("User-Agent") or ""
             ua_low = ua_raw.lower()

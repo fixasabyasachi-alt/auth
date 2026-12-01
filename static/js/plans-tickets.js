@@ -432,7 +432,7 @@
             ` : `
               ${closedTickets.length > 0 ? `
                 <button type="button" class="ap-btn ap-btn-danger" onclick="apClearTicketHistory()">
-                  Clear Ticket History (${closedTickets.length})
+                  Clear All History (${closedTickets.length})
                 </button>
               ` : ''}
             `}
@@ -541,6 +541,22 @@
               </div>
               <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apTicketsPage(_activeTicketId, true)" title="Refresh">↻</button>
             </div>
+            ${isOwner && _ticketListTab === 'history' && closedTickets.length > 0 ? `
+              <div style="padding:9px 14px; border-bottom:1px solid rgba(239,35,60,0.25); background:rgba(239,35,60,0.08); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                <label style="display:inline-flex; align-items:center; gap:6px; font-size:11.5px; color:#f8fafc; cursor:pointer; font-weight:600;">
+                  <input type="checkbox" id="ap-hist-select-all" onchange="apToggleAllHistCheckboxes(this.checked)" style="accent-color:#ef233c; width:14px; height:14px;"/>
+                  Select
+                </label>
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <button type="button" id="ap-btn-clear-selected-hist" class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:4px 9px; font-size:11px; color:#fca5a5; border-color:rgba(239,35,60,0.4);" onclick="apClearSelectedHistory()">
+                    Clear Selected (0)
+                  </button>
+                  <button type="button" class="ap-btn ap-btn-danger ap-btn-sm" style="padding:4px 9px; font-size:11px;" onclick="apClearTicketHistory()">
+                    Clear All
+                  </button>
+                </div>
+              </div>
+            ` : ''}
             <div id="ap-ticket-list" style="max-height:560px; overflow-y:auto;">
               ${visibleTickets.length === 0 ? `
                 <div style="padding:36px 20px; text-align:center; color:var(--ap-muted); font-size:13px;">
@@ -553,10 +569,20 @@
                      style="padding:14px 16px; border-bottom:1px solid rgba(255,255,255,0.06); cursor:pointer; transition:background 0.15s; background:${_activeTicketId === t.id ? 'rgba(239,35,60,0.14)' : 'transparent'};">
                   <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:5px;">
                     <div style="display:flex; align-items:center; gap:6px;">
+                      ${isOwner && _ticketListTab === 'history' ? `
+                        <input type="checkbox" class="ap-hist-cb" value="${t.id}" onclick="event.stopPropagation(); apUpdateHistSelCount();" style="accent-color:#ef233c; width:14px; height:14px; cursor:pointer;"/>
+                      ` : ''}
                       <span class="ap-mono" style="font-size:12.5px; font-weight:800; color:#ff4d6d;">${apEsc(t.ticket_number)}</span>
                       ${typeBadge(t.ticket_type)}
                     </div>
-                    ${statusBadge(t.status)}
+                    <div style="display:flex; align-items:center; gap:6px;">
+                      ${statusBadge(t.status)}
+                      ${isOwner && _ticketListTab === 'history' ? `
+                        <button type="button" title="Clear this ticket from history"
+                                onclick="event.stopPropagation(); apDeleteTicket(${t.id}, '${apAttr(t.ticket_number)}')"
+                                style="background:rgba(239,35,60,0.16); border:1px solid rgba(239,35,60,0.4); color:#fca5a5; border-radius:6px; padding:2px 7px; font-size:11px; font-weight:700; cursor:pointer;">Clear</button>
+                      ` : ''}
+                    </div>
                   </div>
                   <div style="font-size:13.5px; font-weight:700; color:#fff; margin-bottom:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
                     ${apEsc(t.subject)}
@@ -823,9 +849,49 @@
     }
   };
 
+  window.apUpdateHistSelCount = function () {
+    const checked = document.querySelectorAll('.ap-hist-cb:checked').length;
+    const all = document.querySelectorAll('.ap-hist-cb').length;
+    const btn = document.getElementById('ap-btn-clear-selected-hist');
+    if (btn) btn.textContent = `Clear Selected (${checked})`;
+    const sa = document.getElementById('ap-hist-select-all');
+    if (sa) sa.checked = all > 0 && checked === all;
+  };
+
+  window.apToggleAllHistCheckboxes = function (checked) {
+    document.querySelectorAll('.ap-hist-cb').forEach(cb => { cb.checked = Boolean(checked); });
+    window.apUpdateHistSelCount();
+  };
+
+  window.apClearSelectedHistory = async function () {
+    const ids = Array.from(document.querySelectorAll('.ap-hist-cb:checked'))
+      .map(cb => parseInt(cb.value, 10))
+      .filter(n => !isNaN(n));
+    if (!ids.length) {
+      apToast('Tick at least one ticket from History to clear.', 'info');
+      return;
+    }
+    const ok = await apConfirm({
+      title: `Clear ${ids.length} Selected Ticket(s)`,
+      message: `Permanently delete the ${ids.length} selected closed ticket(s) and their transcripts from history?`,
+      confirmText: `Clear Selected (${ids.length})`,
+      cancelText: 'Cancel',
+      type: 'danger',
+    });
+    if (!ok) return;
+    const res = await apFetch('/tickets/clear-history', 'POST', { ticket_ids: ids });
+    if (res && res.success) {
+      apToast(res.message || 'Selected ticket history cleared!', 'success');
+      if (ids.includes(Number(_activeTicketId))) _activeTicketId = null;
+      await window.apTicketsPage(null, true);
+    } else {
+      apToast((res && res.message) || 'Failed to clear selected history', 'error');
+    }
+  };
+
   window.apClearTicketHistory = async function () {
     const ok = await apConfirm({
-      title: 'Clear Ticket History',
+      title: 'Clear All Ticket History',
       message: 'Permanently delete ALL closed tickets and their transcripts from the database? Active open tickets will not be affected.',
       confirmText: 'Clear All Closed History',
       cancelText: 'Cancel',

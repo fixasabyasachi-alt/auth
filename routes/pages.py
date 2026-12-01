@@ -35,6 +35,12 @@ def login_page():
     return render_template("login.html", server_base_url=_server_base_url())
 
 
+@pages_bp.route("/register")
+def register_page():
+    """Public Free Tier registration page with real Gmail OTP verification & Google Sign-In."""
+    return render_template("register.html", server_base_url=_server_base_url())
+
+
 @pages_bp.route("/dashboard")
 @pages_bp.route("/dashboard/<path:subpath>")
 @login_required

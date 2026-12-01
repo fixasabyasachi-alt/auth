@@ -1573,7 +1573,11 @@ def delete_support_ticket(ticket_id):
 def clear_ticket_history():
     if _platform_role() != "superadmin":
         return jsonify({"success": False, "message": "Owner access required"}), 403
-    removed = db.clear_closed_tickets()
+    body = request.get_json(silent=True) or {}
+    ticket_ids = body.get("ticket_ids")
+    if ticket_ids is not None and not isinstance(ticket_ids, list):
+        return jsonify({"success": False, "message": "ticket_ids must be a list"}), 400
+    removed = db.clear_closed_tickets(ticket_ids=ticket_ids)
     try:
         from services import mongo_persistence
         mongo_persistence.trigger_sync_async()

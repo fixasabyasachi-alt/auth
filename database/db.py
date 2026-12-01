@@ -239,6 +239,14 @@ def init_db() -> None:
                 created_at TEXT NOT NULL,
                 FOREIGN KEY(user_id) REFERENCES platform_users(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS email_verifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT NOT NULL,
+                code TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                used INTEGER DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
         """)
         _ensure_column(conn, "ticket_messages", "attachment_type", "TEXT DEFAULT ''")
         _ensure_column(conn, "ticket_messages", "attachment_name", "TEXT DEFAULT ''")
@@ -1880,12 +1888,25 @@ def delete_ticket(ticket_id: int) -> bool:
     return ok
 
 
-def clear_closed_tickets() -> int:
+def clear_closed_tickets(ticket_ids: Optional[list[int]] = None) -> int:
     with get_conn() as conn:
-        closed_ids = [
-            int(r["id"])
-            for r in conn.execute("SELECT id FROM support_tickets WHERE status='closed'").fetchall()
-        ]
+        if ticket_ids:
+            clean_ids = [int(x) for x in ticket_ids if str(x).isdigit()]
+            if not clean_ids:
+                return 0
+            ph = ",".join("?" for _ in clean_ids)
+            closed_ids = [
+                int(r["id"])
+                for r in conn.execute(
+                    f"SELECT id FROM support_tickets WHERE status='closed' AND id IN ({ph})",
+                    clean_ids,
+                ).fetchall()
+            ]
+        else:
+            closed_ids = [
+                int(r["id"])
+                for r in conn.execute("SELECT id FROM support_tickets WHERE status='closed'").fetchall()
+            ]
         if not closed_ids:
             return 0
         placeholders = ",".join("?" for _ in closed_ids)
@@ -1897,7 +1918,41 @@ def clear_closed_tickets() -> int:
     return count
 
 
-# ── Password Reset Codes ─────────────────────────────────────────────────────
+# ── Email Verification & Password Reset Codes ────────────────────────────────
+
+def create_email_verification_code(email: str, ttl_minutes: int = 10) -> str:
+    em = (email or "").strip().lower()
+    code = f"{secrets.randbelow(900000) + 100000}"
+    exp = (datetime.utcnow() + timedelta(minutes=ttl_minutes)).strftime("%Y-%m-%d %H:%M:%S")
+    with get_conn() as conn:
+        conn.execute("UPDATE email_verifications SET used=1 WHERE lower(email)=? AND used=0", (em,))
+        conn.execute(
+            "INSERT INTO email_verifications(email, code, expires_at, used, created_at) VALUES(?,?,?,0,?)",
+            (em, code, exp, ts_display()),
+        )
+    notify_db_write()
+    return code
+
+
+def verify_and_consume_email_code(email: str, code: str) -> bool:
+    em = (email or "").strip().lower()
+    c = (code or "").strip()
+    if not em or not c:
+        return False
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM email_verifications WHERE lower(email)=? AND code=? AND used=0 ORDER BY id DESC LIMIT 1",
+            (em, c),
+        ).fetchone()
+        if not row:
+            return False
+        if is_expired(row["expires_at"]):
+            conn.execute("UPDATE email_verifications SET used=1 WHERE id=?", (int(row["id"]),))
+            return False
+        conn.execute("UPDATE email_verifications SET used=1 WHERE id=?", (int(row["id"]),))
+    notify_db_write()
+    return True
+
 
 def create_password_reset_code(user_id: int, ttl_minutes: int = 15) -> str:
     code = f"{secrets.randbelow(900000) + 100000}"

@@ -80,34 +80,81 @@ def _unique_username_from_email(email: str, fallback: str = "user") -> str:
     return cand
 
 
-def _send_reset_email(to_email: str, username: str, code: str) -> tuple[bool, str]:
-    host = (os.environ.get("SMTP_HOST") or getattr(cfg, "SMTP_HOST", "") or "").strip()
-    port = int(os.environ.get("SMTP_PORT") or getattr(cfg, "SMTP_PORT", 587) or 587)
+_GMAIL_RE = re.compile(r"^[a-zA-Z0-9._%+-]+@(gmail\.com|googlemail\.com)$", re.IGNORECASE)
+_USERNAME_RE = re.compile(r"^[a-zA-Z0-9_]{3,24}$")
+
+
+def _send_email_message(to_email: str, subject: str, body_text: str) -> tuple[bool, str]:
+    """Send email via free Resend HTTP API (if RESEND_API_KEY set) or SMTP (Gmail App Password / Brevo)."""
+    if not to_email:
+        return False, "no_email"
+
+    resend_key = (os.environ.get("RESEND_API_KEY") or "").strip()
+    if resend_key:
+        try:
+            resend_from = (os.environ.get("RESEND_FROM") or os.environ.get("SMTP_FROM") or "ELITE AUTH <onboarding@resend.dev>").strip()
+            r = requests.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
+                json={"from": resend_from, "to": [to_email], "subject": subject, "text": body_text},
+                timeout=12,
+            )
+            if 200 <= r.status_code < 300:
+                return True, "sent_resend"
+            return False, f"resend_{r.status_code}"
+        except Exception as e:
+            return False, str(e)
+
     user = (os.environ.get("SMTP_USER") or getattr(cfg, "SMTP_USER", "") or "").strip()
     pwd = (os.environ.get("SMTP_PASS") or getattr(cfg, "SMTP_PASS", "") or "").strip()
+    host = (os.environ.get("SMTP_HOST") or getattr(cfg, "SMTP_HOST", "") or ("smtp.gmail.com" if user else "")).strip()
+    port = int(os.environ.get("SMTP_PORT") or getattr(cfg, "SMTP_PORT", 587) or 587)
     sender = (os.environ.get("SMTP_FROM") or getattr(cfg, "SMTP_FROM", "") or user).strip()
-    if not (host and user and pwd and to_email):
+    if not (host and user and pwd):
         return False, "smtp_not_configured"
     try:
         msg = EmailMessage()
-        msg["Subject"] = "ELITE AUTH — Password Reset Verification Code"
+        msg["Subject"] = subject
         msg["From"] = sender
         msg["To"] = to_email
-        msg.set_content(
-            f"Hello {username},\n\n"
-            f"Your ELITE AUTH password reset code is: {code}\n"
-            f"This code expires in 15 minutes.\n\n"
-            f"If you did not request this reset, you can safely ignore this email.\n"
-        )
-        with smtplib.SMTP(host, port, timeout=10) as s:
-            s.ehlo()
-            if port in (587, 25):
-                s.starttls()
-            s.login(user, pwd)
-            s.send_message(msg)
-        return True, "sent"
+        msg.set_content(body_text)
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, timeout=12) as s:
+                s.login(user, pwd)
+                s.send_message(msg)
+        else:
+            with smtplib.SMTP(host, port, timeout=12) as s:
+                s.ehlo()
+                if port in (587, 25):
+                    s.starttls()
+                s.login(user, pwd)
+                s.send_message(msg)
+        return True, "sent_smtp"
     except Exception as e:
         return False, str(e)
+
+
+def _send_reset_email(to_email: str, username: str, code: str) -> tuple[bool, str]:
+    return _send_email_message(
+        to_email,
+        "ELITE AUTH — Password Reset Verification Code",
+        f"Hello {username},\n\n"
+        f"Your ELITE AUTH password reset code is: {code}\n"
+        f"This code expires in 15 minutes.\n\n"
+        f"If you did not request this reset, you can safely ignore this email.\n",
+    )
+
+
+def _send_register_otp_email(to_email: str, full_name: str, username: str, code: str) -> tuple[bool, str]:
+    return _send_email_message(
+        to_email,
+        "ELITE AUTH — Gmail Verification Code",
+        f"Hello {full_name or username},\n\n"
+        f"Your ELITE AUTH registration verification code is: {code}\n"
+        f"Account Username: {username}\n"
+        f"This code expires in 10 minutes.\n\n"
+        f"Enter this 6-digit code on the Register page to verify your Gmail and activate your Free Tier account.\n",
+    )
 
 
 # ── Session API ───────────────────────────────────────────────────────────────
@@ -195,12 +242,103 @@ def login_api():
     })
 
 
+def _validate_registration_fields(body: dict) -> tuple[dict | None, str | None]:
+    full_name = (body.get("full_name") or body.get("name") or "").strip()
+    username = (body.get("username") or "").strip()
+    email = (body.get("email") or body.get("gmail") or "").strip().lower()
+    password = body.get("password") or ""
+
+    if len(full_name) < 2 or len(full_name) > 50:
+        return None, "Please enter your full name (2–50 characters)."
+    if not _USERNAME_RE.match(username):
+        return None, "Username must be 3–24 characters using letters, numbers, or underscore (_)."
+    if not _GMAIL_RE.match(email):
+        return None, "Please enter a valid real Gmail address (@gmail.com)."
+    if len(password) < 6:
+        return None, "Password must be at least 6 characters."
+    if db.get_platform_user_by_username(username) or db.get_team_member_by_username(username):
+        return None, f"Username '{username}' is already taken."
+    if db.get_platform_user_by_email(email):
+        return None, "This Gmail is already registered. Please sign in or use Forgot Password."
+    return {"full_name": full_name, "username": username, "email": email, "password": password}, None
+
+
+@auth_bp.route("/api/auth/register/send-code", methods=["POST"])
+def register_send_code_api():
+    body = request.get_json(silent=True) or {}
+    parsed, err = _validate_registration_fields(body)
+    if err or not parsed:
+        return jsonify({"success": False, "message": err or "Invalid registration details"}), 400
+
+    code = db.create_email_verification_code(parsed["email"], ttl_minutes=10)
+    sent, reason = _send_register_otp_email(parsed["email"], parsed["full_name"], parsed["username"], code)
+    if not sent:
+        if reason == "smtp_not_configured":
+            return jsonify({
+                "success": False,
+                "smtp_missing": True,
+                "message": "Gmail OTP email sender is not configured yet on the server (set SMTP_USER & SMTP_PASS or RESEND_API_KEY in Render), or use 'Continue with Google' below.",
+            }), 503
+        return jsonify({
+            "success": False,
+            "message": f"Failed to deliver verification code to {parsed['email']}. Please verify the Gmail address and try again.",
+        }), 502
+
+    return jsonify({
+        "success": True,
+        "message": f"6-digit verification code sent to {parsed['email']}. Check your Gmail Inbox or Spam folder.",
+    })
+
+
 @auth_bp.route("/api/auth/register", methods=["POST"])
 def register_api():
+    body = request.get_json(silent=True) or {}
+    parsed, err = _validate_registration_fields(body)
+    if err or not parsed:
+        return jsonify({"success": False, "message": err or "Invalid registration details"}), 400
+
+    code = (body.get("code") or body.get("otp") or "").strip()
+    if not code:
+        return jsonify({"success": False, "message": "Enter the 6-digit verification code sent to your Gmail."}), 400
+
+    if not db.verify_and_consume_email_code(parsed["email"], code):
+        return jsonify({"success": False, "message": "Invalid or expired verification code. Request a new code."}), 400
+
+    user = db.create_platform_user(
+        username=parsed["username"],
+        email=parsed["email"],
+        password_hash=generate_password_hash(parsed["password"]),
+        plain_password=parsed["password"],
+        role="free_user",
+        credits=50,
+        plan="Free",
+        display_name=parsed["full_name"],
+        seller_api_enabled=0,
+    )
+    _sync_db_async()
+
+    session.clear()
+    session["user_id"] = user["id"]
+    session["username"] = user["username"]
+    session["role"] = user["role"]
+    session["display_name"] = user.get("display_name") or user["username"]
+    session["ap_user"] = user["username"]
+    session["ap_role"] = user["role"]
+
     return jsonify({
-        "success": False,
-        "message": "Public registration is disabled. This is a private authentication system."
-    }), 403
+        "success": True,
+        "message": "Gmail verified! Free Tier account created.",
+        "redirect": "/dashboard",
+        "user": {
+            "id": user["id"],
+            "username": user["username"],
+            "display_name": user.get("display_name") or user["username"],
+            "email": user.get("email") or "",
+            "role": user["role"],
+            "plan": user.get("plan", "Free"),
+            "owner_id": user.get("owner_id", ""),
+        },
+    }), 201
 
 
 @auth_bp.route("/api/auth/logout", methods=["POST", "GET"])
