@@ -47,6 +47,7 @@ def dashboard_page(subpath=""):
         session.clear()
         return redirect(url_for("pages.login_page"))
 
+    sub_info = db.evaluate_user_subscription(user["id"], auto_pause=True)
     is_team = bool(session.get("is_team_member"))
     user_dict = {
         "id": user["id"],
@@ -55,12 +56,13 @@ def dashboard_page(subpath=""):
         "email": user.get("email") or "",
         "role": "team_member" if is_team else user["role"],
         "credits": user["credits"],
-        "plan": "Team Access" if is_team else user.get("plan", "Free"),
+        "plan": "Team Access" if is_team else sub_info["plan"],
         "owner_id": user.get("owner_id", ""),
         "is_team_member": is_team,
         "is_impersonating": bool(session.get("is_impersonating")),
         "assigned_app_id": session.get("assigned_app_id") if is_team else None,
         "permissions": session.get("permissions", "") if is_team else "all",
+        "subscription": sub_info,
     }
     if is_team:
         assigned_app = db.get_application(session.get("assigned_app_id"))

@@ -84,6 +84,7 @@ def auth_platform_me():
     user = _platform_user()
     if not user:
         return jsonify({"success": False, "message": "Not logged in"}), 401
+    sub_info = db.evaluate_user_subscription(user["id"], auto_pause=True)
     return jsonify({
         "success": True,
         "user": {
@@ -92,11 +93,12 @@ def auth_platform_me():
             "display_name": user.get("display_name") or user["username"],
             "role": user["role"],
             "credits": user.get("credits", 0),
-            "plan": user.get("plan", "Free"),
+            "plan": sub_info["plan"],
             "owner_id": user.get("owner_id", ""),
             "is_team_member": bool(user.get("is_team_member")),
             "assigned_app_id": user.get("assigned_app_id"),
             "permissions": user.get("permissions", ""),
+            "subscription": sub_info,
         }
     })
 
@@ -109,6 +111,8 @@ def list_platform_users():
     if _platform_role() != "superadmin":
         return jsonify({"success": False, "message": "Superadmin only"}), 403
     users = db.list_platform_users(_platform_role())
+    for u in users:
+        u["subscription"] = db.evaluate_user_subscription(u, auto_pause=True)
     return jsonify({"success": True, "data": users, "platform_users": users})
 
 
@@ -128,17 +132,41 @@ def create_platform_user():
     pw_hash = generate_password_hash(password)
     try:
         assigned_app_ids = (body.get("assigned_app_ids") or "all").strip()
+        plan = (body.get("plan") or "Free").strip()
+        plan_days = int(body.get("plan_days") or 0)
+        plan_expires_at = db.add_days(plan_days) if plan_days > 0 else (body.get("plan_expires_at") or "").strip()
+
+        raw_seller_enabled = body.get("seller_api_enabled")
+        if raw_seller_enabled is None:
+            seller_api_enabled = 1 if db._plan_key(plan) in ("premium", "seller") else 0
+        else:
+            seller_api_enabled = 1 if str(raw_seller_enabled).lower() in ("1", "true", "yes", "on") else 0
+
+        seller_api_days = int(body.get("seller_api_days") or 0)
+        if seller_api_enabled:
+            if seller_api_days > 0:
+                seller_api_expires_at = db.add_days(seller_api_days)
+            else:
+                seller_api_expires_at = (body.get("seller_api_expires_at") or plan_expires_at).strip()
+        else:
+            seller_api_expires_at = ""
+
+        role_val = (body.get("role") or ("free_user" if db._plan_key(plan) == "free" else "admin")).strip()
         user = db.create_platform_user(
             username=username,
             email=(body.get("email") or None),
             password_hash=pw_hash,
             plain_password=password,
-            role=(body.get("role") or "free_user"),
+            role=role_val,
             credits=int(body.get("credits") if body.get("credits") is not None else 500),
-            plan=(body.get("plan") or "Enterprise"),
+            plan=plan,
             display_name=(body.get("display_name") or username),
             assigned_app_ids=assigned_app_ids,
+            plan_expires_at=plan_expires_at,
+            seller_api_enabled=seller_api_enabled,
+            seller_api_expires_at=seller_api_expires_at,
         )
+        user["subscription"] = db.evaluate_user_subscription(user, auto_pause=False)
         try:
             from services import mongo_persistence
             mongo_persistence.trigger_sync_async()
@@ -171,6 +199,18 @@ def update_platform_user(uid):
         kwargs["display_name"] = body["display_name"]
     if "assigned_app_ids" in body:
         kwargs["assigned_app_ids"] = str(body["assigned_app_ids"] or "all").strip()
+    if "plan_days" in body and body["plan_days"] not in (None, ""):
+        pd = int(body["plan_days"])
+        kwargs["plan_expires_at"] = db.add_days(pd) if pd > 0 else ""
+    elif "plan_expires_at" in body:
+        kwargs["plan_expires_at"] = (body["plan_expires_at"] or "").strip()
+    if "seller_api_enabled" in body and body["seller_api_enabled"] is not None:
+        kwargs["seller_api_enabled"] = 1 if str(body["seller_api_enabled"]).lower() in ("1", "true", "yes", "on") else 0
+    if "seller_api_days" in body and body["seller_api_days"] not in (None, ""):
+        sd = int(body["seller_api_days"])
+        kwargs["seller_api_expires_at"] = db.add_days(sd) if sd > 0 else ""
+    elif "seller_api_expires_at" in body:
+        kwargs["seller_api_expires_at"] = (body["seller_api_expires_at"] or "").strip()
     if body.get("password"):
         from werkzeug.security import generate_password_hash
         kwargs["password_hash"] = generate_password_hash(body["password"])
@@ -185,6 +225,13 @@ def update_platform_user(uid):
         kwargs["plan"] = "Enterprise Superadmin"
 
     db.update_platform_user(uid, **kwargs)
+    # If plan was renewed/extended to non-expired state, auto-unpause owned apps
+    sub_after = db.evaluate_user_subscription(uid, auto_pause=False)
+    if not sub_after.get("is_expired") and ("plan_days" in body or "plan_expires_at" in body or "plan" in body):
+        with db.get_conn() as conn:
+            conn.execute("UPDATE applications SET paused=0 WHERE owner_user_id=?", (uid,))
+        db.notify_db_write()
+
     try:
         from services import mongo_persistence
         mongo_persistence.trigger_sync_async()
@@ -193,6 +240,7 @@ def update_platform_user(uid):
     u = db.get_platform_user_by_id(uid)
     if not u:
         return jsonify({"success": False, "message": "User not found"}), 404
+    u["subscription"] = db.evaluate_user_subscription(u, auto_pause=True)
     return jsonify({"success": True, "data": u})
 
 
@@ -340,9 +388,14 @@ def create_application():
     if not name:
         return jsonify({"success": False, "message": "name required"}), 400
 
-    pu = db.get_platform_user_by_id(owner_id)
-    if pu and pu["credits"] < 10 and role != "superadmin":
-        return jsonify({"success": False, "message": "Insufficient credits. Creating an app costs 10 credits."}), 402
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if sub.get("is_expired"):
+        return jsonify({"success": False, "message": "Your subscription has expired. All apps are paused — open a Buy Plan ticket to renew."}), 403
+    if sub.get("max_apps", -1) != -1 and sub.get("apps_used", 0) >= sub["max_apps"]:
+        return jsonify({
+            "success": False,
+            "message": f"Plan limit reached: {sub['plan']} supports up to {sub['max_apps']} application(s). Upgrade your plan to create more."
+        }), 403
 
     app_row = db.create_application(
         owner_user_id=owner_id,
@@ -350,8 +403,6 @@ def create_application():
         description=(body.get("description") or "").strip(),
         version=(body.get("version") or "1.0.0").strip(),
     )
-    if pu and role != "superadmin":
-        db.update_credits(owner_id, pu["credits"] - 10)
 
     try:
         from services import mongo_persistence
@@ -393,6 +444,13 @@ def update_application_settings_endpoint(app_id):
         kwargs["version"] = (body["version"] or "1.0.0").strip()
     if "download_link" in body:
         kwargs["download_link"] = (body["download_link"] or "").strip()
+    if "paused" in body:
+        want_paused = 1 if body["paused"] in (1, True, "1", "true", "True") else 0
+        if want_paused == 0 and role != "superadmin":
+            sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+            if sub.get("is_expired"):
+                return jsonify({"success": False, "message": "Subscription expired — cannot unpause application until you renew your plan."}), 403
+        kwargs["paused"] = want_paused
 
     if not kwargs:
         return jsonify({"success": False, "message": "No fields to update"}), 400
@@ -430,8 +488,17 @@ def get_app_api_key(app_id):
         return jsonify({"success": False, "message": "Application not found"}), 404
     if not db.user_has_app_access(owner_id, role, app_id):
         return jsonify({"success": False, "message": "Access denied"}), 403
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if sub.get("is_expired") or not sub.get("seller_api_active"):
+        return jsonify({
+            "success": True,
+            "seller_api_locked": True,
+            "api_key": "",
+            "data": None,
+            "message": "Seller API is locked on your current plan. Purchase Premium or Seller plan to unlock Seller API."
+        })
     key_info = db.get_or_create_app_api_key(owner_id, app_id)
-    return jsonify({"success": True, "api_key": key_info["key_value"], "data": key_info})
+    return jsonify({"success": True, "seller_api_locked": False, "api_key": key_info["key_value"], "data": key_info})
 
 
 @platform_bp.route("/applications/<int:app_id>/apikey/regenerate", methods=["POST"])
@@ -444,6 +511,13 @@ def regenerate_app_api_key_endpoint(app_id):
         return jsonify({"success": False, "message": "Application not found"}), 404
     if not db.user_has_app_access(owner_id, role, app_id):
         return jsonify({"success": False, "message": "Access denied"}), 403
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if sub.get("is_expired") or not sub.get("seller_api_active"):
+        return jsonify({
+            "success": False,
+            "seller_api_locked": True,
+            "message": "Seller API access requires an active Premium or Seller plan."
+        }), 403
     key_info = db.regenerate_app_api_key(owner_id, app_id)
     return jsonify({"success": True, "api_key": key_info["key_value"], "data": key_info})
 
@@ -479,16 +553,19 @@ def create_credential():
     if not db.user_has_app_access(owner_id, role, int(app_id)):
         return jsonify({"success": False, "message": "Access denied to this application"}), 403
 
-    pu = db.get_platform_user_by_id(owner_id)
-    if pu and pu["credits"] < 1 and role != "superadmin":
-        return jsonify({"success": False, "message": "Insufficient credits. Creating a user costs 1 credit."}), 402
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if sub.get("is_expired"):
+        return jsonify({"success": False, "message": "Subscription expired — renew your plan to create users."}), 403
+    if sub.get("max_users", -1) != -1 and sub.get("users_used", 0) >= sub["max_users"]:
+        return jsonify({
+            "success": False,
+            "message": f"Plan limit reached: {sub['plan']} supports up to {sub['max_users']} users. Upgrade to Premium/Seller for unlimited users."
+        }), 403
 
     cred_id = db.create_auth_credential(
         owner_user_id=owner_id, application_id=int(app_id),
         username=username, password=password, days=days, hwid=hwid, notes=notes,
     )
-    if pu and role != "superadmin":
-        db.update_credits(owner_id, pu["credits"] - 1)
 
     return jsonify({"success": True, "id": cred_id})
 
@@ -653,6 +730,16 @@ def create_key():
         return jsonify({"success": False, "message": "Access denied to this application"}), 403
     days = int(body.get("days") or 30)
     count = min(int(body.get("count") or 1), 100)
+
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if sub.get("is_expired"):
+        return jsonify({"success": False, "message": "Subscription expired — renew your plan to generate license keys."}), 403
+    if sub.get("max_keys", -1) != -1 and (sub.get("keys_used", 0) + count) > sub["max_keys"]:
+        rem = max(0, sub["max_keys"] - sub.get("keys_used", 0))
+        return jsonify({
+            "success": False,
+            "message": f"Plan limit reached: {sub['plan']} allows {sub['max_keys']} license keys ({rem} remaining). Upgrade for unlimited keys."
+        }), 403
     key_type = (body.get("key_type") or "standard").strip()
     assigned_to = (body.get("assigned_to") or "").strip()
     notes = (body.get("notes") or "").strip()
@@ -940,14 +1027,31 @@ def download_single_sdk_file(app_ident, lang, filename):
 @api_login_required
 def list_api_keys():
     owner_id = _platform_user_id()
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if sub.get("is_expired") or not sub.get("seller_api_active"):
+        return jsonify({
+            "success": True,
+            "seller_api_locked": True,
+            "data": [],
+            "api_keys": [],
+            "subscription": sub,
+            "message": "Seller API requires an active Premium or Seller plan."
+        })
     keys = db.list_developer_api_keys(owner_id)
-    return jsonify({"success": True, "data": keys, "api_keys": keys})
+    return jsonify({"success": True, "seller_api_locked": False, "data": keys, "api_keys": keys, "subscription": sub})
 
 
 @platform_bp.route("/apikeys", methods=["POST"])
 @api_login_required
 def create_api_key():
     owner_id = _platform_user_id()
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if sub.get("is_expired") or not sub.get("seller_api_active"):
+        return jsonify({
+            "success": False,
+            "seller_api_locked": True,
+            "message": "Seller API access requires an active Premium or Seller plan. Open a Buy Plan ticket to unlock."
+        }), 403
     body = request.json or {}
     app_id = body.get("application_id")
     name = (body.get("name") or "Website Integration").strip()
@@ -1198,3 +1302,187 @@ def delete_global_team_member(member_id):
 
     db.delete_team_member(member_id)
     return jsonify({"success": True, "message": "Team member deleted"})
+
+
+# ── Subscription Plans & Billing / Ticket Chat System ────────────────────────
+
+@platform_bp.route("/plans", methods=["GET"])
+@api_login_required
+def get_plans_and_subscription():
+    owner_id = _platform_user_id()
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    return jsonify({
+        "success": True,
+        "plans": list(db.PLAN_CATALOG.values()),
+        "subscription": sub,
+    })
+
+
+@platform_bp.route("/tickets", methods=["GET"])
+@api_login_required
+def list_support_tickets():
+    owner_id = _platform_user_id()
+    role = _platform_role()
+    tickets = db.list_tickets(owner_id, role)
+    open_count = sum(1 for t in tickets if t.get("status") == "open")
+    return jsonify({"success": True, "data": tickets, "open_count": open_count})
+
+
+@platform_bp.route("/tickets", methods=["POST"])
+@api_login_required
+def create_support_ticket():
+    user = _platform_user()
+    if not user:
+        return jsonify({"success": False, "message": "Authentication required"}), 401
+    body = request.json or {}
+    ticket_type = (body.get("ticket_type") or "purchase").strip().lower()
+    requested_plan = (body.get("requested_plan") or "").strip()
+    requested_days = int(body.get("requested_days") or 30)
+    payment_method = (body.get("payment_method") or "").strip()
+    payment_reference = (body.get("payment_reference") or "").strip()
+    subject = (body.get("subject") or "").strip()
+    message = (body.get("message") or "").strip()
+
+    if not subject:
+        if requested_plan:
+            dur_lbl = "Lifetime" if requested_days <= 0 else f"{requested_days} Days"
+            subject = f"Purchase Request: {requested_plan} ({dur_lbl})"
+        else:
+            subject = "Support / Plan Inquiry"
+
+    if not message:
+        parts = [f"Plan: {requested_plan or 'N/A'}"]
+        parts.append(f"Duration: {'Lifetime' if requested_days <= 0 else str(requested_days) + ' Days'}")
+        if payment_method:
+            parts.append(f"Payment Method: {payment_method}")
+        if payment_reference:
+            parts.append(f"Payment Ref / Txn ID: {payment_reference}")
+        message = " | ".join(parts)
+
+    t = db.create_ticket(
+        user_id=user["id"],
+        username=user["username"],
+        subject=subject,
+        message=message,
+        ticket_type=ticket_type,
+        requested_plan=requested_plan,
+        requested_days=requested_days,
+        payment_method=payment_method,
+        payment_reference=payment_reference,
+    )
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    return jsonify({"success": True, "data": t, "message": f"Ticket {t['ticket_number']} created!"}), 201
+
+
+@platform_bp.route("/tickets/<int:ticket_id>", methods=["GET"])
+@api_login_required
+def get_support_ticket_detail(ticket_id):
+    owner_id = _platform_user_id()
+    role = _platform_role()
+    t = db.get_ticket(ticket_id)
+    if not t:
+        return jsonify({"success": False, "message": "Ticket not found"}), 404
+    if role != "superadmin" and int(t["user_id"]) != int(owner_id):
+        return jsonify({"success": False, "message": "Access denied"}), 403
+    return jsonify({"success": True, "data": t})
+
+
+@platform_bp.route("/tickets/<int:ticket_id>/messages", methods=["POST"])
+@api_login_required
+def post_ticket_message(ticket_id):
+    user = _platform_user()
+    role = _platform_role()
+    t = db.get_ticket(ticket_id)
+    if not t:
+        return jsonify({"success": False, "message": "Ticket not found"}), 404
+    if role != "superadmin" and int(t["user_id"]) != int(user["id"]):
+        return jsonify({"success": False, "message": "Access denied"}), 403
+    if t.get("status") == "closed" and role != "superadmin":
+        return jsonify({"success": False, "message": "This ticket is closed."}), 400
+
+    body = request.json or {}
+    text = (body.get("message") or "").strip()
+    if not text:
+        return jsonify({"success": False, "message": "Message cannot be empty"}), 400
+
+    msg = db.add_ticket_message(
+        ticket_id,
+        sender_user_id=user["id"],
+        sender_username=user.get("display_name") or user["username"],
+        sender_role="superadmin" if role == "superadmin" else "user",
+        message=text,
+    )
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    return jsonify({"success": True, "data": msg})
+
+
+@platform_bp.route("/tickets/<int:ticket_id>/approve", methods=["POST"])
+@api_login_required
+def approve_ticket_plan(ticket_id):
+    if _platform_role() != "superadmin":
+        return jsonify({"success": False, "message": "Superadmin only"}), 403
+    admin = _platform_user()
+    t = db.get_ticket(ticket_id)
+    if not t:
+        return jsonify({"success": False, "message": "Ticket not found"}), 404
+
+    body = request.json or {}
+    plan = (body.get("plan") or t.get("requested_plan") or "Premium").strip()
+    plan_days = int(body.get("plan_days") if body.get("plan_days") is not None else (t.get("requested_days") or 30))
+    seller_api_enabled = body.get("seller_api_enabled")
+    if seller_api_enabled is None:
+        seller_api_enabled = db._plan_key(plan) in ("premium", "seller")
+    else:
+        seller_api_enabled = str(seller_api_enabled).lower() in ("1", "true", "yes", "on")
+    seller_api_days = int(body.get("seller_api_days") if body.get("seller_api_days") not in (None, "") else plan_days)
+
+    sub = db.activate_user_plan(
+        int(t["user_id"]),
+        plan=plan,
+        plan_days=plan_days,
+        seller_api_enabled=seller_api_enabled,
+        seller_api_days=seller_api_days,
+    )
+    db.update_ticket_status(ticket_id, "approved")
+    dur_lbl = "Lifetime" if plan_days <= 0 else f"{plan_days} Days"
+    s_lbl = "Enabled" if seller_api_enabled else "Disabled"
+    db.add_ticket_message(
+        ticket_id,
+        sender_user_id=admin["id"],
+        sender_username="ELITE SYSTEM",
+        sender_role="system",
+        message=f"Plan Approved & Activated: {sub['plan']} ({dur_lbl}) | Seller API: {s_lbl}. All apps have been unpaused.",
+    )
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    return jsonify({"success": True, "subscription": sub, "ticket": db.get_ticket(ticket_id), "message": "Plan activated and ticket approved!"})
+
+
+@platform_bp.route("/tickets/<int:ticket_id>/status", methods=["POST", "PUT"])
+@api_login_required
+def set_ticket_status(ticket_id):
+    user = _platform_user()
+    role = _platform_role()
+    t = db.get_ticket(ticket_id)
+    if not t:
+        return jsonify({"success": False, "message": "Ticket not found"}), 404
+    if role != "superadmin" and int(t["user_id"]) != int(user["id"]):
+        return jsonify({"success": False, "message": "Access denied"}), 403
+    body = request.json or {}
+    status = (body.get("status") or "").strip().lower()
+    if role != "superadmin" and status != "closed":
+        return jsonify({"success": False, "message": "Only Superadmin can reopen or approve tickets"}), 403
+    if not db.update_ticket_status(ticket_id, status):
+        return jsonify({"success": False, "message": "Invalid status"}), 400
+    return jsonify({"success": True, "ticket": db.get_ticket(ticket_id)})

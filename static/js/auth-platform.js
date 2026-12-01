@@ -236,7 +236,8 @@ const AP_PAGES = {
   'create-account': { title: 'Create Account & Sub-Users', bc: 'Create Account' },
   'platform-users': { title: 'Create Account & Sub-Users',  bc: 'Create Account' },
   settings:         { title: 'Account Settings', bc: 'Settings' },
-  team:             { title: 'Team Access',     bc: 'Team Access' }
+  team:             { title: 'Team Access',     bc: 'Team Access' },
+  tickets:          { title: 'Plans & Tickets', bc: 'Plans & Tickets' }
 };
 let apCurrentPage = 'dashboard';
 
@@ -246,6 +247,7 @@ function apNav(page, el) {
     el.classList.add('active');
   }
   apCurrentPage = page;
+  window.apCurrentPage = page;
   sessionStorage.setItem('ap-current-view', 'page');
   sessionStorage.setItem('ap-current-page', page);
   sessionStorage.removeItem('ap-active-app-id');
@@ -288,6 +290,7 @@ async function apRenderPage(page) {
       case 'platform-users': await apPlatformUsers(); break;
       case 'settings':       apSettings(); break;
       case 'team':           await apTeam(); break;
+      case 'tickets':        await apTicketsPage(); break;
       default: c.innerHTML = `<div class="ap-empty">Page not found</div>`;
     }
   } catch (err) {
@@ -2773,6 +2776,23 @@ async function apRenderAppDocs(app) {
   target.innerHTML = `<div class="ap-loading"><div class="ap-spinner"></div></div>`;
 
   const keyRes = await apFetch(`/applications/${app.id}/apikey`);
+  if (keyRes?.seller_api_locked) {
+    target.innerHTML = `
+      <div class="ap-card" style="padding:36px 28px; text-align:center; border:1px solid rgba(239,35,60,0.45); max-width:620px; margin:16px auto;">
+        <div style="width:56px; height:56px; margin:0 auto 14px; border-radius:14px; background:rgba(239,35,60,0.16); border:1px solid rgba(239,35,60,0.4); display:flex; align-items:center; justify-content:center; color:#ff4d6d;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="26" height="26"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        </div>
+        <h3 style="font-size:20px; font-weight:800; color:#fff; margin-bottom:8px;">Seller API Locked</h3>
+        <p style="font-size:13.5px; color:var(--ap-muted); line-height:1.6; margin-bottom:20px;">
+          ${apEsc(keyRes.message || 'Seller API access requires an active Premium or Seller subscription plan.')}
+        </p>
+        <button type="button" class="ap-btn ap-btn-primary" onclick="apNav('tickets', document.getElementById('ap-nav-tickets'))">
+          Buy / Upgrade Plan to Unlock Seller API →
+        </button>
+      </div>
+    `;
+    return;
+  }
   const apiKey = keyRes?.api_key || 'elite_' + (app.secret || 'key_unavailable');
   const baseUrl = window.location.origin;
   const apiEndpoint = `${baseUrl}/api/v1`;
@@ -5125,7 +5145,14 @@ async function apPlatformUsers() {
                 <td>
                   <div style="display:flex; flex-direction:column; gap:4px; align-items:flex-start;">
                     ${planBadge(u.plan || 'Free')}
-                    ${roleBadge(u.role)}
+                    ${u.subscription?.is_expired
+                      ? `<span class="ap-badge ap-badge-red" style="font-size:10px;">EXPIRED · APPS PAUSED</span>`
+                      : (u.subscription?.plan_expires_at
+                          ? `<span style="font-size:10.5px;color:#4ade80;font-weight:600;">${u.subscription.days_remaining}d left (${apEsc(u.subscription.plan_expires_at.slice(0,10))})</span>`
+                          : `<span style="font-size:10.5px;color:var(--ap-muted);">${isRoot ? 'Lifetime Root' : (u.subscription?.plan_key === 'free' ? 'Free Trial (1 App/10u)' : 'Lifetime')}</span>`)}
+                    <span class="ap-badge ${u.subscription?.seller_api_active ? 'ap-badge-green' : 'ap-badge-gray'}" style="font-size:10px;">
+                      Seller API: ${u.subscription?.seller_api_active ? 'ACTIVE' : 'LOCKED'}
+                    </span>
                   </div>
                 </td>
                 <td>
@@ -5156,7 +5183,7 @@ async function apPlatformUsers() {
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg>
                         Login as User
                       </button>
-                      <button class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apOpenPUModal(${u.id},'${apAttr(u.username)}','${apAttr(u.email||'')}','${apAttr(u.role)}','${apAttr(u.plan||'Free')}',${u.credits},'${apAttr(u.display_name||'')}','${apAttr(u.assigned_app_ids||'all')}')">Edit</button>
+                      <button class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apOpenPUModal(${u.id},'${apAttr(u.username)}','${apAttr(u.email||'')}','${apAttr(u.role)}','${apAttr(u.plan||'Free')}',${u.credits},'${apAttr(u.display_name||'')}','${apAttr(u.assigned_app_ids||'all')}',${u.subscription?.days_remaining || 0},${u.subscription?.seller_api_enabled ? 1 : 0},${u.subscription?.seller_api_days_remaining || 0})">Edit</button>
                       <button class="ap-btn ap-btn-danger ap-btn-sm" onclick="apDelPU(${u.id}, '${apAttr(u.username)}')">Delete</button>
                     `}
                   </div>
@@ -5276,19 +5303,32 @@ function apEnsurePUModal() {
       </div>
       <div class="ap-form-row">
         <div class="ap-field">
-          <label>Plan</label>
-          <select id="ap-pu-plan" style="width:100%;background:var(--ap-bg3);border:1px solid var(--ap-border);border-radius:8px;padding:10px 13px;color:var(--ap-text)">
-            <option value="Enterprise" selected>Enterprise (Unlimited)</option>
-            <option value="Business">Business</option>
-            <option value="Basic">Basic</option>
-            <option value="Free">Free</option>
+          <label>Subscription Plan</label>
+          <select id="ap-pu-plan" class="ap-select" onchange="const s=document.getElementById('ap-pu-seller-api'); if(s) s.checked=(this.value!=='Free');">
+            <option value="Free">Free Trial (1 App, 10 Users, 10 Keys, No Seller API)</option>
+            <option value="Premium" selected>Premium (10 Apps, Unlimited Users/Keys, Seller API)</option>
+            <option value="Seller">Seller / Manager (Unlimited Apps/Users/Keys + Full Seller API)</option>
           </select>
         </div>
         <div class="ap-field">
-          <label>Initial Credits</label>
-          <input id="ap-pu-credits" type="number" value="9999" min="0"/>
+          <label>Plan Duration (Days, 0 = Lifetime)</label>
+          <input id="ap-pu-plan-days" type="number" value="30" min="0" placeholder="30"/>
         </div>
       </div>
+      <div class="ap-form-row">
+        <div class="ap-field">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:6px;">
+            <input type="checkbox" id="ap-pu-seller-api" checked style="accent-color:#ef233c;width:15px;height:15px;"/>
+            <span>Enable Seller API Access</span>
+          </label>
+          <p class="ap-hint">Uncheck to restrict Seller API (/api/v1).</p>
+        </div>
+        <div class="ap-field">
+          <label>Seller API Duration (Days, 0 = Match Plan)</label>
+          <input id="ap-pu-seller-days" type="number" value="30" min="0" placeholder="30"/>
+        </div>
+      </div>
+      <input type="hidden" id="ap-pu-credits" value="9999"/>
       <div class="ap-field" style="margin-top:14px; margin-bottom:14px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
           <label style="font-weight:700; font-size:12.5px; color:#f1f5f9; margin:0;">Application Access (Tick to Assign)</label>
@@ -5317,16 +5357,23 @@ function apSelectAllPUApps(check) {
   });
 }
 
-async function apOpenPUModal(id, user, email, role, plan, credits, display_name, assigned_app_ids) {
+async function apOpenPUModal(id, user, email, role, plan, credits, display_name, assigned_app_ids, plan_days, seller_api_enabled, seller_api_days) {
   apEnsurePUModal();
-  document.getElementById('ap-pu-ttl').innerHTML = id ? 'Edit Account' : 'Create Account';
+  document.getElementById('ap-pu-ttl').innerHTML = id ? 'Edit Account &amp; Subscription' : 'Create Account';
   document.getElementById('ap-pu-id').value = id || '';
   document.getElementById('ap-pu-user').value = user || '';
   document.getElementById('ap-pu-pass').value = '';
   document.getElementById('ap-pu-email').value = email || '';
   document.getElementById('ap-pu-display').value = display_name || '';
   if (role) document.getElementById('ap-pu-role').value = role;
-  if (plan) document.getElementById('ap-pu-plan').value = plan;
+  const normPlan = /seller|manager|enterprise/i.test(plan || '') ? 'Seller' : (/premium|pro|dev/i.test(plan || '') ? 'Premium' : (plan ? 'Free' : 'Premium'));
+  document.getElementById('ap-pu-plan').value = normPlan;
+  const pdEl = document.getElementById('ap-pu-plan-days');
+  if (pdEl) pdEl.value = (plan_days !== undefined && plan_days !== null) ? plan_days : (normPlan === 'Free' ? 0 : 30);
+  const saEl = document.getElementById('ap-pu-seller-api');
+  if (saEl) saEl.checked = (seller_api_enabled !== undefined) ? Boolean(seller_api_enabled) : (normPlan !== 'Free');
+  const sdEl = document.getElementById('ap-pu-seller-days');
+  if (sdEl) sdEl.value = (seller_api_days !== undefined && seller_api_days !== null) ? seller_api_days : (normPlan === 'Free' ? 0 : 30);
   document.getElementById('ap-pu-credits').value = credits !== undefined ? credits : 9999;
   
   const hint = document.getElementById('ap-pu-pass-hint');
@@ -5377,7 +5424,10 @@ async function apSubmitPU() {
   const email = document.getElementById('ap-pu-email').value.trim() || null;
   const display_name = document.getElementById('ap-pu-display').value.trim();
   const role = document.getElementById('ap-pu-role').value || 'free_user';
-  const plan = document.getElementById('ap-pu-plan').value || 'Enterprise';
+  const plan = document.getElementById('ap-pu-plan').value || 'Premium';
+  const plan_days = parseInt(document.getElementById('ap-pu-plan-days')?.value || '0', 10);
+  const seller_api_enabled = Boolean(document.getElementById('ap-pu-seller-api')?.checked);
+  const seller_api_days = parseInt(document.getElementById('ap-pu-seller-days')?.value || '0', 10);
   const credits = parseInt(document.getElementById('ap-pu-credits').value) || 0;
   
   if (!username) { apToast('Username is required', 'error'); return; }
@@ -5386,7 +5436,7 @@ async function apSubmitPU() {
   const checked = Array.from(document.querySelectorAll('.ap-pu-app-cb:checked')).map(cb => cb.value.trim());
   const assigned_app_ids = checked.join(',');
 
-  const body = { username, email, role, plan, credits, display_name, assigned_app_ids };
+  const body = { username, email, role, plan, plan_days, seller_api_enabled, seller_api_days, credits, display_name, assigned_app_ids };
   if (password) body.password = password;
   
   const res = id ? await apFetch(`/platform-users/${id}`, 'PUT', body) : await apFetch('/platform-users', 'POST', body);
@@ -6121,6 +6171,20 @@ async function apApiKeys() {
   c.innerHTML = `<div class="ap-loading"><div class="ap-spinner"></div></div>`;
 
   const res = await apFetch('/apikeys');
+  if (res?.seller_api_locked) {
+    c.innerHTML = `
+      <div class="ap-card" style="padding:40px 28px; text-align:center; border:1px solid rgba(239,35,60,0.45); max-width:600px; margin:32px auto;">
+        <h2 style="font-size:22px; font-weight:800; color:#fff; margin-bottom:8px;">Seller API Access Locked</h2>
+        <p style="font-size:13.5px; color:var(--ap-muted); line-height:1.6; margin-bottom:22px;">
+          ${apEsc(res.message || 'Seller API requires an active Premium or Seller subscription plan.')}
+        </p>
+        <button type="button" class="ap-btn ap-btn-primary" onclick="apNav('tickets', document.getElementById('ap-nav-tickets'))">
+          Buy / Upgrade Plan (Open Ticket) →
+        </button>
+      </div>
+    `;
+    return;
+  }
   const keys = res.api_keys || res.data || [];
   const ownerId = AP_USER?.owner_id || 'YOUR_OWNER_ID';
 

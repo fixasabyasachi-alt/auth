@@ -319,6 +319,13 @@ def create_app():
         if not typ:
             return "KeyAuth_Invalid"
 
+        # Enforce owner subscription expiry & application pause state
+        owner_sub = db.evaluate_user_subscription(int(app_row["owner_user_id"]), auto_pause=True)
+        if owner_sub.get("is_expired"):
+            return resp(False, message="Application paused: owner subscription has expired. Please renew plan.")
+        if int(app_row.get("paused") or 0):
+            return resp(False, message="Application is currently paused.")
+
         # Verify application secret if set and provided
         app_secret = (app_row.get("secret") or "").strip()
         if secret and app_secret and secret.strip() != app_secret:

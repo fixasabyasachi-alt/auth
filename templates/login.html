@@ -64,7 +64,7 @@
       transform: translateX(-50%);
       width: 750px;
       height: 550px;
-      background: radial-gradient(ellipse at center, rgba(147, 51, 234, 0.22) 0%, rgba(124, 58, 237, 0.08) 45%, transparent 70%);
+      background: radial-gradient(ellipse at center, rgba(239, 35, 60, 0.22) 0%, rgba(185, 16, 44, 0.08) 45%, transparent 70%);
       filter: blur(40px);
     }
 
@@ -75,7 +75,7 @@
       transform: translateX(-50%);
       width: 600px;
       height: 400px;
-      background: radial-gradient(circle, rgba(168, 85, 247, 0.12) 0%, transparent 70%);
+      background: radial-gradient(circle, rgba(255, 77, 109, 0.12) 0%, transparent 70%);
       filter: blur(50px);
     }
 
@@ -83,8 +83,8 @@
       position: absolute;
       inset: 0;
       background-image:
-        linear-gradient(rgba(168, 85, 247, 0.06) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(168, 85, 247, 0.06) 1px, transparent 1px);
+        linear-gradient(rgba(255, 77, 109, 0.06) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 77, 109, 0.06) 1px, transparent 1px);
       background-size: 50px 50px;
       mask-image: radial-gradient(ellipse at center, black 40%, transparent 80%);
       -webkit-mask-image: radial-gradient(ellipse at center, black 40%, transparent 80%);
@@ -118,7 +118,7 @@
       border: 1px solid var(--card-border);
       border-radius: 20px;
       padding: 38px 32px 30px;
-      box-shadow: 0 16px 45px rgba(0, 0, 0, 0.65), 0 0 40px rgba(147, 51, 234, 0.12);
+      box-shadow: 0 16px 45px rgba(0, 0, 0, 0.65), 0 0 40px rgba(239, 35, 60, 0.12);
       position: relative;
     }
 
@@ -129,7 +129,7 @@
       left: 15%;
       right: 15%;
       height: 1px;
-      background: linear-gradient(90deg, transparent, rgba(168, 85, 247, 0.65), transparent);
+      background: linear-gradient(90deg, transparent, rgba(255, 77, 109, 0.65), transparent);
     }
 
     /* Header & Branding */
@@ -145,7 +145,7 @@
       width: 54px;
       height: 54px;
       border-radius: 14px;
-      background: linear-gradient(135deg, #7c3aed, #9333ea 50%, #c026d3);
+      background: linear-gradient(135deg, #b9102c, #ef233c 50%, #990d22);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -175,12 +175,12 @@
       gap: 5px;
       margin-top: 8px;
       padding: 3px 10px;
-      background: rgba(147, 51, 234, 0.15);
-      border: 1px solid rgba(168, 85, 247, 0.35);
+      background: rgba(239, 35, 60, 0.15);
+      border: 1px solid rgba(255, 77, 109, 0.35);
       border-radius: 20px;
       font-size: 10.5px;
       font-weight: 600;
-      color: #d8b4fe;
+      color: #fecdd3;
       letter-spacing: 0.6px;
       text-transform: uppercase;
     }
@@ -188,9 +188,9 @@
     .private-badge-dot {
       width: 6px;
       height: 6px;
-      background: #a855f7;
+      background: #ff3b5c;
       border-radius: 50%;
-      box-shadow: 0 0 8px #a855f7;
+      box-shadow: 0 0 8px #ff3b5c;
       animation: pulse 2s infinite ease-in-out;
     }
 
@@ -284,7 +284,7 @@
       outline: none;
       border-color: var(--card-border-focus);
       background: rgba(24, 23, 38, 0.95);
-      box-shadow: 0 0 0 3px rgba(147, 51, 234, 0.15), 0 0 16px rgba(147, 51, 234, 0.2);
+      box-shadow: 0 0 0 3px rgba(239, 35, 60, 0.15), 0 0 16px rgba(239, 35, 60, 0.2);
     }
 
     .form-input:focus + .input-icon,
@@ -316,7 +316,7 @@
     .btn-submit {
       width: 100%;
       margin-top: 10px;
-      background: linear-gradient(135deg, #9333ea 0%, #7c3aed 100%);
+      background: linear-gradient(135deg, #ef233c 0%, #b9102c 100%);
       color: #ffffff;
       font-family: inherit;
       font-size: 14px;
@@ -330,19 +330,19 @@
       align-items: center;
       justify-content: center;
       gap: 10px;
-      box-shadow: 0 4px 18px rgba(147, 51, 234, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+      box-shadow: 0 4px 18px rgba(239, 35, 60, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.2);
       transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
     }
 
     .btn-submit:hover {
-      background: linear-gradient(135deg, #a855f7 0%, #8b5cf6 100%);
-      box-shadow: 0 6px 24px rgba(147, 51, 234, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+      background: linear-gradient(135deg, #ff3b5c 0%, #c8102e 100%);
+      box-shadow: 0 6px 24px rgba(239, 35, 60, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.3);
       transform: translateY(-1.5px);
     }
 
     .btn-submit:active {
       transform: translateY(0);
-      box-shadow: 0 2px 10px rgba(147, 51, 234, 0.3);
+      box-shadow: 0 2px 10px rgba(239, 35, 60, 0.3);
     }
 
     .btn-submit:disabled {

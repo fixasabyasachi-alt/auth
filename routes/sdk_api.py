@@ -53,12 +53,24 @@ def _get_app_from_req(data):
     return app
 
 
+def _check_app_active(app):
+    owner_sub = db.evaluate_user_subscription(int(app["owner_user_id"]), auto_pause=True)
+    if owner_sub.get("is_expired"):
+        return jsonify({"success": False, "authenticated": False, "message": "Application paused: owner subscription expired"}), 403
+    if int(app.get("paused") or 0):
+        return jsonify({"success": False, "authenticated": False, "message": "Application is currently paused"}), 403
+    return None
+
+
 @sdk_bp.route("/user-login", methods=["POST"])
 def sdk_user_login():
     data = request.get_json(silent=True) or request.form.to_dict() or {}
     app = _get_app_from_req(data)
     if not app:
         return jsonify({"success": False, "authenticated": False, "message": "Application not found"}), 404
+    blocked = _check_app_active(app)
+    if blocked:
+        return blocked
 
     secret = (data.get("secret") or "").strip()
     app_secret = (app.get("secret") or "").strip()
@@ -135,6 +147,9 @@ def sdk_authenticate():
     app = _get_app_from_req(data)
     if not app:
         return jsonify({"success": False, "authenticated": False, "message": "Application not found"}), 404
+    blocked = _check_app_active(app)
+    if blocked:
+        return blocked
 
     license_key = (data.get("licenseKey") or data.get("key") or "").strip()
     hwid = (data.get("hwid") or "").strip()
@@ -183,6 +198,9 @@ def sdk_register():
     app = _get_app_from_req(data)
     if not app:
         return jsonify({"success": False, "authenticated": False, "message": "Application not found"}), 404
+    blocked = _check_app_active(app)
+    if blocked:
+        return blocked
 
     username = (data.get("username") or "").strip()
     password = (data.get("password") or data.get("pass") or "").strip()

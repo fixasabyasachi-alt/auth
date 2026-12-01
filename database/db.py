@@ -149,11 +149,15 @@ def init_db() -> None:
         _ensure_column(conn, "platform_users", "oauth_id",       "TEXT DEFAULT ''")
         _ensure_column(conn, "platform_users", "avatar_url",     "TEXT DEFAULT ''")
         _ensure_column(conn, "platform_users", "assigned_app_ids", "TEXT DEFAULT 'all'")
+        _ensure_column(conn, "platform_users", "plan_expires_at", "TEXT DEFAULT ''")
+        _ensure_column(conn, "platform_users", "seller_api_enabled", "INTEGER DEFAULT 0")
+        _ensure_column(conn, "platform_users", "seller_api_expires_at", "TEXT DEFAULT ''")
         _ensure_column(conn, "license_keys", "application_id", "INTEGER DEFAULT 0")
         _ensure_column(conn, "app_team_members", "assigned_app_ids", "TEXT DEFAULT ''")
         _ensure_column(conn, "discord_bot_config", "channel_id", "TEXT DEFAULT ''")
         _ensure_column(conn, "webhooks", "application_id", "INTEGER DEFAULT 0")
         _ensure_column(conn, "applications", "download_link", "TEXT DEFAULT ''")
+        _ensure_column(conn, "applications", "paused", "INTEGER DEFAULT 0")
 
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS app_team_members (
@@ -196,6 +200,32 @@ def init_db() -> None:
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 FOREIGN KEY(owner_user_id) REFERENCES platform_users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS support_tickets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ticket_number TEXT UNIQUE NOT NULL,
+                user_id INTEGER NOT NULL,
+                username TEXT NOT NULL,
+                ticket_type TEXT NOT NULL DEFAULT 'purchase',
+                subject TEXT NOT NULL,
+                requested_plan TEXT DEFAULT '',
+                requested_days INTEGER DEFAULT 30,
+                payment_method TEXT DEFAULT '',
+                payment_reference TEXT DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'open',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(user_id) REFERENCES platform_users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS ticket_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ticket_id INTEGER NOT NULL,
+                sender_user_id INTEGER NOT NULL,
+                sender_username TEXT NOT NULL,
+                sender_role TEXT NOT NULL DEFAULT 'user',
+                message TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(ticket_id) REFERENCES support_tickets(id) ON DELETE CASCADE
             );
         """)
 
@@ -409,16 +439,26 @@ def list_platform_users(viewer_role: str = "superadmin") -> list[dict]:
 def create_platform_user(*, username: str, email: Optional[str], password_hash: str,
                          role: str = "free_user", credits: int = 0, plan: str = "Free",
                          display_name: Optional[str] = None, plain_password: str = "",
-                         assigned_app_ids: str = "all") -> dict:
+                         assigned_app_ids: str = "all", plan_expires_at: str = "",
+                         seller_api_enabled: Optional[int] = None,
+                         seller_api_expires_at: str = "") -> dict:
     oid = gen_owner_id()
+    if seller_api_enabled is None:
+        seller_api_enabled = 1 if (role == "superadmin" or _plan_key(plan) in ("premium", "seller")) else 0
     with get_conn() as conn:
         while conn.execute("SELECT 1 FROM platform_users WHERE owner_id=?", (oid,)).fetchone():
             oid = gen_owner_id()
         dname = (display_name or username).strip()
         cur = conn.execute(
-            """INSERT INTO platform_users(username,email,password_hash,plain_password,role,credits,plan,owner_id,display_name,created_at,assigned_app_ids)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-            (username, email, password_hash, plain_password, role, credits, plan, oid, dname, ts_display(), assigned_app_ids or "all"),
+            """INSERT INTO platform_users(
+                   username,email,password_hash,plain_password,role,credits,plan,owner_id,
+                   display_name,created_at,assigned_app_ids,plan_expires_at,seller_api_enabled,seller_api_expires_at
+               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                username, email, password_hash, plain_password, role, credits, plan, oid,
+                dname, ts_display(), assigned_app_ids or "all",
+                plan_expires_at or "", int(seller_api_enabled), seller_api_expires_at or "",
+            ),
         )
         uid = int(cur.lastrowid)
         row = conn.execute("SELECT * FROM platform_users WHERE id=?", (uid,)).fetchone()
@@ -431,7 +471,10 @@ def update_platform_user(uid: int, *, username: Optional[str] = None, email: Opt
                           password_hash: Optional[str] = None, plain_password: Optional[str] = None,
                           role: Optional[str] = None, plan: Optional[str] = None,
                           credits: Optional[int] = None, display_name: Optional[str] = None,
-                          assigned_app_ids: Optional[str] = None) -> bool:
+                          assigned_app_ids: Optional[str] = None,
+                          plan_expires_at: Optional[str] = None,
+                          seller_api_enabled: Optional[int] = None,
+                          seller_api_expires_at: Optional[str] = None) -> bool:
     sets, vals = [], []
     if username is not None:
         sets.append("username=?"); vals.append(username)
@@ -451,6 +494,12 @@ def update_platform_user(uid: int, *, username: Optional[str] = None, email: Opt
         sets.append("display_name=?"); vals.append(display_name)
     if assigned_app_ids is not None:
         sets.append("assigned_app_ids=?"); vals.append(assigned_app_ids)
+    if plan_expires_at is not None:
+        sets.append("plan_expires_at=?"); vals.append(plan_expires_at)
+    if seller_api_enabled is not None:
+        sets.append("seller_api_enabled=?"); vals.append(int(seller_api_enabled))
+    if seller_api_expires_at is not None:
+        sets.append("seller_api_expires_at=?"); vals.append(seller_api_expires_at)
     if not sets:
         return True
     vals.append(uid)
@@ -589,7 +638,7 @@ def update_application_settings(app_pk: int, owner_user_id: int, role: str, **kw
         with get_conn() as conn:
             if not conn.execute("SELECT id FROM applications WHERE id=? AND owner_user_id=?", (app_pk, owner_user_id)).fetchone():
                 return False
-    allowed = {"version", "description", "name", "download_link"}
+    allowed = {"version", "description", "name", "download_link", "paused"}
     sets, vals = [], []
     for k, v in kwargs.items():
         if k in allowed:
@@ -1124,9 +1173,12 @@ def get_or_create_api_key(owner_user_id: int, application_id: int, language: str
 def is_expired(value: Optional[str]) -> bool:
     if not value:
         return False
-    for fmt in ("%d/%m/%Y", "%d/%m/%Y, %H:%M", "%Y-%m-%dT%H:%M:%SZ"):
+    raw = str(value).strip()
+    if not raw or raw.lower() == "lifetime":
+        return False
+    for fmt in ("%d/%m/%Y", "%d/%m/%Y, %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%Y-%m-%dT%H:%M:%SZ"):
         try:
-            dt = datetime.strptime(str(value), fmt)
+            dt = datetime.strptime(raw[:19], fmt)
             return dt < datetime.utcnow()
         except ValueError:
             continue
@@ -1414,3 +1466,338 @@ def save_discord_bot_config(
             )
     notify_db_write()
     return get_discord_bot_config(owner_user_id)
+
+
+# ── Subscription Plans, Limits, Auto-Pause & Seller API Gating ───────────────
+
+PLAN_CATALOG = {
+    "free": {
+        "id": "Free",
+        "name": "Free Trial",
+        "max_apps": 1,
+        "max_users": 10,
+        "max_keys": 10,
+        "seller_api": False,
+        "discord_bot": False,
+        "price_label": "Free",
+        "badge": "Trial",
+        "features": [
+            "1 Application",
+            "Up to 10 Client Users",
+            "Up to 10 License Keys",
+            "HWID Locking & KeyAuth v1.3 API",
+            "No Seller API Access",
+        ],
+    },
+    "premium": {
+        "id": "Premium",
+        "name": "Premium Developer",
+        "max_apps": 10,
+        "max_users": -1,
+        "max_keys": -1,
+        "seller_api": True,
+        "discord_bot": True,
+        "price_label": "₹499 / 30 Days",
+        "badge": "Popular",
+        "features": [
+            "Up to 10 Applications",
+            "Unlimited Client Users",
+            "Unlimited License Keys",
+            "Seller API Access Included",
+            "Discord Bot & Webhook Logs",
+        ],
+    },
+    "seller": {
+        "id": "Seller",
+        "name": "Seller / Manager Unlimited",
+        "max_apps": -1,
+        "max_users": -1,
+        "max_keys": -1,
+        "seller_api": True,
+        "discord_bot": True,
+        "price_label": "₹999 / 30 Days",
+        "badge": "Unlimited",
+        "features": [
+            "Unlimited Applications",
+            "Unlimited Client Users",
+            "Unlimited License Keys",
+            "Full Seller API + Automation",
+            "Priority Ticket Support & Discord Bot",
+        ],
+    },
+}
+
+
+def _plan_key(plan_name: str) -> str:
+    p = (plan_name or "Free").strip().lower()
+    if any(k in p for k in ("superadmin", "seller", "manager", "enterprise", "unlimited")):
+        return "seller"
+    if any(k in p for k in ("premium", "pro", "developer", "paid")):
+        return "premium"
+    return "free"
+
+
+def _days_remaining(expires_at: str) -> Optional[int]:
+    exp = (expires_at or "").strip()
+    if not exp or exp.lower() == "lifetime":
+        return None
+    for fmt in ("%d/%m/%Y", "%d/%m/%Y, %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%Y-%m-%dT%H:%M:%SZ"):
+        try:
+            dt = datetime.strptime(exp[:19], fmt)
+            delta = (dt - datetime.utcnow()).total_seconds()
+            if delta <= 0:
+                return 0
+            return max(1, int((delta + 86399) // 86400))
+        except ValueError:
+            continue
+    return None
+
+
+def evaluate_user_subscription(user_or_uid: Any, *, auto_pause: bool = True) -> dict:
+    """Compute effective plan limits, expiry state, Seller API status, and auto-pause apps on expiry."""
+    user = get_platform_user_by_id(int(user_or_uid)) if isinstance(user_or_uid, int) else user_or_uid
+    if not user:
+        return {
+            "plan": "Free",
+            "plan_key": "free",
+            "is_superadmin": False,
+            "is_expired": True,
+            "plan_expires_at": "",
+            "days_remaining": 0,
+            "max_apps": 0,
+            "max_users": 0,
+            "max_keys": 0,
+            "seller_api_active": False,
+            "seller_api_expires_at": "",
+            "seller_api_days_remaining": 0,
+            "apps_used": 0,
+            "users_used": 0,
+            "keys_used": 0,
+        }
+
+    uid = int(user["id"])
+    role = (user.get("role") or "free_user").strip().lower()
+    is_sa = role == "superadmin" or (user.get("username") or "").lower() == "dhruv"
+    plan_name = user.get("plan") or "Free"
+    pkey = "seller" if is_sa else _plan_key(plan_name)
+    spec = PLAN_CATALOG[pkey]
+
+    plan_exp = (user.get("plan_expires_at") or "").strip()
+    plan_expired = False
+    if not is_sa and plan_exp and plan_exp.lower() != "lifetime":
+        plan_expired = is_expired(plan_exp)
+
+    # Auto-pause all owned applications when paid subscription expires
+    if auto_pause and plan_expired and not is_sa:
+        with get_conn() as conn:
+            cur = conn.execute(
+                "UPDATE applications SET paused=1 WHERE owner_user_id=? AND COALESCE(paused,0)=0",
+                (uid,),
+            )
+            changed = cur.rowcount > 0
+        if changed:
+            notify_db_write()
+
+    seller_flag = bool(int(user.get("seller_api_enabled") or 0))
+    seller_exp = (user.get("seller_api_expires_at") or "").strip() or plan_exp
+    if is_sa:
+        seller_active = True
+    elif plan_expired:
+        seller_active = False
+    else:
+        # Seller API requires explicit seller_api_enabled flag OR active Premium/Seller plan
+        has_entitlement = seller_flag or (pkey in ("premium", "seller"))
+        if has_entitlement and seller_exp and seller_exp.lower() != "lifetime":
+            seller_active = not is_expired(seller_exp)
+        else:
+            seller_active = has_entitlement
+
+    with get_conn() as conn:
+        apps_used = conn.execute("SELECT COUNT(*) AS c FROM applications WHERE owner_user_id=?", (uid,)).fetchone()["c"]
+        users_used = conn.execute("SELECT COUNT(*) AS c FROM auth_credentials WHERE owner_user_id=?", (uid,)).fetchone()["c"]
+        keys_used = conn.execute("SELECT COUNT(*) AS c FROM license_keys WHERE owner_user_id=?", (uid,)).fetchone()["c"]
+
+    return {
+        "plan": "Enterprise Superadmin" if is_sa else plan_name,
+        "plan_key": pkey,
+        "is_superadmin": is_sa,
+        "is_expired": plan_expired,
+        "plan_expires_at": "" if is_sa else plan_exp,
+        "days_remaining": None if is_sa else _days_remaining(plan_exp),
+        "max_apps": -1 if is_sa else spec["max_apps"],
+        "max_users": -1 if is_sa else spec["max_users"],
+        "max_keys": -1 if is_sa else spec["max_keys"],
+        "seller_api_enabled": True if is_sa else seller_flag,
+        "seller_api_active": seller_active,
+        "seller_api_expires_at": "" if is_sa else seller_exp,
+        "seller_api_days_remaining": None if is_sa else _days_remaining(seller_exp),
+        "apps_used": int(apps_used),
+        "users_used": int(users_used),
+        "keys_used": int(keys_used),
+    }
+
+
+def activate_user_plan(
+    uid: int,
+    *,
+    plan: str = "Premium",
+    plan_days: int = 30,
+    seller_api_enabled: Optional[bool] = None,
+    seller_api_days: Optional[int] = None,
+) -> dict:
+    """Assign/renew a user's subscription & Seller API access and auto-unpause all owned apps."""
+    pkey = _plan_key(plan)
+    canonical_plan = {"free": "Free", "premium": "Premium", "seller": "Seller"}[pkey]
+    new_role = "free_user" if pkey == "free" else "admin"
+
+    if pkey == "free":
+        plan_exp = ""
+        s_enabled = 1 if seller_api_enabled else 0
+        s_exp = add_days(int(seller_api_days)) if (s_enabled and seller_api_days and int(seller_api_days) > 0) else ""
+    else:
+        plan_exp = "" if int(plan_days or 0) <= 0 else add_days(int(plan_days))
+        s_enabled = 1 if (seller_api_enabled is None or seller_api_enabled) else 0
+        if s_enabled:
+            s_days = plan_days if seller_api_days is None else int(seller_api_days)
+            s_exp = "" if int(s_days or 0) <= 0 else add_days(int(s_days))
+        else:
+            s_exp = ""
+
+    target = get_platform_user_by_id(uid)
+    if target and (target.get("role") == "superadmin" or (target.get("username") or "").lower() == "dhruv"):
+        return evaluate_user_subscription(uid, auto_pause=False)
+
+    update_platform_user(
+        uid,
+        role=new_role,
+        plan=canonical_plan,
+        plan_expires_at=plan_exp,
+        seller_api_enabled=s_enabled,
+        seller_api_expires_at=s_exp,
+    )
+    # Auto-unpause all owned applications upon plan activation/renewal
+    with get_conn() as conn:
+        conn.execute("UPDATE applications SET paused=0 WHERE owner_user_id=?", (uid,))
+    notify_db_write()
+    return evaluate_user_subscription(uid, auto_pause=False)
+
+
+# ── Support & Plan Purchase Ticket System (with Live Chat) ───────────────────
+
+def _gen_ticket_number() -> str:
+    return "TKT-" + str(secrets.randbelow(900000) + 100000)
+
+
+def create_ticket(
+    *,
+    user_id: int,
+    username: str,
+    subject: str,
+    message: str,
+    ticket_type: str = "purchase",
+    requested_plan: str = "",
+    requested_days: int = 30,
+    payment_method: str = "",
+    payment_reference: str = "",
+) -> dict:
+    now = ts_display()
+    with get_conn() as conn:
+        tnum = _gen_ticket_number()
+        while conn.execute("SELECT 1 FROM support_tickets WHERE ticket_number=?", (tnum,)).fetchone():
+            tnum = _gen_ticket_number()
+        cur = conn.execute(
+            """INSERT INTO support_tickets (
+                   ticket_number, user_id, username, ticket_type, subject,
+                   requested_plan, requested_days, payment_method, payment_reference,
+                   status, created_at, updated_at
+               ) VALUES (?,?,?,?,?,?,?,?,?,'open',?,?)""",
+            (
+                tnum, int(user_id), username, ticket_type or "purchase", subject.strip(),
+                requested_plan.strip(), int(requested_days or 30),
+                payment_method.strip(), payment_reference.strip(), now, now,
+            ),
+        )
+        tid = int(cur.lastrowid)
+        initial_msg = message.strip() or f"Requested {requested_plan or 'plan'} ({requested_days} days)."
+        conn.execute(
+            """INSERT INTO ticket_messages (ticket_id, sender_user_id, sender_username, sender_role, message, created_at)
+               VALUES (?,?,?,?,?,?)""",
+            (tid, int(user_id), username, "user", initial_msg, now),
+        )
+    notify_db_write()
+    return get_ticket(tid)
+
+
+def list_tickets(user_id: int, role: str) -> list[dict]:
+    with get_conn() as conn:
+        if role == "superadmin":
+            rows = conn.execute(
+                """SELECT t.*,
+                          (SELECT COUNT(*) FROM ticket_messages m WHERE m.ticket_id=t.id) AS message_count,
+                          (SELECT m.message FROM ticket_messages m WHERE m.ticket_id=t.id ORDER BY m.id DESC LIMIT 1) AS last_message
+                   FROM support_tickets t
+                   ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, t.id DESC"""
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT t.*,
+                          (SELECT COUNT(*) FROM ticket_messages m WHERE m.ticket_id=t.id) AS message_count,
+                          (SELECT m.message FROM ticket_messages m WHERE m.ticket_id=t.id ORDER BY m.id DESC LIMIT 1) AS last_message
+                   FROM support_tickets t
+                   WHERE t.user_id=?
+                   ORDER BY t.id DESC""",
+                (int(user_id),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_ticket(ticket_id: int) -> Optional[dict]:
+    with get_conn() as conn:
+        t = conn.execute("SELECT * FROM support_tickets WHERE id=?", (int(ticket_id),)).fetchone()
+        if not t:
+            return None
+        msgs = conn.execute(
+            "SELECT * FROM ticket_messages WHERE ticket_id=? ORDER BY id ASC",
+            (int(ticket_id),),
+        ).fetchall()
+        res = dict(t)
+        res["messages"] = [dict(m) for m in msgs]
+        return res
+
+
+def add_ticket_message(
+    ticket_id: int,
+    *,
+    sender_user_id: int,
+    sender_username: str,
+    sender_role: str,
+    message: str,
+) -> Optional[dict]:
+    now = ts_display()
+    with get_conn() as conn:
+        if not conn.execute("SELECT 1 FROM support_tickets WHERE id=?", (int(ticket_id),)).fetchone():
+            return None
+        cur = conn.execute(
+            """INSERT INTO ticket_messages (ticket_id, sender_user_id, sender_username, sender_role, message, created_at)
+               VALUES (?,?,?,?,?,?)""",
+            (int(ticket_id), int(sender_user_id), sender_username, sender_role, message.strip(), now),
+        )
+        conn.execute("UPDATE support_tickets SET updated_at=? WHERE id=?", (now, int(ticket_id)))
+        mid = int(cur.lastrowid)
+        row = conn.execute("SELECT * FROM ticket_messages WHERE id=?", (mid,)).fetchone()
+    notify_db_write()
+    return dict(row) if row else None
+
+
+def update_ticket_status(ticket_id: int, status: str) -> bool:
+    if status not in ("open", "approved", "closed"):
+        return False
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE support_tickets SET status=?, updated_at=? WHERE id=?",
+            (status, ts_display(), int(ticket_id)),
+        )
+        ok = cur.rowcount > 0
+    if ok:
+        notify_db_write()
+    return ok

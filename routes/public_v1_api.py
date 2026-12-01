@@ -37,8 +37,23 @@ def require_api_key(f):
                 "message": "The provided API key is invalid or has been deactivated"
             }), 401
 
-        # Attach auth context to request
+        sub = db.evaluate_user_subscription(int(auth_context["owner_user_id"]), auto_pause=True)
+        if sub.get("is_expired"):
+            return jsonify({
+                "success": False,
+                "error": "Subscription Expired",
+                "message": "Owner subscription has expired. All applications, keys, and Seller API access are paused until renewal."
+            }), 403
+        if not sub.get("seller_api_active"):
+            return jsonify({
+                "success": False,
+                "error": "Seller API Plan Required",
+                "message": "Seller API access requires an active Premium or Seller subscription plan."
+            }), 403
+
+        # Attach auth context & subscription to request
         request.api_auth = auth_context
+        request.api_sub = sub
         return f(*args, **kwargs)
     return decorated
 

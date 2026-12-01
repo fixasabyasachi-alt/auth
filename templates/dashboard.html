@@ -8,7 +8,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}?v=7.0"/>
 <script src="{{ url_for('static', filename='js/site-guard.js') }}?v=2.0"></script>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/auth-platform.css') }}?v=54.0"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/auth-platform.css') }}?v=55.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/lighting.css') }}?v=1.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/liquid-chrome.css') }}"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/light-rays.css') }}"/>
@@ -114,6 +114,11 @@
       <div class="ap-nav-item" data-page="files" id="ap-nav-files" onclick="apNav('files',this)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="12" y2="18"/><line x1="15" y1="15" x2="12" y2="18"/></svg>
         <span>Files</span>
+      </div>
+      <div class="ap-nav-item" data-page="tickets" id="ap-nav-tickets" onclick="apNav('tickets',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span>{% if user and user.role == 'superadmin' %}Tickets &amp; Plans{% else %}Buy Plan &amp; Tickets{% endif %}</span>
+        <span id="ap-tickets-badge" style="display:none; margin-left:auto; background:#ef233c; color:#fff; font-size:10px; font-weight:800; padding:1px 7px; border-radius:999px;">0</span>
       </div>
     </div>
 
@@ -235,9 +240,17 @@
           <span style="font-size:12px; font-weight:800; color:#ff6b81; letter-spacing:0.8px;">SUPERADMIN</span>
         </div>
         {% else %}
-        <div class="ap-credits-chip" id="ap-credits-chip-wrap" onclick="apNav('settings', document.getElementById('ap-nav-settings'))" style="cursor:pointer; display:flex; align-items:center; gap:6px;">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="11" height="11"><circle cx="12" cy="12" r="10"/><path d="M12 8v4l3 3"/></svg>
-          <span id="ap-credits-val">{{ user.credits if user else 0 }}</span> credits
+        <div class="ap-credits-chip" id="ap-credits-chip-wrap" onclick="apNav('tickets', document.getElementById('ap-nav-tickets'))" style="cursor:pointer; display:flex; align-items:center; gap:7px; border-color:{% if user and user.subscription and user.subscription.is_expired %}rgba(239,35,60,0.65){% else %}rgba(255,255,255,0.16){% endif %};">
+          <span style="width:7px;height:7px;border-radius:50%;background:{% if user and user.subscription and user.subscription.is_expired %}#ef4444{% elif user and user.subscription and user.subscription.plan_key != 'free' %}#22c55e{% else %}#f59e0b{% endif %};"></span>
+          <span id="ap-plan-chip-label" style="font-weight:700; color:#f8fafc;">
+            {% if user and user.subscription and user.subscription.is_expired %}
+              EXPIRED · Renew
+            {% elif user and user.subscription and user.subscription.days_remaining %}
+              {{ user.subscription.plan }} · {{ user.subscription.days_remaining }}d
+            {% else %}
+              {{ user.plan if user else 'Free' }}
+            {% endif %}
+          </span>
         </div>
         {% endif %}
         
@@ -252,9 +265,9 @@
               Settings
             </div>
             {% if not user or user.role != 'superadmin' %}
-            <div class="ap-profile-menu-item" onclick="apOpenUpgradeModal(); document.getElementById('ap-profile-menu').classList.remove('open')">
+            <div class="ap-profile-menu-item" onclick="apNav('tickets', document.getElementById('ap-nav-tickets')); document.getElementById('ap-profile-menu').classList.remove('open')">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-              Upgrade Plan
+              Upgrade / Buy Plan
             </div>
             {% endif %}
             <div class="ap-profile-menu-sep"></div>
@@ -267,6 +280,17 @@
       </div>
     </header>
 
+    {% if user and user.subscription and user.subscription.is_expired %}
+    <div id="ap-expired-banner" style="background:linear-gradient(90deg, rgba(185,16,44,0.92), rgba(110,8,24,0.92)); color:#fff; padding:12px 24px; display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; border-bottom:1px solid rgba(255,140,160,0.35); font-size:13px; font-weight:600;">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span style="background:rgba(255,255,255,0.16); padding:3px 9px; border-radius:999px; font-size:11px; font-weight:800; letter-spacing:0.6px;">SUBSCRIPTION EXPIRED</span>
+        <span>Your plan has expired — all applications, license keys, and Seller API access are automatically paused. Renew your plan to reactivate immediately.</span>
+      </div>
+      <button type="button" class="ap-btn ap-btn-sm" style="background:#ffffff; color:#990d22; border:none; font-weight:800;" onclick="apNav('tickets', document.getElementById('ap-nav-tickets'))">
+        Buy / Renew Plan →
+      </button>
+    </div>
+    {% endif %}
     <main class="ap-content" id="ap-content">
       <div class="ap-loading"><div class="ap-spinner"></div></div>
     </main>
@@ -287,7 +311,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
 <script src="{{ url_for('static', filename='js/animated-content.js') }}"></script>
-<script src="{{ url_for('static', filename='js/auth-platform.js') }}?v=56.0"></script>
+<script src="{{ url_for('static', filename='js/auth-platform.js') }}?v=57.0"></script>
+<script src="{{ url_for('static', filename='js/plans-tickets.js') }}?v=1.0"></script>
 <script>
   // Close topbar profile menu if clicking outside
   document.addEventListener('click', function(e) {
