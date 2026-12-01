@@ -62,9 +62,9 @@ def _oauth_redirect_uri(endpoint: str) -> str:
 
 
 def _get_runtime_val(env_key: str, setting_key: str, default: str = "") -> str:
-    v = (os.environ.get(env_key) or getattr(cfg, env_key, "") or "").strip()
-    if v:
-        return v
+    ev = str(os.environ.get(env_key) or "").strip()
+    if ev:
+        return ev
     try:
         from services import mongo_persistence
         rc = mongo_persistence.get_runtime_config()
@@ -74,11 +74,14 @@ def _get_runtime_val(env_key: str, setting_key: str, default: str = "") -> str:
     except Exception:
         pass
     try:
-        sv = (db.get_setting(setting_key, "") or "").strip()
+        sv = str(db.get_setting(setting_key, "") or "").strip()
         if sv:
             return sv
     except Exception:
         pass
+    cv = str(getattr(cfg, env_key, "") or "").strip()
+    if cv:
+        return cv
     return default
 
 
@@ -156,18 +159,26 @@ def _send_email_message(to_email: str, subject: str, body_text: str) -> tuple[bo
         msg["From"] = sender
         msg["To"] = to_email
         msg.set_content(body_text)
-        if port == 465:
-            with smtplib.SMTP_SSL(host, port, timeout=12) as s:
-                s.login(user, pwd)
-                s.send_message(msg)
-        else:
-            with smtplib.SMTP(host, port, timeout=12) as s:
-                s.ehlo()
-                if port in (587, 25):
-                    s.starttls()
-                s.login(user, pwd)
-                s.send_message(msg)
-        return True, "sent_smtp"
+        ports_to_try = [port, 587 if port == 465 else 465]
+        last_err = ""
+        for p in ports_to_try:
+            try:
+                if p == 465:
+                    with smtplib.SMTP_SSL(host, p, timeout=12) as s:
+                        s.login(user, pwd)
+                        s.send_message(msg)
+                else:
+                    with smtplib.SMTP(host, p, timeout=12) as s:
+                        s.ehlo()
+                        s.starttls()
+                        s.ehlo()
+                        s.login(user, pwd)
+                        s.send_message(msg)
+                return True, f"sent_smtp_{p}"
+            except Exception as exc:
+                last_err = str(exc)
+                continue
+        return False, last_err or "smtp_failed"
     except Exception as e:
         return False, str(e)
 
