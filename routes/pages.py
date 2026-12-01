@@ -90,6 +90,52 @@ def integrate_page():
     return render_template("integrate.html", server_base_url=_server_base_url())
 
 
+@pages_bp.route("/privacy")
+def privacy_page():
+    """Public Privacy Policy page for Google OAuth compliance."""
+    return (
+        "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'/>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1.0'/>"
+        "<title>Privacy Policy — ELITE AUTH</title>"
+        "<style>body{margin:0;background:#050408;color:#e2e8f0;font-family:Inter,system-ui,sans-serif;line-height:1.65;padding:40px 20px;}"
+        ".wrap{max-width:760px;margin:0 auto;background:rgba(16,14,22,0.88);border:1px solid rgba(239,35,60,0.28);border-radius:16px;padding:34px;}"
+        "h1{color:#fff;margin-top:0;}h2{color:#ff6b81;margin-top:26px;font-size:17px;}a{color:#ff6b81;}</style></head><body>"
+        "<div class='wrap'><h1>ELITE AUTH — Privacy Policy</h1>"
+        "<p>Last updated: 2026</p>"
+        "<h2>1. Information We Collect</h2>"
+        "<p>When you register or sign in with Google on ELITE AUTH, we collect only your basic profile information: display name, verified email address, and Google account identifier. We do not access your contacts, files, Drive, or Gmail messages.</p>"
+        "<h2>2. How We Use Information</h2>"
+        "<p>Your verified email and profile are used solely to authenticate your developer account, prevent abuse, deliver password reset or verification codes, and manage your license platform subscriptions.</p>"
+        "<h2>3. Data Storage &amp; Deletion</h2>"
+        "<p>Account records are stored securely and are never sold or shared with third-party advertisers. You may request account deletion at any time through the in-dashboard Support Ticket center.</p>"
+        "<h2>4. Contact</h2>"
+        "<p>For privacy inquiries, open a support ticket inside your <a href='/dashboard'>ELITE AUTH Dashboard</a> or return to <a href='/'>Home</a>.</p>"
+        "</div></body></html>"
+    ), 200, {"Content-Type": "text/html; charset=utf-8"}
+
+
+@pages_bp.route("/terms")
+def terms_page():
+    """Public Terms of Service page for Google OAuth compliance."""
+    return (
+        "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'/>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1.0'/>"
+        "<title>Terms of Service — ELITE AUTH</title>"
+        "<style>body{margin:0;background:#050408;color:#e2e8f0;font-family:Inter,system-ui,sans-serif;line-height:1.65;padding:40px 20px;}"
+        ".wrap{max-width:760px;margin:0 auto;background:rgba(16,14,22,0.88);border:1px solid rgba(239,35,60,0.28);border-radius:16px;padding:34px;}"
+        "h1{color:#fff;margin-top:0;}h2{color:#ff6b81;margin-top:26px;font-size:17px;}a{color:#ff6b81;}</style></head><body>"
+        "<div class='wrap'><h1>ELITE AUTH — Terms of Service</h1>"
+        "<p>Last updated: 2026</p>"
+        "<h2>1. Platform Usage</h2>"
+        "<p>ELITE AUTH provides software licensing, HWID verification, and developer authentication APIs. Account owners are responsible for securing their credentials and applications.</p>"
+        "<h2>2. Subscriptions &amp; Quotas</h2>"
+        "<p>Free Tier and paid plans operate under their published application, user, license key, and Seller API limits. Expired paid plans automatically pause applications until renewed.</p>"
+        "<h2>3. Support</h2>"
+        "<p>All billing and technical requests are handled through the official in-panel Ticket System. <a href='/'>Return to Home</a></p>"
+        "</div></body></html>"
+    ), 200, {"Content-Type": "text/html; charset=utf-8"}
+
+
 @pages_bp.route("/health")
 def health_check():
     """Service health indicator."""
