@@ -3,13 +3,18 @@ SynDex Auth Platform - Authentication & OAuth API routes
 """
 
 import os
+import re
+import smtplib
 import requests
 import secrets
+from email.message import EmailMessage
 from functools import wraps
+from urllib.parse import quote_plus
 from flask import Blueprint, jsonify, redirect, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from database import db
+import config as cfg
 from config import (
     GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
     DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET
@@ -37,9 +42,72 @@ def superadmin_required(f):
         if not session.get("user_id"):
             return jsonify({"success": False, "message": "Authentication required"}), 401
         if session.get("role") != "superadmin":
-            return jsonify({"success": False, "message": "Superadmin role required"}), 403
+            return jsonify({"success": False, "message": "Owner access required"}), 403
         return f(*args, **kwargs)
     return decorated
+
+
+def _oauth_redirect_uri(endpoint: str) -> str:
+    scheme = "https" if (
+        request.is_secure
+        or request.headers.get("X-Forwarded-Proto", "").lower() == "https"
+        or '"https"' in (request.headers.get("CF-Visitor") or "").lower()
+    ) else request.scheme
+    return url_for(endpoint, _external=True, _scheme=scheme)
+
+
+def _sync_db_async() -> None:
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+
+
+def _unique_username_from_email(email: str, fallback: str = "user") -> str:
+    local = (email.split("@")[0] if "@" in (email or "") else fallback) or fallback
+    base = re.sub(r"[^a-zA-Z0-9_]", "", local).lower()[:16] or "user"
+    if len(base) < 3:
+        base = base + "_auth"
+    cand = base
+    idx = 1
+    while db.get_platform_user_by_username(cand) or db.get_team_member_by_username(cand):
+        cand = f"{base[:12]}{idx}"
+        idx += 1
+        if idx > 999:
+            cand = f"u_{secrets.token_hex(4)}"
+            break
+    return cand
+
+
+def _send_reset_email(to_email: str, username: str, code: str) -> tuple[bool, str]:
+    host = (os.environ.get("SMTP_HOST") or getattr(cfg, "SMTP_HOST", "") or "").strip()
+    port = int(os.environ.get("SMTP_PORT") or getattr(cfg, "SMTP_PORT", 587) or 587)
+    user = (os.environ.get("SMTP_USER") or getattr(cfg, "SMTP_USER", "") or "").strip()
+    pwd = (os.environ.get("SMTP_PASS") or getattr(cfg, "SMTP_PASS", "") or "").strip()
+    sender = (os.environ.get("SMTP_FROM") or getattr(cfg, "SMTP_FROM", "") or user).strip()
+    if not (host and user and pwd and to_email):
+        return False, "smtp_not_configured"
+    try:
+        msg = EmailMessage()
+        msg["Subject"] = "ELITE AUTH — Password Reset Verification Code"
+        msg["From"] = sender
+        msg["To"] = to_email
+        msg.set_content(
+            f"Hello {username},\n\n"
+            f"Your ELITE AUTH password reset code is: {code}\n"
+            f"This code expires in 15 minutes.\n\n"
+            f"If you did not request this reset, you can safely ignore this email.\n"
+        )
+        with smtplib.SMTP(host, port, timeout=10) as s:
+            s.ehlo()
+            if port in (587, 25):
+                s.starttls()
+            s.login(user, pwd)
+            s.send_message(msg)
+        return True, "sent"
+    except Exception as e:
+        return False, str(e)
 
 
 # ── Session API ───────────────────────────────────────────────────────────────
@@ -54,6 +122,8 @@ def login_api():
         return jsonify({"success": False, "message": "Username and password required"}), 400
 
     user = db.get_platform_user_by_username(username)
+    if not user and "@" in username:
+        user = db.get_platform_user_by_email(username)
     if not user:
         # Check if it's an application team member
         member = db.get_team_member_by_username(username)
@@ -237,66 +307,195 @@ def revert_impersonate_api():
     return redirect(url_for("pages.dashboard_page"))
 
 
+# ── Password Reset API ────────────────────────────────────────────────────────
+
+@auth_bp.route("/api/auth/forgot-password", methods=["POST"])
+def forgot_password_api():
+    body = request.get_json(silent=True) or {}
+    identifier = (body.get("identifier") or body.get("username") or body.get("email") or "").strip()
+    if not identifier:
+        return jsonify({"success": False, "message": "Enter your username or registered Gmail address"}), 400
+
+    user = db.get_platform_user_by_username(identifier) or db.get_platform_user_by_email(identifier)
+    if not user:
+        return jsonify({"success": False, "message": "No account found with that username or Gmail"}), 404
+
+    if user.get("role") == "superadmin":
+        return jsonify({"success": False, "message": "Owner root account password cannot be reset publicly"}), 403
+
+    code = db.create_password_reset_code(int(user["id"]), ttl_minutes=15)
+    email = (user.get("email") or "").strip()
+    sent, _reason = _send_reset_email(email, user["username"], code) if email else (False, "no_email")
+    if sent:
+        parts = email.split("@")
+        masked = (parts[0][:2] + "***@" + parts[1]) if len(parts) == 2 else email
+        return jsonify({
+            "success": True,
+            "mode": "email_otp",
+            "username": user["username"],
+            "has_email": True,
+            "message": f"6-digit reset code sent to {masked}. Check your inbox and enter the code below.",
+        })
+
+    return jsonify({
+        "success": True,
+        "mode": "owner_id",
+        "username": user["username"],
+        "has_email": bool(email),
+        "message": "Enter your Owner ID" + (" and registered Gmail" if email else "") + " to verify ownership and set a new password.",
+    })
+
+
+@auth_bp.route("/api/auth/reset-password", methods=["POST"])
+def reset_password_api():
+    body = request.get_json(silent=True) or {}
+    identifier = (body.get("identifier") or body.get("username") or body.get("email") or "").strip()
+    new_password = body.get("new_password") or ""
+    otp_code = (body.get("otp_code") or "").strip()
+    owner_id = (body.get("owner_id") or "").strip()
+    verify_email = (body.get("verify_email") or body.get("email") or "").strip().lower()
+
+    if not identifier or not new_password:
+        return jsonify({"success": False, "message": "Account identifier and new password are required"}), 400
+    if len(new_password) < 6:
+        return jsonify({"success": False, "message": "New password must be at least 6 characters"}), 400
+
+    user = db.get_platform_user_by_username(identifier) or db.get_platform_user_by_email(identifier)
+    if not user:
+        return jsonify({"success": False, "message": "Account not found"}), 404
+    if user.get("role") == "superadmin":
+        return jsonify({"success": False, "message": "Owner root account password cannot be reset publicly"}), 403
+
+    verified = False
+    if otp_code and db.verify_and_consume_password_reset_code(int(user["id"]), otp_code):
+        verified = True
+    elif owner_id:
+        expected_oid = (user.get("owner_id") or "").strip().lower()
+        user_email = (user.get("email") or "").strip().lower()
+        oid_ok = bool(expected_oid) and owner_id.lower() == expected_oid
+        email_ok = (not user_email) or (verify_email == user_email) or (identifier.lower() == user_email)
+        if oid_ok and email_ok:
+            verified = True
+
+    if not verified:
+        return jsonify({
+            "success": False,
+            "message": "Verification failed. Provide a valid 6-digit email OTP code or matching Owner ID + registered Gmail.",
+        }), 400
+
+    db.update_platform_user(
+        int(user["id"]),
+        password_hash=generate_password_hash(new_password),
+        plain_password=new_password,
+    )
+    _sync_db_async()
+    return jsonify({
+        "success": True,
+        "message": f"Password updated for '{user['username']}'. You can now sign in with your new password.",
+    })
+
+
 # ── OAuth Routes ──────────────────────────────────────────────────────────────
 
 @auth_bp.route("/auth/oauth/google")
 def oauth_google():
-    if not GOOGLE_CLIENT_ID:
-        return jsonify({"success": False, "message": "Google OAuth is not configured on this server"}), 400
-    state = secrets.token_urlsafe(16)
+    client_id = (os.environ.get("GOOGLE_CLIENT_ID") or GOOGLE_CLIENT_ID or "").strip()
+    client_secret = (os.environ.get("GOOGLE_CLIENT_SECRET") or GOOGLE_CLIENT_SECRET or "").strip()
+    if not client_id or not client_secret:
+        return redirect(
+            url_for("pages.login_page")
+            + "?error="
+            + quote_plus("Google Sign-In is not linked yet. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in server environment.")
+        )
+    state = secrets.token_urlsafe(24)
     session["oauth_state"] = state
-    redirect_uri = url_for("auth_api.oauth_google_callback", _external=True)
+    redirect_uri = _oauth_redirect_uri("auth_api.oauth_google_callback")
     google_url = (
-        f"https://accounts.google.com/o/oauth2/v2/auth?client_id={GOOGLE_CLIENT_ID}"
-        f"&response_type=code&scope=openid%20email%20profile&redirect_uri={redirect_uri}"
-        f"&state={state}"
+        f"https://accounts.google.com/o/oauth2/v2/auth?client_id={quote_plus(client_id)}"
+        f"&response_type=code&scope=openid%20email%20profile&prompt=select_account"
+        f"&redirect_uri={quote_plus(redirect_uri)}"
+        f"&state={quote_plus(state)}"
     )
     return redirect(google_url)
 
 
+def _find_or_create_google_user(user_info: dict) -> tuple[dict | None, str | None]:
+    """Match existing verified Google/email account or provision a Free Tier account."""
+    email = (user_info.get("email") or "").strip().lower()
+    verified_email = user_info.get("verified_email", user_info.get("email_verified", True))
+    google_sub = str(user_info.get("id") or user_info.get("sub") or "").strip()
+    name = (user_info.get("name") or (email.split("@")[0] if email else "User")).strip()
+    picture = (user_info.get("picture") or "").strip()
+
+    if not email or not verified_email:
+        return None, "A verified Google Gmail account is required to register."
+
+    user = None
+    if google_sub:
+        user = db.get_platform_user_by_oauth("google", google_sub)
+    if not user:
+        user = db.get_platform_user_by_email(email)
+        if user and google_sub:
+            db.link_platform_user_oauth(int(user["id"]), "google", google_sub, picture)
+            user = db.get_platform_user_by_id(int(user["id"]))
+
+    if not user:
+        username = _unique_username_from_email(email, fallback="googleuser")
+        pw = secrets.token_urlsafe(12)
+        user = db.create_platform_user_oauth(
+            provider="google",
+            oauth_id=google_sub or email,
+            username=username,
+            email=email,
+            display_name=name,
+            avatar_url=picture,
+            password_hash=generate_password_hash(pw),
+            plain_password=pw,
+        )
+        _sync_db_async()
+
+    if user.get("banned"):
+        return None, "Account suspended: " + str(user.get("banned"))
+    return user, None
+
+
 @auth_bp.route("/auth/oauth/google/callback")
 def oauth_google_callback():
+    client_id = (os.environ.get("GOOGLE_CLIENT_ID") or GOOGLE_CLIENT_ID or "").strip()
+    client_secret = (os.environ.get("GOOGLE_CLIENT_SECRET") or GOOGLE_CLIENT_SECRET or "").strip()
     code = request.args.get("code")
-    if not code:
-        return redirect(url_for("pages.login_page") + "?error=Google+auth+cancelled")
+    state = request.args.get("state")
+    expected_state = session.pop("oauth_state", None)
 
-    redirect_uri = url_for("auth_api.oauth_google_callback", _external=True)
+    if not code:
+        return redirect(url_for("pages.login_page") + "?error=" + quote_plus("Google Sign-In was cancelled."))
+    if expected_state and state != expected_state:
+        return redirect(url_for("pages.login_page") + "?error=" + quote_plus("Invalid OAuth session state. Please try again."))
+
+    redirect_uri = _oauth_redirect_uri("auth_api.oauth_google_callback")
     token_url = "https://oauth2.googleapis.com/token"
     token_data = {
         "code": code,
-        "client_id": GOOGLE_CLIENT_ID,
-        "client_secret": GOOGLE_CLIENT_SECRET,
+        "client_id": client_id,
+        "client_secret": client_secret,
         "redirect_uri": redirect_uri,
         "grant_type": "authorization_code"
     }
     try:
-        r = requests.post(token_url, data=token_data, timeout=10)
+        r = requests.post(token_url, data=token_data, timeout=12)
         tokens = r.json()
         token = tokens.get("access_token")
         if not token:
-            return redirect(url_for("pages.login_page") + "?error=Failed+to+obtain+Google+token")
+            err_desc = tokens.get("error_description") or tokens.get("error") or "Failed to obtain Google token"
+            return redirect(url_for("pages.login_page") + "?error=" + quote_plus(str(err_desc)))
 
         userinfo_url = "https://www.googleapis.com/oauth2/v2/userinfo"
-        user_info = requests.get(userinfo_url, headers={"Authorization": f"Bearer {token}"}, timeout=10).json()
-        email = user_info.get("email") or ""
-        name = user_info.get("name") or (email.split("@")[0] if email else "User")
+        user_info = requests.get(userinfo_url, headers={"Authorization": f"Bearer {token}"}, timeout=12).json()
+        user, err = _find_or_create_google_user(user_info)
+        if err or not user:
+            return redirect(url_for("pages.login_page") + "?error=" + quote_plus(err or "Google login failed"))
 
-        # Find or create user
-        username = "g_" + secrets.token_hex(4)
-        user = db.get_platform_user_by_username(username)
-        if not user:
-            pw = secrets.token_hex(16)
-            user = db.create_platform_user(
-                username=username,
-                email=email,
-                password_hash=generate_password_hash(pw),
-                plain_password=pw,
-                role="free_user",
-                credits=50,
-                plan="Free",
-                display_name=name
-            )
-
+        session.clear()
         session["user_id"] = user["id"]
         session["username"] = user["username"]
         session["role"] = user["role"]
@@ -306,7 +505,7 @@ def oauth_google_callback():
 
         return redirect(url_for("pages.dashboard_page"))
     except Exception as e:
-        return redirect(url_for("pages.login_page") + "?error=" + str(e))
+        return redirect(url_for("pages.login_page") + "?error=" + quote_plus(str(e)))
 
 
 @auth_bp.route("/auth/oauth/discord")

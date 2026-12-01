@@ -208,7 +208,8 @@ function apCloseModal(id) { document.getElementById(id)?.classList.add('hidden')
 // ── Badge helpers ─────────────────────────────────────────────────────────────
 function roleBadge(role) {
   const map = { superadmin: 'ap-badge-red', admin: 'ap-badge-gold', reseller: 'ap-badge-blue', free_user: 'ap-badge-gray' };
-  return `<span class="ap-badge ${map[role] || 'ap-badge-gray'}">${apEsc(role)}</span>`;
+  const label = role === 'superadmin' ? 'OWNER' : (role === 'admin' ? 'MANAGER' : (role === 'free_user' ? 'FREE' : role));
+  return `<span class="ap-badge ${map[role] || 'ap-badge-gray'}">${apEsc(label)}</span>`;
 }
 function planBadge(plan) {
   const map = { Business: 'ap-badge-red', Enterprise: 'ap-badge-red', Basic: 'ap-badge-blue', Free: 'ap-badge-gray' };
@@ -5064,10 +5065,10 @@ async function apDownloadSdk(langId) {
   setTimeout(() => apToast(`${langId.toUpperCase()} SDK download started!`, 'success'), 600);
 }
 
-// ── Platform Users & Sub-Account Management (Superadmin Only) ─────────────────
+// ── Platform Users & Sub-Account Management (Owner Only) ─────────────────────
 async function apPlatformUsers() {
   if (AP_USER?.role !== 'superadmin') {
-    document.getElementById('ap-content').innerHTML = `<div class="ap-card"><div class="ap-card-body ap-empty">Only <strong>Superadmin</strong> can access Account Management.</div></div>`;
+    document.getElementById('ap-content').innerHTML = `<div class="ap-card"><div class="ap-card-body ap-empty">Only the <strong>Owner</strong> can access Account Management. Managers can manage normal Team Access accounts from the Team Access tab.</div></div>`;
     return;
   }
   const res = await apFetch('/platform-users');
@@ -5240,7 +5241,7 @@ function _fallbackCopy(text, msg) {
 async function apImpersonateUser(uid, username) {
   const ok = await apConfirm({
     title: `Login as ${username}`,
-    message: `You are about to switch session to '${username}'. You will see their isolated dashboard and their applications. You can switch back to Superadmin at any time with 1 click.`,
+    message: `You are about to switch session to '${username}'. You will see their isolated dashboard and their applications. You can switch back to Owner at any time with 1 click.`,
     confirmText: 'Login to Account',
     cancelText: 'Cancel',
     type: 'primary'

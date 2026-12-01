@@ -112,3 +112,10 @@ DISCORD_CLIENT_SECRET = os.environ.get("DISCORD_CLIENT_SECRET", "")
 TURNSTILE_SITE_KEY = os.environ.get("TURNSTILE_SITE_KEY", "0x4AAAAAAGa3qXAGMs6ypH_u").strip()
 TURNSTILE_SECRET_KEY = os.environ.get("TURNSTILE_SECRET_KEY", "0x4AAAAAAGa3qQXepoaSMohS0D2kSUJBNzM").strip()
 ENABLE_VERIFY_GATE = os.environ.get("ENABLE_VERIFY_GATE", "1") not in ("0", "false", "False")
+
+# ── Optional SMTP Email (for Password Reset OTP — Free Gmail App Password works) ─
+SMTP_HOST = os.environ.get("SMTP_HOST", "").strip()
+SMTP_PORT = int(os.environ.get("SMTP_PORT", "587") or "587")
+SMTP_USER = os.environ.get("SMTP_USER", "").strip()
+SMTP_PASS = os.environ.get("SMTP_PASS", "").strip()
+SMTP_FROM = os.environ.get("SMTP_FROM", "").strip() or SMTP_USER

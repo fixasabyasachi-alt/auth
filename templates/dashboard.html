@@ -199,7 +199,7 @@
         <span>Isolated Client Mode: Logged in as <strong>{{ session.get('username') }}</strong>. Applications &amp; data are completely isolated from Admin.</span>
       </div>
       <a href="/api/auth/impersonate/revert" style="background:#ffffff; color:#990d22; padding:5px 14px; border-radius:6px; font-weight:800; text-decoration:none; font-size:12px; box-shadow:0 2px 6px rgba(0,0,0,0.2); transition:all 0.2s;">
-        🔙 Return to Superadmin Panel
+        🔙 Return to Owner Panel
       </a>
     </div>
     {% endif %}
@@ -233,11 +233,11 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
           <span style="position:absolute; top:2px; right:2px; width:6px; height:6px; background:var(--ap-red); border-radius:50%;"></span>
         </button>
-        <!-- Superadmin / Credits display -->
+        <!-- Owner / Plan Chip display -->
         {% if user and user.role == 'superadmin' %}
         <div style="background:linear-gradient(135deg, rgba(200,16,46,0.24), rgba(142,11,32,0.18)); backdrop-filter:blur(8px); border:1px solid rgba(239,35,60,0.45); border-radius:10px; padding:6px 14px; display:flex; align-items:center; gap:7px; box-shadow:0 0 16px rgba(200,16,46,0.28);">
           <svg viewBox="0 0 24 24" fill="none" stroke="#ff4d6d" stroke-width="2.2" width="13" height="13"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
-          <span style="font-size:12px; font-weight:800; color:#ff6b81; letter-spacing:0.8px;">SUPERADMIN</span>
+          <span style="font-size:12px; font-weight:800; color:#ff6b81; letter-spacing:0.8px;">OWNER</span>
         </div>
         {% else %}
         <div class="ap-credits-chip" id="ap-credits-chip-wrap" onclick="apNav('tickets', document.getElementById('ap-nav-tickets'))" style="cursor:pointer; display:flex; align-items:center; gap:7px; border-color:{% if user and user.subscription and user.subscription.is_expired %}rgba(239,35,60,0.65){% else %}rgba(255,255,255,0.16){% endif %};">
@@ -251,6 +251,33 @@
               {{ user.plan if user else 'Free' }}
             {% endif %}
           </span>
+        </div>
+        <!-- Top-Right Triple-Line Billing Menu (Free Tier & Client Accounts) -->
+        <div class="ap-profile-dropdown-wrapper" id="ap-billing-corner-wrap">
+          <button type="button" class="ap-menu-btn" id="ap-billing-corner-btn" title="Billing &amp; Account Menu" style="display:flex; align-items:center; justify-content:center; width:36px; height:36px; border:1px solid rgba(239,35,60,0.4); background:rgba(239,35,60,0.12); color:#fecdd3; border-radius:10px;" onclick="document.getElementById('ap-billing-corner-menu').classList.toggle('open'); document.getElementById('ap-profile-menu')?.classList.remove('open');">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" width="16" height="16"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <div class="ap-profile-menu" id="ap-billing-corner-menu" style="min-width:210px;">
+            <div class="ap-profile-menu-item" style="font-weight:800; color:#ff6b81; font-size:11px; letter-spacing:0.6px; text-transform:uppercase; cursor:default;">Billing &amp; Support</div>
+            <div class="ap-profile-menu-sep"></div>
+            <div class="ap-profile-menu-item" onclick="apNav('tickets', document.getElementById('ap-nav-tickets')); document.getElementById('ap-billing-corner-menu').classList.remove('open');">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
+              <strong>Billing &amp; Plans</strong>
+            </div>
+            <div class="ap-profile-menu-item" onclick="apNav('tickets', document.getElementById('ap-nav-tickets')); setTimeout(()=>window.apOpenCreateTicketModal && apOpenCreateTicketModal('Premium'), 250); document.getElementById('ap-billing-corner-menu').classList.remove('open');">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+              Buy Subscription Ticket
+            </div>
+            <div class="ap-profile-menu-item" onclick="apNav('tickets', document.getElementById('ap-nav-tickets')); setTimeout(()=>window.apOpenCreateTicketModal && apOpenCreateTicketModal(''), 250); document.getElementById('ap-billing-corner-menu').classList.remove('open');">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+              Free Support Ticket
+            </div>
+            <div class="ap-profile-menu-sep"></div>
+            <div class="ap-profile-menu-item" onclick="apNav('settings', document.getElementById('ap-nav-settings')); document.getElementById('ap-billing-corner-menu').classList.remove('open');">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              Account Settings
+            </div>
+          </div>
         </div>
         {% endif %}
         
@@ -311,15 +338,20 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
 <script src="{{ url_for('static', filename='js/animated-content.js') }}"></script>
-<script src="{{ url_for('static', filename='js/auth-platform.js') }}?v=57.0"></script>
-<script src="{{ url_for('static', filename='js/plans-tickets.js') }}?v=1.0"></script>
+<script src="{{ url_for('static', filename='js/auth-platform.js') }}?v=58.0"></script>
+<script src="{{ url_for('static', filename='js/plans-tickets.js') }}?v=2.0"></script>
 <script>
-  // Close topbar profile menu if clicking outside
+  // Close topbar dropdown menus if clicking outside
   document.addEventListener('click', function(e) {
-    const wrapper = document.querySelector('.ap-profile-dropdown-wrapper');
-    const menu = document.getElementById('ap-profile-menu');
-    if (wrapper && menu && !wrapper.contains(e.target)) {
-      menu.classList.remove('open');
+    const profileWrap = document.getElementById('ap-topbar-avatar')?.closest('.ap-profile-dropdown-wrapper');
+    const profileMenu = document.getElementById('ap-profile-menu');
+    if (profileWrap && profileMenu && !profileWrap.contains(e.target)) {
+      profileMenu.classList.remove('open');
+    }
+    const billingWrap = document.getElementById('ap-billing-corner-wrap');
+    const billingMenu = document.getElementById('ap-billing-corner-menu');
+    if (billingWrap && billingMenu && !billingWrap.contains(e.target)) {
+      billingMenu.classList.remove('open');
     }
   });
 </script>

@@ -1,16 +1,41 @@
-/* ELITE AUTH — Subscription Plans, Seller API Gating & Live Ticket Chat Center */
+/* ELITE AUTH — Subscription Plans, Seller API Gating & Rich Media Ticket Center */
 (function () {
   let _activeTicketId = null;
   let _ticketPollTimer = null;
   let _cachedTickets = [];
   let _cachedPlans = [];
   let _cachedSub = null;
+  let _ticketListTab = 'active'; // 'active' | 'history'
+
+  // Pending media attachment state (for QR images, screenshots, files, voice notes)
+  let _pendingAttachment = null; // { type: 'image'|'audio'|'file', name, data }
+  let _mediaRecorder = null;
+  let _audioChunks = [];
+  let _recStream = null;
+  let _recTimer = null;
+  let _recSeconds = 0;
+  let _isRecording = false;
 
   function stopTicketPoll() {
     if (_ticketPollTimer) {
       clearInterval(_ticketPollTimer);
       _ticketPollTimer = null;
     }
+  }
+
+  function cleanupRecorder() {
+    if (_recTimer) { clearInterval(_recTimer); _recTimer = null; }
+    if (_mediaRecorder && _mediaRecorder.state !== 'inactive') {
+      try { _mediaRecorder.stop(); } catch (_) {}
+    }
+    if (_recStream) {
+      try { _recStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+    }
+    _mediaRecorder = null;
+    _recStream = null;
+    _audioChunks = [];
+    _recSeconds = 0;
+    _isRecording = false;
   }
 
   function statusBadge(status) {
@@ -20,8 +45,24 @@
     return `<span class="ap-badge ap-badge-amber">OPEN</span>`;
   }
 
+  function typeBadge(ttype) {
+    return (ttype || '').toLowerCase() === 'support'
+      ? `<span class="ap-badge ap-badge-blue" style="font-size:10px;">SUPPORT</span>`
+      : `<span class="ap-badge ap-badge-red" style="font-size:10px;">BUY PLAN</span>`;
+  }
+
   function limitText(used, max) {
     return max === -1 ? `${used} / Unlimited` : `${used} / ${max}`;
+  }
+
+  function fmtRecTime(sec) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${s < 10 ? '0' : ''}${s}`;
+  }
+
+  function isOwnerRole(role) {
+    return role === 'superadmin' || role === 'owner';
   }
 
   async function refreshTicketBadge() {
@@ -47,8 +88,275 @@
     apNav('tickets', document.getElementById('ap-nav-tickets'));
   };
 
-  window.apTicketsPage = async function (openTicketId) {
+  window.apSwitchTicketListTab = function (tab) {
+    _ticketListTab = tab === 'history' ? 'history' : 'active';
+    _pendingAttachment = null;
+    cleanupRecorder();
+    window.apTicketsPage(null, true);
+  };
+
+  window.apOpenImageLightbox = function (src, title) {
+    let lb = document.getElementById('ap-img-lightbox');
+    if (lb) lb.remove();
+    lb = document.createElement('div');
+    lb.id = 'ap-img-lightbox';
+    lb.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(4,4,8,0.88);backdrop-filter:blur(10px);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;cursor:zoom-out;';
+    lb.onclick = () => lb.remove();
+    lb.innerHTML = `
+      <div style="max-width:92vw;max-height:84vh;display:flex;flex-direction:column;align-items:center;gap:12px;" onclick="event.stopPropagation()">
+        <img src="${src}" alt="${apAttr(title || 'Attachment')}" style="max-width:90vw;max-height:78vh;border-radius:12px;border:1px solid rgba(255,255,255,0.2);box-shadow:0 20px 60px rgba(0,0,0,0.8);"/>
+        <div style="display:flex;gap:10px;align-items:center;">
+          <a href="${src}" download="${apAttr(title || 'attachment.png')}" class="ap-btn ap-btn-primary ap-btn-sm" style="text-decoration:none;">Download Image</a>
+          <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="document.getElementById('ap-img-lightbox')?.remove()">Close</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(lb);
+  };
+
+  function renderAttachmentHtml(m) {
+    const data = m.attachment_data || '';
+    if (!data) return '';
+    const atype = (m.attachment_type || '').toLowerCase();
+    const aname = m.attachment_name || 'attachment';
+    if (atype === 'image' || data.startsWith('data:image/')) {
+      return `
+        <div style="margin-top:${m.message ? '8px' : '0'};">
+          <img src="${data}" alt="${apAttr(aname)}"
+               onclick="apOpenImageLightbox(this.src, '${apAttr(aname)}')"
+               style="max-width:280px; max-height:260px; border-radius:10px; display:block; cursor:zoom-in; border:1px solid rgba(255,255,255,0.16);"/>
+          <div style="font-size:10.5px; color:var(--ap-muted); margin-top:4px;">${apEsc(aname)} · click to zoom</div>
+        </div>
+      `;
+    }
+    if (atype === 'audio' || data.startsWith('data:audio/')) {
+      return `
+        <div style="margin-top:${m.message ? '8px' : '0'}; min-width:220px;">
+          <div style="font-size:10.5px; color:#fecdd3; font-weight:700; margin-bottom:5px; display:flex; align-items:center; gap:5px;">
+            <span>🎤</span> Voice Note
+          </div>
+          <audio controls preload="metadata" src="${data}" style="width:100%; max-width:260px; height:36px; border-radius:8px;"></audio>
+        </div>
+      `;
+    }
+    return `
+      <div style="margin-top:${m.message ? '8px' : '0'};">
+        <a href="${data}" download="${apAttr(aname)}"
+           style="display:inline-flex; align-items:center; gap:7px; padding:7px 11px; border-radius:8px; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.18); color:#f8fafc; font-size:12px; font-weight:600; text-decoration:none;">
+          <span>📎</span>
+          <span>${apEsc(aname)}</span>
+        </a>
+      </div>
+    `;
+  }
+
+  function renderPendingPreview() {
+    const bar = document.getElementById('ap-ticket-pending-bar');
+    if (!bar) return;
+    if (!_pendingAttachment) {
+      bar.style.display = 'none';
+      bar.innerHTML = '';
+      return;
+    }
+    bar.style.display = 'flex';
+    const att = _pendingAttachment;
+    let body = '';
+    if (att.type === 'image') {
+      body = `<img src="${att.data}" style="width:44px;height:44px;object-fit:cover;border-radius:7px;border:1px solid rgba(255,255,255,0.18);"/>
+              <div style="font-size:12px;color:#f8fafc;"><strong>${apEsc(att.name)}</strong><div style="font-size:11px;color:var(--ap-muted);">Image ready to send (QR / Screenshot)</div></div>`;
+    } else if (att.type === 'audio') {
+      body = `<audio controls src="${att.data}" style="height:34px;max-width:230px;"></audio>
+              <div style="font-size:11.5px;color:#fecdd3;font-weight:600;">Voice note ready</div>`;
+    } else {
+      body = `<div style="font-size:12.5px;color:#f8fafc;">📎 <strong>${apEsc(att.name)}</strong></div>`;
+    }
+    bar.innerHTML = `
+      <div style="display:flex;align-items:center;gap:10px;flex:1;min-width:0;">${body}</div>
+      <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apClearTicketAttachment()" title="Remove attachment">✕ Remove</button>
+    `;
+  }
+
+  window.apClearTicketAttachment = function () {
+    _pendingAttachment = null;
+    const f = document.getElementById('ap-ticket-file-input');
+    if (f) f.value = '';
+    renderPendingPreview();
+  };
+
+  function compressImageToDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Failed to read image'));
+      reader.onload = () => {
+        const rawUrl = reader.result;
+        if (file.size <= 450 * 1024) {
+          resolve(rawUrl);
+          return;
+        }
+        const img = new Image();
+        img.onerror = () => resolve(rawUrl);
+        img.onload = () => {
+          const maxDim = 1280;
+          let w = img.width;
+          let h = img.height;
+          if (w > maxDim || h > maxDim) {
+            const ratio = Math.min(maxDim / w, maxDim / h);
+            w = Math.round(w * ratio);
+            h = Math.round(h * ratio);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', 0.82));
+        };
+        img.src = rawUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  window.apTriggerTicketFile = function () {
+    const f = document.getElementById('ap-ticket-file-input');
+    if (f) f.click();
+  };
+
+  window.apHandleTicketFileChange = async function (inputEl) {
+    const file = inputEl && inputEl.files && inputEl.files[0];
+    if (!file) return;
+    if (file.size > 6 * 1024 * 1024) {
+      apToast('File too large. Keep uploads under 2.5 MB (images auto-compress).', 'error');
+      inputEl.value = '';
+      return;
+    }
+    try {
+      let dataUrl = '';
+      let attType = 'file';
+      if (file.type && file.type.startsWith('image/')) {
+        attType = 'image';
+        dataUrl = await compressImageToDataUrl(file);
+      } else if (file.type && file.type.startsWith('audio/')) {
+        attType = 'audio';
+        dataUrl = await new Promise((res, rej) => {
+          const r = new FileReader();
+          r.onload = () => res(r.result);
+          r.onerror = () => rej(new Error('Read failed'));
+          r.readAsDataURL(file);
+        });
+      } else {
+        if (file.size > 2.5 * 1024 * 1024) {
+          apToast('Non-image files must be under 2.5 MB.', 'error');
+          inputEl.value = '';
+          return;
+        }
+        dataUrl = await new Promise((res, rej) => {
+          const r = new FileReader();
+          r.onload = () => res(r.result);
+          r.onerror = () => rej(new Error('Read failed'));
+          r.readAsDataURL(file);
+        });
+      }
+      if (dataUrl.length > 3_700_000) {
+        apToast('File still exceeds 2.5 MB limit after compression.', 'error');
+        inputEl.value = '';
+        return;
+      }
+      _pendingAttachment = { type: attType, name: file.name, data: dataUrl };
+      renderPendingPreview();
+    } catch (err) {
+      apToast(err.message || 'Could not attach file', 'error');
+    }
+  };
+
+  window.apToggleVoiceNote = async function () {
+    const btn = document.getElementById('ap-ticket-voice-btn');
+    const recBadge = document.getElementById('ap-ticket-rec-indicator');
+
+    if (_isRecording && _mediaRecorder) {
+      try { _mediaRecorder.stop(); } catch (_) {}
+      return;
+    }
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+      apToast('Voice recording is not supported in this browser. You can still attach audio files via + button.', 'error');
+      return;
+    }
+
+    try {
+      _recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+      const chosenMime = mimeCandidates.find(m => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
+      _mediaRecorder = chosenMime ? new MediaRecorder(_recStream, { mimeType: chosenMime }) : new MediaRecorder(_recStream);
+      _audioChunks = [];
+      _recSeconds = 0;
+      _isRecording = true;
+
+      _mediaRecorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) _audioChunks.push(ev.data);
+      };
+
+      _mediaRecorder.onstop = () => {
+        const mime = (_mediaRecorder && _mediaRecorder.mimeType) || 'audio/webm';
+        const blob = new Blob(_audioChunks, { type: mime });
+        if (_recStream) {
+          try { _recStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+        }
+        if (_recTimer) { clearInterval(_recTimer); _recTimer = null; }
+        _isRecording = false;
+        _mediaRecorder = null;
+        _recStream = null;
+        if (btn) {
+          btn.style.background = '';
+          btn.style.borderColor = '';
+          btn.title = 'Record Voice Note (optional)';
+        }
+        if (recBadge) recBadge.style.display = 'none';
+
+        if (blob.size < 400) return;
+        if (blob.size > 2.4 * 1024 * 1024) {
+          apToast('Voice note too long (max ~2 min).', 'error');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          _pendingAttachment = {
+            type: 'audio',
+            name: `voice-note-${Date.now()}.webm`,
+            data: reader.result,
+          };
+          renderPendingPreview();
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      _mediaRecorder.start(250);
+      if (btn) {
+        btn.style.background = 'rgba(239,35,60,0.35)';
+        btn.style.borderColor = '#ff4d6d';
+        btn.title = 'Click to Stop Recording';
+      }
+      if (recBadge) {
+        recBadge.style.display = 'inline-flex';
+        recBadge.textContent = '● REC 0:00 (click 🎤 to stop)';
+      }
+      _recTimer = setInterval(() => {
+        _recSeconds += 1;
+        if (recBadge) recBadge.textContent = `● REC ${fmtRecTime(_recSeconds)} (click 🎤 to stop)`;
+        if (_recSeconds >= 120 && _mediaRecorder && _mediaRecorder.state === 'recording') {
+          _mediaRecorder.stop();
+        }
+      }, 1000);
+    } catch (err) {
+      cleanupRecorder();
+      apToast('Microphone permission denied or unavailable. You can send text/images normally.', 'error');
+    }
+  };
+
+  window.apTicketsPage = async function (openTicketId, keepTab) {
     stopTicketPoll();
+    cleanupRecorder();
+    _pendingAttachment = null;
     const content = document.getElementById('ap-content');
     if (!content) return;
     content.innerHTML = `<div class="ap-loading"><div class="ap-spinner"></div></div>`;
@@ -62,7 +370,7 @@
     _cachedSub = plansRes?.subscription || (window.AP_USER && AP_USER.subscription) || {};
     _cachedTickets = ticketsRes?.data || [];
 
-    const isSA = (window.AP_USER && AP_USER.role === 'superadmin');
+    const isOwner = (window.AP_USER && AP_USER.role === 'superadmin');
     const sub = _cachedSub;
     const badge = document.getElementById('ap-tickets-badge');
     if (badge) {
@@ -71,13 +379,29 @@
       badge.style.display = oc > 0 ? 'inline-block' : 'none';
     }
 
+    const activeTickets = _cachedTickets.filter(t => (t.status || 'open').toLowerCase() !== 'closed');
+    const closedTickets = _cachedTickets.filter(t => (t.status || '').toLowerCase() === 'closed');
+    if (!keepTab) {
+      if (openTicketId) {
+        const found = _cachedTickets.find(t => t.id === openTicketId);
+        if (found && (found.status || '').toLowerCase() === 'closed') {
+          _ticketListTab = 'history';
+        } else {
+          _ticketListTab = 'active';
+        }
+      } else if (_ticketListTab === 'active' && activeTickets.length === 0 && closedTickets.length > 0) {
+        _ticketListTab = 'active';
+      }
+    }
+    const visibleTickets = _ticketListTab === 'history' ? closedTickets : activeTickets;
+
     const expLabel = sub.is_superadmin
-      ? 'Lifetime (Root)'
+      ? 'Lifetime (Owner)'
       : sub.is_expired
         ? `<span style="color:#ff4d6d;font-weight:800;">EXPIRED (${apEsc(sub.plan_expires_at || '')})</span>`
         : sub.plan_expires_at
           ? `${sub.days_remaining}d left <span style="color:var(--ap-muted);font-size:11px;">(${apEsc(sub.plan_expires_at)})</span>`
-          : (sub.plan_key === 'free' ? 'Free Trial (No Expiry)' : 'Lifetime');
+          : (sub.plan_key === 'free' ? 'Free Tier (No Expiry)' : 'Lifetime');
 
     const sellerLabel = sub.seller_api_active
       ? `<span class="ap-badge ap-badge-green">ACTIVE</span>${sub.seller_api_days_remaining ? ` <span style="font-size:11px;color:var(--ap-muted);">${sub.seller_api_days_remaining}d left</span>` : ''}`
@@ -89,23 +413,29 @@
         <div class="ap-section-hdr" style="margin-bottom:20px;">
           <div>
             <h2 style="font-size:22px; font-weight:800; color:var(--ap-text);">
-              ${isSA ? 'Purchase Requests &amp; Support Tickets' : 'Subscription Plans &amp; Purchase Tickets'}
+              ${isOwner ? 'Billing Tickets &amp; Support Center' : 'Billing, Plans &amp; Ticket Center'}
             </h2>
             <p style="font-size:13.5px; color:var(--ap-muted); margin-top:3px;">
-              ${isSA
-                ? 'Review incoming plan purchase requests, chat live with buyers, and approve &amp; activate plans with 1 click.'
-                : 'View your plan limits, unlock Seller API, submit a payment request ticket, and chat live with Superadmin.'}
+              ${isOwner
+                ? 'Manage purchase &amp; support tickets, send QR / files / voice notes, approve plans, close to history, or delete permanently.'
+                : 'Choose a Free Support Ticket or Buy Plan Ticket. Chat live with the Owner with screenshots, files, or optional voice notes.'}
             </p>
           </div>
           <div style="display:flex; gap:10px; flex-wrap:wrap;">
-            ${!isSA ? `
+            ${!isOwner ? `
               <button type="button" class="ap-btn ap-btn-primary" onclick="apOpenCreateTicketModal('Premium')">
-                + Buy / Upgrade Plan
+                + Buy Plan Ticket
               </button>
-            ` : ''}
-            <button type="button" class="ap-btn ap-btn-ghost" onclick="apOpenCreateTicketModal('')">
-              + New Support Ticket
-            </button>
+              <button type="button" class="ap-btn ap-btn-ghost" onclick="apOpenCreateTicketModal('')">
+                + Free Support Ticket
+              </button>
+            ` : `
+              ${closedTickets.length > 0 ? `
+                <button type="button" class="ap-btn ap-btn-danger" onclick="apClearTicketHistory()">
+                  Clear Ticket History (${closedTickets.length})
+                </button>
+              ` : ''}
+            `}
           </div>
         </div>
 
@@ -135,10 +465,28 @@
           </div>
         </div>
 
-        ${!isSA ? `
-          <!-- Official KeyAuth-Style Plans Grid -->
+        ${!isOwner ? `
+          <!-- Dual Quick Ticket Cards (Free Support vs Buy Plan) -->
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:16px; margin-bottom:22px;">
+            <div class="ap-card" style="padding:18px 20px; border:1px solid rgba(59,130,246,0.3); display:flex; align-items:center; justify-content:space-between; gap:14px;">
+              <div>
+                <div style="font-size:14.5px; font-weight:800; color:#fff;">Free Tier Support Ticket</div>
+                <div style="font-size:12px; color:var(--ap-muted); margin-top:3px;">Need help with setup, SDKs, or your Free Tier account?</div>
+              </div>
+              <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apOpenCreateTicketModal('')">Open Support</button>
+            </div>
+            <div class="ap-card" style="padding:18px 20px; border:1px solid rgba(239,35,60,0.45); display:flex; align-items:center; justify-content:space-between; gap:14px;">
+              <div>
+                <div style="font-size:14.5px; font-weight:800; color:#fff;">Buy Plan / Seller API Ticket</div>
+                <div style="font-size:12px; color:var(--ap-muted); margin-top:3px;">Request payment QR, send screenshot, and activate instantly.</div>
+              </div>
+              <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apOpenCreateTicketModal('Premium')">Buy Plan</button>
+            </div>
+          </div>
+
+          <!-- Official Plans Grid -->
           <div style="margin-bottom:26px;">
-            <h3 style="font-size:16px; font-weight:800; color:var(--ap-text); margin-bottom:14px;">Available Plans</h3>
+            <h3 style="font-size:16px; font-weight:800; color:var(--ap-text); margin-bottom:14px;">Subscription Plans</h3>
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:18px;">
               ${_cachedPlans.map(p => {
                 const isCurrent = (sub.plan_key === (p.id || '').toLowerCase()) && !sub.is_expired;
@@ -162,7 +510,7 @@
                     </div>
                     ${p.id === 'Free' ? `
                       <button type="button" class="ap-btn ap-btn-ghost" style="width:100%; justify-content:center;" disabled>
-                        ${isCurrent ? 'Current Plan' : 'Default Trial Tier'}
+                        ${isCurrent ? 'Current Plan' : 'Default Free Tier'}
                       </button>
                     ` : `
                       <button type="button" class="ap-btn ${highlight ? 'ap-btn-primary' : 'ap-btn-ghost'}" style="width:100%; justify-content:center;" onclick="apOpenCreateTicketModal('${apAttr(p.id)}')">
@@ -178,29 +526,43 @@
 
         <!-- Tickets & Live Chat Split View -->
         <div style="display:grid; grid-template-columns:minmax(290px, 360px) 1fr; gap:18px; align-items:start;" id="ap-tickets-layout">
-          <!-- Ticket List -->
+          <!-- Ticket List with Active vs Ticket History Tabs -->
           <div class="ap-card" style="padding:0; overflow:hidden;">
-            <div style="padding:15px 18px; border-bottom:1px solid var(--ap-border); display:flex; align-items:center; justify-content:space-between;">
-              <strong style="font-size:14px; color:#fff;">${isSA ? 'All Incoming Tickets' : 'Your Tickets'} (${_cachedTickets.length})</strong>
-              <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apTicketsPage(_activeTicketId)">Refresh</button>
+            <div style="padding:12px 14px; border-bottom:1px solid var(--ap-border); display:flex; align-items:center; justify-content:space-between; gap:8px;">
+              <div style="display:flex; gap:6px; flex:1;">
+                <button type="button" onclick="apSwitchTicketListTab('active')"
+                        style="flex:1; padding:7px 10px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; border:1px solid ${_ticketListTab === 'active' ? 'rgba(239,35,60,0.6)' : 'rgba(255,255,255,0.1)'}; background:${_ticketListTab === 'active' ? 'rgba(239,35,60,0.22)' : 'rgba(255,255,255,0.03)'}; color:#fff;">
+                  Active (${activeTickets.length})
+                </button>
+                <button type="button" onclick="apSwitchTicketListTab('history')"
+                        style="flex:1; padding:7px 10px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; border:1px solid ${_ticketListTab === 'history' ? 'rgba(239,35,60,0.6)' : 'rgba(255,255,255,0.1)'}; background:${_ticketListTab === 'history' ? 'rgba(239,35,60,0.22)' : 'rgba(255,255,255,0.03)'}; color:#fff;">
+                  History (${closedTickets.length})
+                </button>
+              </div>
+              <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apTicketsPage(_activeTicketId, true)" title="Refresh">↻</button>
             </div>
             <div id="ap-ticket-list" style="max-height:560px; overflow-y:auto;">
-              ${_cachedTickets.length === 0 ? `
+              ${visibleTickets.length === 0 ? `
                 <div style="padding:36px 20px; text-align:center; color:var(--ap-muted); font-size:13px;">
-                  No tickets yet.<br/>Click <strong>+ Buy / Upgrade Plan</strong> to create a ticket and chat with Admin.
+                  ${_ticketListTab === 'history'
+                    ? 'No closed ticket transcripts in history.'
+                    : 'No active tickets.<br/>Open a <strong>Buy Plan</strong> or <strong>Support</strong> ticket above.'}
                 </div>
-              ` : _cachedTickets.map(t => `
+              ` : visibleTickets.map(t => `
                 <div class="ap-ticket-row" data-tid="${t.id}" onclick="apOpenTicketChat(${t.id})"
-                     style="padding:14px 18px; border-bottom:1px solid rgba(255,255,255,0.06); cursor:pointer; transition:background 0.15s; background:${_activeTicketId === t.id ? 'rgba(239,35,60,0.14)' : 'transparent'};">
-                  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:5px;">
-                    <span class="ap-mono" style="font-size:12px; font-weight:800; color:#ff4d6d;">${apEsc(t.ticket_number)}</span>
+                     style="padding:14px 16px; border-bottom:1px solid rgba(255,255,255,0.06); cursor:pointer; transition:background 0.15s; background:${_activeTicketId === t.id ? 'rgba(239,35,60,0.14)' : 'transparent'};">
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:5px;">
+                    <div style="display:flex; align-items:center; gap:6px;">
+                      <span class="ap-mono" style="font-size:12.5px; font-weight:800; color:#ff4d6d;">${apEsc(t.ticket_number)}</span>
+                      ${typeBadge(t.ticket_type)}
+                    </div>
                     ${statusBadge(t.status)}
                   </div>
                   <div style="font-size:13.5px; font-weight:700; color:#fff; margin-bottom:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
                     ${apEsc(t.subject)}
                   </div>
                   <div style="display:flex; align-items:center; justify-content:space-between; font-size:11.5px; color:var(--ap-muted);">
-                    <span>${isSA ? 'User: <strong style="color:#f8fafc;">' + apEsc(t.username) + '</strong>' : (t.requested_plan ? apEsc(t.requested_plan) + ' · ' + (t.requested_days <= 0 ? 'Lifetime' : t.requested_days + 'd') : 'Support')}</span>
+                    <span>${isOwner ? 'User: <strong style="color:#f8fafc;">' + apEsc(t.username) + '</strong>' : (t.requested_plan ? apEsc(t.requested_plan) + ' · ' + (t.requested_days <= 0 ? 'Lifetime' : t.requested_days + 'd') : 'Support')}</span>
                     <span>${t.message_count || 1} msg</span>
                   </div>
                 </div>
@@ -209,20 +571,24 @@
           </div>
 
           <!-- Live Chat Area -->
-          <div class="ap-card" id="ap-ticket-chat-panel" style="padding:0; min-height:520px; display:flex; flex-direction:column; overflow:hidden;">
+          <div class="ap-card" id="ap-ticket-chat-panel" style="padding:0; min-height:540px; display:flex; flex-direction:column; overflow:hidden;">
             <div style="padding:60px 24px; text-align:center; color:var(--ap-muted); margin:auto;">
-              <div style="font-size:15px; font-weight:700; color:#fff; margin-bottom:6px;">Select a Ticket to Open Live Chat</div>
-              <div style="font-size:13px;">Choose any ticket from the left list or create a new purchase ticket.</div>
+              <div style="font-size:15px; font-weight:700; color:#fff; margin-bottom:6px;">
+                ${_ticketListTab === 'history' ? 'Select a Closed Ticket to View Transcript' : 'Select a Ticket to Open Live Chat'}
+              </div>
+              <div style="font-size:13px;">Choose any ticket from the left list or create a new ticket.</div>
             </div>
           </div>
         </div>
       </div>
     `;
 
-    // Auto-open requested ticket or first ticket
-    const targetId = openTicketId || _activeTicketId || (_cachedTickets[0] && _cachedTickets[0].id);
-    if (targetId && _cachedTickets.some(x => x.id === targetId)) {
+    // Auto-open requested ticket or first visible ticket
+    const targetId = openTicketId || (visibleTickets.some(x => x.id === _activeTicketId) ? _activeTicketId : (visibleTickets[0] && visibleTickets[0].id));
+    if (targetId && visibleTickets.some(x => x.id === targetId)) {
       await window.apOpenTicketChat(targetId);
+    } else {
+      _activeTicketId = null;
     }
   };
 
@@ -237,6 +603,8 @@
     const panel = document.getElementById('ap-ticket-chat-panel');
     if (!panel) return;
     if (!silent) {
+      cleanupRecorder();
+      _pendingAttachment = null;
       panel.innerHTML = `<div class="ap-loading"><div class="ap-spinner"></div></div>`;
     }
 
@@ -247,7 +615,7 @@
     }
 
     const t = res.data;
-    const isSA = (window.AP_USER && AP_USER.role === 'superadmin');
+    const isOwner = (window.AP_USER && AP_USER.role === 'superadmin');
     const msgs = t.messages || [];
 
     const existingInput = document.getElementById('ap-ticket-msg-input');
@@ -257,8 +625,9 @@
       <!-- Ticket Chat Header -->
       <div style="padding:16px 20px; border-bottom:1px solid var(--ap-border); background:rgba(255,255,255,0.03); display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
         <div>
-          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-            <span class="ap-mono" style="font-size:13px; font-weight:800; color:#ff4d6d;">${apEsc(t.ticket_number)}</span>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span class="ap-mono" style="font-size:13.5px; font-weight:800; color:#ff4d6d;">${apEsc(t.ticket_number)}</span>
+            ${typeBadge(t.ticket_type)}
             ${statusBadge(t.status)}
             ${t.requested_plan ? `<span class="ap-badge ap-badge-red">${apEsc(t.requested_plan)} · ${t.requested_days <= 0 ? 'Lifetime' : t.requested_days + ' Days'}</span>` : ''}
           </div>
@@ -269,19 +638,26 @@
             ${t.payment_reference ? ` · Ref/UTR: <code style="color:#4ade80;">${apEsc(t.payment_reference)}</code>` : ''}
           </div>
         </div>
-        <div style="display:flex; gap:8px;">
-          ${t.status !== 'closed' ? `
-            <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apSetTicketStatus(${t.id}, 'closed')">Close Ticket</button>
-          ` : (isSA ? `
-            <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apSetTicketStatus(${t.id}, 'open')">Reopen</button>
-          ` : '')}
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          ${isOwner ? `
+            ${t.status !== 'closed' ? `
+              <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apSetTicketStatus(${t.id}, 'closed')">Close Ticket</button>
+            ` : `
+              <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apSetTicketStatus(${t.id}, 'open')">Reopen</button>
+            `}
+            <button type="button" class="ap-btn ap-btn-danger ap-btn-sm" onclick="apDeleteTicket(${t.id}, '${apAttr(t.ticket_number)}')">Delete Ticket</button>
+          ` : `
+            <span style="font-size:11px; color:var(--ap-muted); padding:4px 9px; border-radius:6px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08);">
+              ${t.status === 'closed' ? 'Archived Transcript (Read-Only)' : 'Managed by Owner'}
+            </span>
+          `}
         </div>
       </div>
 
-      ${isSA ? `
-        <!-- Superadmin 1-Click Plan Approval & Activation Bar -->
+      ${isOwner ? `
+        <!-- Owner 1-Click Plan Approval & Activation Bar -->
         <div style="padding:12px 18px; border-bottom:1px solid rgba(239,35,60,0.28); background:rgba(239,35,60,0.08); display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-          <span style="font-size:11.5px; font-weight:800; color:#ff6b81; text-transform:uppercase; letter-spacing:0.6px;">Admin Activate:</span>
+          <span style="font-size:11.5px; font-weight:800; color:#ff6b81; text-transform:uppercase; letter-spacing:0.6px;">Owner Activate:</span>
           <select id="ap-approve-plan" class="ap-select" style="width:auto; min-width:130px; padding:6px 32px 6px 10px; font-size:12px;">
             <option value="Premium" ${t.requested_plan === 'Premium' ? 'selected' : ''}>Premium (10 Apps + Seller API)</option>
             <option value="Seller" ${t.requested_plan === 'Seller' ? 'selected' : ''}>Seller (Unlimited + Seller API)</option>
@@ -300,7 +676,7 @@
       ` : ''}
 
       <!-- Chat Messages -->
-      <div id="ap-ticket-messages" style="flex:1; padding:18px 20px; max-height:380px; min-height:280px; overflow-y:auto; display:flex; flex-direction:column; gap:12px;">
+      <div id="ap-ticket-messages" style="flex:1; padding:18px 20px; max-height:390px; min-height:280px; overflow-y:auto; display:flex; flex-direction:column; gap:12px;">
         ${msgs.map(m => {
           if (m.sender_role === 'system') {
             return `
@@ -309,47 +685,60 @@
               </div>
             `;
           }
-          const isMe = (isSA && m.sender_role === 'superadmin') || (!isSA && m.sender_role !== 'superadmin');
-          const isAdminMsg = m.sender_role === 'superadmin';
+          const isOwnerMsg = isOwnerRole(m.sender_role);
+          const isMe = (isOwner && isOwnerMsg) || (!isOwner && !isOwnerMsg);
+          const attHtml = renderAttachmentHtml(m);
           return `
-            <div style="align-self:${isMe ? 'flex-end' : 'flex-start'}; max-width:78%;">
+            <div style="align-self:${isMe ? 'flex-end' : 'flex-start'}; max-width:80%;">
               <div style="font-size:11px; color:var(--ap-muted); margin-bottom:4px; text-align:${isMe ? 'right' : 'left'};">
-                <strong style="color:${isAdminMsg ? '#ff4d6d' : '#f8fafc'};">${apEsc(m.sender_username)}</strong>
-                ${isAdminMsg ? '<span style="background:rgba(239,35,60,0.2);color:#ff6b81;padding:1px 6px;border-radius:4px;font-size:9.5px;font-weight:800;margin-left:5px;">SUPERADMIN</span>' : ''}
+                <strong style="color:${isOwnerMsg ? '#ff4d6d' : '#f8fafc'};">${apEsc(m.sender_username)}</strong>
+                ${isOwnerMsg ? '<span style="background:rgba(239,35,60,0.22);color:#ff6b81;padding:1px 6px;border-radius:4px;font-size:9.5px;font-weight:800;margin-left:5px;">OWNER</span>' : ''}
                 <span style="margin-left:6px;opacity:0.7;">${apEsc(m.created_at || '')}</span>
               </div>
               <div style="padding:10px 14px; border-radius:14px; font-size:13px; line-height:1.5; white-space:pre-wrap; word-break:break-word;
                           background:${isMe ? 'linear-gradient(135deg, rgba(239,35,60,0.28), rgba(185,16,44,0.24))' : 'rgba(255,255,255,0.06)'};
                           border:1px solid ${isMe ? 'rgba(255,100,120,0.35)' : 'rgba(255,255,255,0.12)'};
-                          color:#f8fafc;">${apEsc(m.message)}</div>
+                          color:#f8fafc;">${m.message ? apEsc(m.message) : ''}${attHtml}</div>
             </div>
           `;
         }).join('')}
       </div>
 
+      <!-- Pending Attachment Preview Bar -->
+      <div id="ap-ticket-pending-bar" style="display:none; padding:10px 16px; border-top:1px solid rgba(239,35,60,0.25); background:rgba(239,35,60,0.08); align-items:center; justify-content:space-between; gap:12px;"></div>
+
       <!-- Composer -->
-      ${t.status === 'closed' && !isSA ? `
+      ${t.status === 'closed' && !isOwner ? `
         <div style="padding:14px 18px; border-top:1px solid var(--ap-border); text-align:center; color:var(--ap-muted); font-size:12.5px;">
-          This ticket is closed. Open a new ticket if you need further assistance.
+          This ticket was closed by the Owner. The full transcript above is saved in your Ticket History.
         </div>
       ` : `
-        <form onsubmit="apSendTicketMsg(event, ${t.id})" style="padding:14px 18px; border-top:1px solid var(--ap-border); display:flex; gap:10px; align-items:center; background:rgba(255,255,255,0.02);">
-          <input id="ap-ticket-msg-input" type="text" class="ap-input" placeholder="Type your message, payment details, or reply..." value="${apAttr(preservedDraft)}" autocomplete="off" style="flex:1;"/>
+        <form onsubmit="apSendTicketMsg(event, ${t.id})" style="padding:12px 16px; border-top:1px solid var(--ap-border); display:flex; gap:8px; align-items:center; background:rgba(255,255,255,0.02); flex-wrap:wrap;">
+          <input type="file" id="ap-ticket-file-input" accept="image/*,audio/*,.pdf,.txt,.zip,.json,.csv" style="display:none;" onchange="apHandleTicketFileChange(this)"/>
+          <button type="button" class="ap-btn ap-btn-ghost" onclick="apTriggerTicketFile()" title="Attach QR Code, Payment Screenshot, or File"
+                  style="width:38px; height:38px; padding:0; justify-content:center; font-size:20px; font-weight:700; border-radius:10px; flex-shrink:0;">+</button>
+          <button type="button" id="ap-ticket-voice-btn" class="ap-btn ap-btn-ghost" onclick="apToggleVoiceNote()" title="Record Optional Voice Note"
+                  style="width:38px; height:38px; padding:0; justify-content:center; font-size:16px; border-radius:10px; flex-shrink:0;">🎤</button>
+          <span id="ap-ticket-rec-indicator" style="display:none; font-size:11.5px; font-weight:700; color:#ff6b81; background:rgba(239,35,60,0.18); padding:5px 10px; border-radius:999px;">● REC 0:00</span>
+          <input id="ap-ticket-msg-input" type="text" class="ap-input" placeholder="Message, payment details, or send QR/screenshot/voice note..." value="${apAttr(preservedDraft)}" autocomplete="off" style="flex:1; min-width:160px;"/>
           <button type="submit" class="ap-btn ap-btn-primary">Send</button>
         </form>
       `}
     `;
 
+    renderPendingPreview();
+
     const msgBox = document.getElementById('ap-ticket-messages');
     if (msgBox) msgBox.scrollTop = msgBox.scrollHeight;
 
-    // Live 5s auto-poll while user stays on tickets page
+    // Live 5s auto-poll while staying on tickets page (pauses during typing, recording, or pending attachment)
     stopTicketPoll();
     _ticketPollTimer = setInterval(() => {
       if (window.apCurrentPage !== 'tickets' || !_activeTicketId) {
         stopTicketPoll();
         return;
       }
+      if (_isRecording || _pendingAttachment) return;
       const inp = document.getElementById('ap-ticket-msg-input');
       if (inp && document.activeElement === inp && inp.value.trim()) return;
       window.apOpenTicketChat(_activeTicketId, true);
@@ -358,11 +747,26 @@
 
   window.apSendTicketMsg = async function (e, ticketId) {
     e.preventDefault();
+    if (_isRecording) {
+      apToast('Stop recording voice note first before sending.', 'info');
+      return;
+    }
     const inp = document.getElementById('ap-ticket-msg-input');
     const text = (inp && inp.value || '').trim();
-    if (!text) return;
-    inp.value = '';
-    const res = await apFetch(`/tickets/${ticketId}/messages`, 'POST', { message: text });
+    const att = _pendingAttachment;
+    if (!text && !att) return;
+
+    if (inp) inp.value = '';
+    const payload = { message: text };
+    if (att) {
+      payload.attachment_type = att.type;
+      payload.attachment_name = att.name;
+      payload.attachment_data = att.data;
+    }
+    _pendingAttachment = null;
+    renderPendingPreview();
+
+    const res = await apFetch(`/tickets/${ticketId}/messages`, 'POST', payload);
     if (res && res.success) {
       await window.apOpenTicketChat(ticketId, true);
     } else {
@@ -393,10 +797,48 @@
   window.apSetTicketStatus = async function (ticketId, status) {
     const res = await apFetch(`/tickets/${ticketId}/status`, 'POST', { status });
     if (res && res.success) {
-      apToast(`Ticket marked ${status}`, 'success');
-      await window.apTicketsPage(ticketId);
+      apToast(status === 'closed' ? 'Ticket closed & archived to Ticket History.' : `Ticket marked ${status}`, 'success');
+      await window.apTicketsPage(status === 'closed' ? null : ticketId);
     } else {
       apToast((res && res.message) || 'Failed to update status', 'error');
+    }
+  };
+
+  window.apDeleteTicket = async function (ticketId, ticketNum) {
+    const ok = await apConfirm({
+      title: `Delete ${ticketNum || 'Ticket'}`,
+      message: 'This will permanently delete the ticket and its entire chat history & attachments. Continue?',
+      confirmText: 'Delete Permanently',
+      cancelText: 'Cancel',
+      type: 'danger',
+    });
+    if (!ok) return;
+    const res = await apFetch(`/tickets/${ticketId}`, 'DELETE');
+    if (res && res.success) {
+      apToast('Ticket permanently deleted.', 'success');
+      _activeTicketId = null;
+      await window.apTicketsPage(null, true);
+    } else {
+      apToast((res && res.message) || 'Delete failed', 'error');
+    }
+  };
+
+  window.apClearTicketHistory = async function () {
+    const ok = await apConfirm({
+      title: 'Clear Ticket History',
+      message: 'Permanently delete ALL closed tickets and their transcripts from the database? Active open tickets will not be affected.',
+      confirmText: 'Clear All Closed History',
+      cancelText: 'Cancel',
+      type: 'danger',
+    });
+    if (!ok) return;
+    const res = await apFetch('/tickets/clear-history', 'POST', {});
+    if (res && res.success) {
+      apToast(res.message || 'Ticket history cleared!', 'success');
+      _activeTicketId = null;
+      await window.apTicketsPage(null, true);
+    } else {
+      apToast((res && res.message) || 'Failed to clear history', 'error');
     }
   };
 
@@ -411,57 +853,64 @@
     m.innerHTML = `
       <div class="ap-modal" style="max-width:490px;">
         <div class="ap-modal-hd">
-          <h3>${isPurchase ? 'Buy / Upgrade Plan Ticket' : 'Open Support / Purchase Ticket'}</h3>
+          <h3>${isPurchase ? 'Buy / Upgrade Plan Ticket' : 'Open Free Support Ticket'}</h3>
           <button class="ap-modal-close" onclick="document.getElementById('ap-create-ticket-modal')?.remove()">×</button>
         </div>
         <form onsubmit="apSubmitCreateTicket(event)" class="ap-modal-body">
           <div class="ap-form-row">
             <div class="ap-field">
-              <label>Request Type</label>
-              <select id="tkt-type" class="ap-select">
-                <option value="purchase" ${isPurchase ? 'selected' : ''}>Buy / Renew Plan</option>
-                <option value="support" ${!isPurchase ? 'selected' : ''}>General Support</option>
+              <label>Ticket Category</label>
+              <select id="ap-tk-type" class="ap-select" onchange="const pf=document.getElementById('ap-tk-purchase-fields'); if(pf) pf.style.display=(this.value==='purchase'?'block':'none');">
+                <option value="purchase" ${isPurchase ? 'selected' : ''}>Buy Plan / Billing Ticket</option>
+                <option value="support" ${!isPurchase ? 'selected' : ''}>Free Tier / General Support</option>
               </select>
             </div>
             <div class="ap-field">
-              <label>Select Plan</label>
-              <select id="tkt-plan" class="ap-select">
-                <option value="Premium" ${presetPlan === 'Premium' ? 'selected' : ''}>Premium (10 Apps + Seller API)</option>
-                <option value="Seller" ${presetPlan === 'Seller' ? 'selected' : ''}>Seller / Manager (Unlimited + Seller API)</option>
-                <option value="Seller API" ${presetPlan === 'Seller API' ? 'selected' : ''}>Seller API Access</option>
-              </select>
+              <label>Subject</label>
+              <input id="ap-tk-subject" placeholder="${isPurchase ? 'e.g. Buy Premium 30 Days' : 'e.g. Need help with Free Tier setup'}"/>
             </div>
           </div>
-          <div class="ap-form-row">
-            <div class="ap-field">
-              <label>Subscription Duration</label>
-              <select id="tkt-days" class="ap-select">
-                <option value="30" selected>30 Days (1 Month)</option>
-                <option value="90">90 Days (3 Months)</option>
-                <option value="365">365 Days (1 Year)</option>
-                <option value="0">Lifetime</option>
-              </select>
+          <div id="ap-tk-purchase-fields" style="display:${isPurchase ? 'block' : 'none'};">
+            <div class="ap-form-row">
+              <div class="ap-field">
+                <label>Select Plan</label>
+                <select id="ap-tk-plan" class="ap-select">
+                  <option value="Premium" ${presetPlan === 'Premium' ? 'selected' : ''}>Premium (10 Apps + Seller API)</option>
+                  <option value="Seller" ${presetPlan === 'Seller' ? 'selected' : ''}>Seller / Manager (Unlimited + Seller API)</option>
+                </select>
+              </div>
+              <div class="ap-field">
+                <label>Duration</label>
+                <select id="ap-tk-days" class="ap-select">
+                  <option value="30" selected>30 Days (1 Month)</option>
+                  <option value="90">90 Days (3 Months)</option>
+                  <option value="365">365 Days (1 Year)</option>
+                  <option value="0">Lifetime</option>
+                </select>
+              </div>
             </div>
-            <div class="ap-field">
-              <label>Payment Method</label>
-              <select id="tkt-method" class="ap-select">
-                <option value="UPI">UPI / QR</option>
-                <option value="Crypto (USDT / LTC)">Crypto (USDT / LTC)</option>
-                <option value="PayPal">PayPal</option>
-                <option value="Other / Discuss in Chat">Other / Discuss in Chat</option>
-              </select>
+            <div class="ap-form-row">
+              <div class="ap-field">
+                <label>Payment Method</label>
+                <select id="ap-tk-method" class="ap-select">
+                  <option value="UPI / QR">UPI / QR Code</option>
+                  <option value="Crypto (USDT/LTC)">Crypto (USDT / LTC)</option>
+                  <option value="PayPal">PayPal</option>
+                  <option value="Bank Transfer">Bank Transfer</option>
+                </select>
+              </div>
+              <div class="ap-field">
+                <label>UTR / Transaction ID (Optional)</label>
+                <input id="ap-tk-ref" placeholder="Paste UTR or ask for QR in chat"/>
+              </div>
             </div>
           </div>
           <div class="ap-field">
-            <label>Payment Reference / UTR / Txn ID (Optional)</label>
-            <input id="tkt-ref" class="ap-input" placeholder="e.g. UTR 432198765432 or Txn Hash (or send later in chat)"/>
+            <label>Message to Owner</label>
+            <textarea id="ap-tk-msg" rows="3" placeholder="${isPurchase ? 'Request payment QR or write payment details (you can send screenshots & voice notes inside ticket chat)...' : 'Describe your question or issue...'}"></textarea>
           </div>
-          <div class="ap-field">
-            <label>Message to Superadmin</label>
-            <textarea id="tkt-msg" class="ap-input" rows="3" placeholder="Tell us your payment details or questions — a live chat ticket will open immediately..."></textarea>
-          </div>
-          <button type="submit" class="ap-btn ap-btn-primary" style="width:100%; justify-content:center; padding:11px;">
-            Create Ticket &amp; Open Live Chat →
+          <button type="submit" class="ap-btn ap-btn-primary" style="width:100%; justify-content:center; margin-top:6px;">
+            Create Ticket &amp; Open Live Chat
           </button>
         </form>
       </div>
@@ -471,12 +920,13 @@
 
   window.apSubmitCreateTicket = async function (e) {
     e.preventDefault();
-    const ticket_type = document.getElementById('tkt-type')?.value || 'purchase';
-    const requested_plan = document.getElementById('tkt-plan')?.value || 'Premium';
-    const requested_days = parseInt(document.getElementById('tkt-days')?.value || '30', 10);
-    const payment_method = document.getElementById('tkt-method')?.value || '';
-    const payment_reference = (document.getElementById('tkt-ref')?.value || '').trim();
-    const message = (document.getElementById('tkt-msg')?.value || '').trim();
+    const ticket_type = document.getElementById('ap-tk-type')?.value || 'purchase';
+    const requested_plan = ticket_type === 'purchase' ? (document.getElementById('ap-tk-plan')?.value || 'Premium') : '';
+    const requested_days = ticket_type === 'purchase' ? parseInt(document.getElementById('ap-tk-days')?.value || '30', 10) : 0;
+    const payment_method = ticket_type === 'purchase' ? (document.getElementById('ap-tk-method')?.value || '') : '';
+    const payment_reference = ticket_type === 'purchase' ? (document.getElementById('ap-tk-ref')?.value || '') : '';
+    const subject = (document.getElementById('ap-tk-subject')?.value || '').trim();
+    const message = (document.getElementById('ap-tk-msg')?.value || '').trim();
 
     const res = await apFetch('/tickets', 'POST', {
       ticket_type,
@@ -484,21 +934,16 @@
       requested_days,
       payment_method,
       payment_reference,
+      subject,
       message,
     });
-    if (res && res.success && res.data) {
+    if (res && res.success) {
       document.getElementById('ap-create-ticket-modal')?.remove();
-      apToast(`Ticket ${res.data.ticket_number} created!`, 'success');
-      if (window.apCurrentPage !== 'tickets') {
-        window.apCurrentPage = 'tickets';
-      }
-      await window.apTicketsPage(res.data.id);
+      apToast(res.message || 'Ticket created!', 'success');
+      _ticketListTab = 'active';
+      await window.apTicketsPage(res.data && res.data.id);
     } else {
-      apToast((res && res.message) || 'Failed to create ticket', 'error');
+      apToast((res && res.message) || 'Could not create ticket', 'error');
     }
   };
-
-  document.addEventListener('DOMContentLoaded', () => {
-    setTimeout(refreshTicketBadge, 800);
-  });
 })();

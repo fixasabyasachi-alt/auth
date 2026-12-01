@@ -366,6 +366,162 @@
       to { transform: rotate(360deg); }
     }
 
+    .label-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+    .label-row .field-label { margin-bottom: 0; }
+    .forgot-link {
+      background: none;
+      border: none;
+      color: #ff6b81;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 0;
+      font-family: inherit;
+      transition: color 0.2s;
+    }
+    .forgot-link:hover { color: #fecdd3; text-decoration: underline; }
+
+    .oauth-divider {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin: 18px 0 14px;
+      color: #64748b;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.7px;
+      text-transform: uppercase;
+    }
+    .oauth-divider::before,
+    .oauth-divider::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .btn-google {
+      width: 100%;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #f8fafc;
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      padding: 12px 16px;
+      border-radius: 10px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      text-decoration: none;
+      transition: all 0.22s ease;
+    }
+    .btn-google:hover {
+      background: rgba(255, 255, 255, 0.1);
+      border-color: rgba(239, 35, 60, 0.45);
+      box-shadow: 0 4px 18px rgba(239, 35, 60, 0.18);
+      transform: translateY(-1px);
+    }
+    .google-sub-note {
+      text-align: center;
+      font-size: 11px;
+      color: #94a3b8;
+      margin-top: 8px;
+    }
+
+    /* Reset Password Modal */
+    .reset-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: rgba(3, 3, 8, 0.78);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+    .reset-overlay.open { display: flex; }
+    .reset-modal {
+      width: 100%;
+      max-width: 420px;
+      background: rgba(14, 12, 18, 0.96);
+      border: 1px solid rgba(239, 35, 60, 0.35);
+      border-radius: 18px;
+      padding: 26px 24px 22px;
+      box-shadow: 0 22px 60px rgba(0, 0, 0, 0.75), 0 0 36px rgba(239, 35, 60, 0.16);
+      position: relative;
+    }
+    .reset-modal-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .reset-modal-title { font-size: 16px; font-weight: 700; color: #fff; }
+    .reset-close-btn {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #cbd5e1;
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 16px;
+      line-height: 1;
+    }
+    .reset-close-btn:hover { background: rgba(239, 35, 60, 0.25); color: #fff; }
+    .reset-msg {
+      font-size: 12.5px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      margin-bottom: 14px;
+      display: none;
+      line-height: 1.45;
+    }
+    .reset-msg.err {
+      display: block;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #fca5a5;
+    }
+    .reset-msg.ok {
+      display: block;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #6ee7b7;
+    }
+    .reset-msg.info {
+      display: block;
+      background: rgba(239, 35, 60, 0.12);
+      border: 1px solid rgba(255, 77, 109, 0.3);
+      color: #fecdd3;
+    }
+    .reset-input {
+      width: 100%;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 9px;
+      padding: 11px 13px;
+      color: #f8fafc;
+      font-size: 13.5px;
+      font-family: inherit;
+      margin-bottom: 12px;
+    }
+    .reset-input:focus {
+      outline: none;
+      border-color: rgba(239, 35, 60, 0.6);
+      box-shadow: 0 0 0 3px rgba(239, 35, 60, 0.15);
+    }
+
     /* Footer & Watermark */
     .card-footer {
       margin-top: 26px;
@@ -441,10 +597,10 @@
         <span id="error-text">Invalid username or password</span>
       </div>
 
-      <!-- Login Form (Only Username, Password, Submit) -->
+      <!-- Login Form -->
       <form id="login-form" autocomplete="off">
         <div class="form-group">
-          <label class="field-label" for="login-username">Username</label>
+          <label class="field-label" for="login-username">Username or Gmail</label>
           <div class="input-wrapper">
             <span class="input-icon">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -457,7 +613,7 @@
               name="username" 
               type="text" 
               class="form-input" 
-              placeholder="Enter username" 
+              placeholder="Enter username or Gmail" 
               autocomplete="off" 
               required 
               autofocus
@@ -466,7 +622,10 @@
         </div>
 
         <div class="form-group">
-          <label class="field-label" for="login-password">Password</label>
+          <div class="label-row">
+            <label class="field-label" for="login-password">Password</label>
+            <button type="button" class="forgot-link" id="open-reset-modal">Forgot Password?</button>
+          </div>
           <div class="input-wrapper">
             <span class="input-icon">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -503,16 +662,69 @@
         </button>
       </form>
 
+      <div class="oauth-divider"><span>OR</span></div>
+
+      <a href="/auth/oauth/google" class="btn-google" id="btn-google-signin">
+        <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+          <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+          <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+          <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+          <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+        </svg>
+        <span>Continue with Google</span>
+      </a>
+      <div class="google-sub-note">Register or sign in with your verified Gmail for an instant Free Tier account</div>
+
       <!-- Watermark Footer -->
       <div class="card-footer">
         <div class="brand-watermark">
           <span class="wm-prefix">Provided by</span> <span class="wm-brand brand-elite">Elite Auth</span>
         </div>
         <div class="access-notice">
-          Strictly Private & Confidential &bull; System Authorized Users Only
+          Official Authentication Portal &bull; Free Trial &amp; Licensed Plans
         </div>
       </div>
 
+    </div>
+  </div>
+
+  <!-- Password Reset Modal -->
+  <div class="reset-overlay" id="reset-overlay" aria-hidden="true">
+    <div class="reset-modal" role="dialog" aria-modal="true" aria-labelledby="reset-title">
+      <div class="reset-modal-hdr">
+        <div class="reset-modal-title" id="reset-title">Reset Account Password</div>
+        <button type="button" class="reset-close-btn" id="close-reset-modal" aria-label="Close">&times;</button>
+      </div>
+      <div id="reset-msg" class="reset-msg"></div>
+
+      <!-- Step 1: Identify account -->
+      <div id="reset-step-1">
+        <label class="field-label" for="reset-identifier">Username or Registered Gmail</label>
+        <input id="reset-identifier" type="text" class="reset-input" placeholder="e.g. yourname or you@gmail.com" autocomplete="off"/>
+        <button type="button" class="btn-submit" id="btn-reset-lookup" style="margin-top:4px;">Continue &rarr;</button>
+      </div>
+
+      <!-- Step 2: Verify & Set New Password -->
+      <div id="reset-step-2" style="display:none;">
+        <div id="reset-otp-wrap" style="display:none;">
+          <label class="field-label" for="reset-otp-code">6-Digit Email Verification Code</label>
+          <input id="reset-otp-code" type="text" class="reset-input" placeholder="Enter 6-digit OTP from Gmail" maxlength="8" autocomplete="off"/>
+        </div>
+        <div id="reset-ownerid-wrap" style="display:none;">
+          <label class="field-label" for="reset-owner-id">Account Owner ID (from Dashboard)</label>
+          <input id="reset-owner-id" type="text" class="reset-input" placeholder="e.g. 9X4A2B7C1D" autocomplete="off"/>
+          <div id="reset-email-wrap" style="display:none;">
+            <label class="field-label" for="reset-verify-email">Registered Gmail Address</label>
+            <input id="reset-verify-email" type="email" class="reset-input" placeholder="you@gmail.com" autocomplete="off"/>
+          </div>
+        </div>
+        <label class="field-label" for="reset-new-password">New Password (min 6 chars)</label>
+        <input id="reset-new-password" type="password" class="reset-input" placeholder="Enter new password" autocomplete="new-password"/>
+        <div style="display:flex;gap:8px;margin-top:6px;">
+          <button type="button" id="btn-reset-back" style="flex:0 0 auto;padding:12px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#cbd5e1;cursor:pointer;font-weight:600;font-size:13px;">Back</button>
+          <button type="button" class="btn-submit" id="btn-reset-confirm" style="margin-top:0;flex:1;">Update Password</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -602,6 +814,134 @@
       errorBox.offsetHeight; /* trigger reflow */
       errorBox.style.animation = null;
     }
+
+    // Show query error (e.g. from Google OAuth redirect)
+    (function checkUrlError() {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const err = params.get('error');
+        if (err) {
+          showError(err);
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
+      } catch (_) {}
+    })();
+
+    // Password Reset Modal Logic
+    (function initResetModal() {
+      const overlay = document.getElementById('reset-overlay');
+      const openBtn = document.getElementById('open-reset-modal');
+      const closeBtn = document.getElementById('close-reset-modal');
+      const step1 = document.getElementById('reset-step-1');
+      const step2 = document.getElementById('reset-step-2');
+      const msgBox = document.getElementById('reset-msg');
+      const idInput = document.getElementById('reset-identifier');
+      const otpWrap = document.getElementById('reset-otp-wrap');
+      const ownerWrap = document.getElementById('reset-ownerid-wrap');
+      const emailWrap = document.getElementById('reset-email-wrap');
+      const lookupBtn = document.getElementById('btn-reset-lookup');
+      const backBtn = document.getElementById('btn-reset-back');
+      const confirmBtn = document.getElementById('btn-reset-confirm');
+      let currentMode = 'owner_id';
+
+      function setMsg(text, cls) {
+        if (!text) { msgBox.className = 'reset-msg'; msgBox.textContent = ''; return; }
+        msgBox.className = 'reset-msg ' + (cls || 'info');
+        msgBox.textContent = text;
+      }
+
+      function openModal() {
+        const curUser = document.getElementById('login-username').value.trim();
+        if (curUser) idInput.value = curUser;
+        step1.style.display = 'block';
+        step2.style.display = 'none';
+        setMsg('', '');
+        overlay.classList.add('open');
+        overlay.setAttribute('aria-hidden', 'false');
+        setTimeout(() => idInput.focus(), 60);
+      }
+
+      function closeModal() {
+        overlay.classList.remove('open');
+        overlay.setAttribute('aria-hidden', 'true');
+      }
+
+      openBtn.addEventListener('click', openModal);
+      closeBtn.addEventListener('click', closeModal);
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
+      backBtn.addEventListener('click', () => {
+        step1.style.display = 'block';
+        step2.style.display = 'none';
+        setMsg('', '');
+      });
+
+      lookupBtn.addEventListener('click', async () => {
+        const identifier = idInput.value.trim();
+        if (!identifier) { setMsg('Enter your username or registered Gmail.', 'err'); return; }
+        lookupBtn.disabled = true;
+        lookupBtn.textContent = 'Checking...';
+        setMsg('', '');
+        try {
+          const res = await fetch('/api/auth/forgot-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ identifier })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.success) {
+            setMsg(data.message || 'Account lookup failed.', 'err');
+            return;
+          }
+          currentMode = data.mode || 'owner_id';
+          otpWrap.style.display = currentMode === 'email_otp' ? 'block' : 'none';
+          ownerWrap.style.display = currentMode === 'owner_id' ? 'block' : 'none';
+          emailWrap.style.display = (currentMode === 'owner_id' && data.has_email && !identifier.includes('@')) ? 'block' : 'none';
+          step1.style.display = 'none';
+          step2.style.display = 'block';
+          setMsg(data.message || 'Verify below to update your password.', 'info');
+        } catch (_) {
+          setMsg('Network error. Please try again.', 'err');
+        } finally {
+          lookupBtn.disabled = false;
+          lookupBtn.innerHTML = 'Continue &rarr;';
+        }
+      });
+
+      confirmBtn.addEventListener('click', async () => {
+        const identifier = idInput.value.trim();
+        const otp_code = (document.getElementById('reset-otp-code').value || '').trim();
+        const owner_id = (document.getElementById('reset-owner-id').value || '').trim();
+        const verify_email = (document.getElementById('reset-verify-email').value || '').trim();
+        const new_password = document.getElementById('reset-new-password').value || '';
+        if (new_password.length < 6) {
+          setMsg('New password must be at least 6 characters.', 'err');
+          return;
+        }
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = 'Updating...';
+        try {
+          const res = await fetch('/api/auth/reset-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ identifier, otp_code, owner_id, verify_email, new_password })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.success) {
+            setMsg(data.message || 'Password reset failed.', 'err');
+            return;
+          }
+          setMsg(data.message || 'Password reset successful!', 'ok');
+          document.getElementById('login-username').value = identifier;
+          document.getElementById('login-password').value = '';
+          setTimeout(() => closeModal(), 1600);
+        } catch (_) {
+          setMsg('Network error. Please try again.', 'err');
+        } finally {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = 'Update Password';
+        }
+      });
+    })();
   </script>
   <script src="{{ url_for('static', filename='js/silk-bg.js') }}" data-color="#a81028" data-sheen="#ff8fa3" data-speed="3.6" data-rotation="-0.785398"></script>
   <script src="{{ url_for('static', filename='js/light-rays-bg.js') }}" data-origin="top-center" data-color="#e11d38" data-opacity="0.26" data-glow="0.28" data-atmosphere="0.08" data-intensity="0.72"></script>

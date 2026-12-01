@@ -72,7 +72,7 @@ def super_admin_required(f):
         if not _platform_user():
             return jsonify({"success": False, "message": "Authentication required"}), 401
         if _platform_role() != "superadmin":
-            return jsonify({"success": False, "message": "Superadmin role required"}), 403
+            return jsonify({"success": False, "message": "Owner access required"}), 403
         return f(*args, **kwargs)
     return decorated
 
@@ -109,7 +109,7 @@ def auth_platform_me():
 @api_login_required
 def list_platform_users():
     if _platform_role() != "superadmin":
-        return jsonify({"success": False, "message": "Superadmin only"}), 403
+        return jsonify({"success": False, "message": "Owner access required"}), 403
     users = db.list_platform_users(_platform_role())
     for u in users:
         u["subscription"] = db.evaluate_user_subscription(u, auto_pause=True)
@@ -120,7 +120,7 @@ def list_platform_users():
 @api_login_required
 def create_platform_user():
     if _platform_role() != "superadmin":
-        return jsonify({"success": False, "message": "Superadmin only"}), 403
+        return jsonify({"success": False, "message": "Owner access required"}), 403
 
     body = request.json or {}
     username = (body.get("username") or "").strip()
@@ -151,7 +151,9 @@ def create_platform_user():
         else:
             seller_api_expires_at = ""
 
-        role_val = (body.get("role") or ("free_user" if db._plan_key(plan) == "free" else "admin")).strip()
+        role_val = (body.get("role") or ("free_user" if db._plan_key(plan) == "free" else "admin")).strip().lower()
+        if role_val == "superadmin":
+            role_val = "admin"
         user = db.create_platform_user(
             username=username,
             email=(body.get("email") or None),
@@ -181,7 +183,7 @@ def create_platform_user():
 @api_login_required
 def update_platform_user(uid):
     if _platform_role() != "superadmin":
-        return jsonify({"success": False, "message": "Superadmin only"}), 403
+        return jsonify({"success": False, "message": "Owner access required"}), 403
 
     body = request.json or {}
     kwargs = {}
@@ -190,7 +192,8 @@ def update_platform_user(uid):
     if "email" in body:
         kwargs["email"] = (body["email"] or None)
     if "role" in body:
-        kwargs["role"] = body["role"]
+        r_req = (body["role"] or "").strip().lower()
+        kwargs["role"] = "admin" if r_req == "superadmin" else r_req
     if "plan" in body:
         kwargs["plan"] = body["plan"]
     if "credits" in body:
@@ -222,7 +225,7 @@ def update_platform_user(uid):
     if target.get("username") == "Dhruv":
         kwargs["username"] = "Dhruv"
         kwargs["role"] = "superadmin"
-        kwargs["plan"] = "Enterprise Superadmin"
+        kwargs["plan"] = "Enterprise Owner"
 
     db.update_platform_user(uid, **kwargs)
     # If plan was renewed/extended to non-expired state, auto-unpause owned apps
@@ -1328,6 +1331,31 @@ def list_support_tickets():
     return jsonify({"success": True, "data": tickets, "open_count": open_count})
 
 
+_MAX_TICKET_ATTACHMENT_CHARS = 3_800_000  # ~2.7 MB binary base64 data URI cap for Render Free Tier stability
+
+
+def _validate_ticket_attachment(body: dict) -> tuple[str, str, str, str | None]:
+    att_data = (body.get("attachment_data") or "").strip()
+    if not att_data:
+        return "", "", "", None
+    if len(att_data) > _MAX_TICKET_ATTACHMENT_CHARS:
+        return "", "", "", "Attachment too large (max 2.5 MB). Compress image or shorten voice note."
+    if not att_data.startswith("data:") or ";base64," not in att_data[:80]:
+        return "", "", "", "Invalid attachment encoding."
+    mime = att_data[5:att_data.index(";")].lower()
+    att_type = (body.get("attachment_type") or "").strip().lower()
+    if mime.startswith("image/"):
+        att_type = "image"
+    elif mime.startswith("audio/"):
+        att_type = "audio"
+    else:
+        att_type = "file"
+    att_name = (body.get("attachment_name") or "").strip()[:120]
+    if not att_name:
+        att_name = "voice-note.webm" if att_type == "audio" else ("attachment.png" if att_type == "image" else "attachment.bin")
+    return att_type, att_name, att_data, None
+
+
 @platform_bp.route("/tickets", methods=["POST"])
 @api_login_required
 def create_support_ticket():
@@ -1335,7 +1363,7 @@ def create_support_ticket():
     if not user:
         return jsonify({"success": False, "message": "Authentication required"}), 401
     body = request.json or {}
-    ticket_type = (body.get("ticket_type") or "purchase").strip().lower()
+    ticket_type = "support" if (body.get("ticket_type") or "purchase").strip().lower() == "support" else "purchase"
     requested_plan = (body.get("requested_plan") or "").strip()
     requested_days = int(body.get("requested_days") or 30)
     payment_method = (body.get("payment_method") or "").strip()
@@ -1343,21 +1371,30 @@ def create_support_ticket():
     subject = (body.get("subject") or "").strip()
     message = (body.get("message") or "").strip()
 
-    if not subject:
-        if requested_plan:
-            dur_lbl = "Lifetime" if requested_days <= 0 else f"{requested_days} Days"
-            subject = f"Purchase Request: {requested_plan} ({dur_lbl})"
-        else:
-            subject = "Support / Plan Inquiry"
+    att_type, att_name, att_data, att_err = _validate_ticket_attachment(body)
+    if att_err:
+        return jsonify({"success": False, "message": att_err}), 400
 
-    if not message:
-        parts = [f"Plan: {requested_plan or 'N/A'}"]
-        parts.append(f"Duration: {'Lifetime' if requested_days <= 0 else str(requested_days) + ' Days'}")
-        if payment_method:
-            parts.append(f"Payment Method: {payment_method}")
-        if payment_reference:
-            parts.append(f"Payment Ref / Txn ID: {payment_reference}")
-        message = " | ".join(parts)
+    if not subject:
+        if ticket_type == "support":
+            subject = "Free Tier Support Request"
+        elif requested_plan:
+            dur_lbl = "Lifetime" if requested_days <= 0 else f"{requested_days} Days"
+            subject = f"Buy Plan: {requested_plan} ({dur_lbl})"
+        else:
+            subject = "Plan Purchase Request"
+
+    if not message and not att_data:
+        if ticket_type == "support":
+            message = "Need assistance with my ELITE AUTH account."
+        else:
+            parts = [f"Plan: {requested_plan or 'Premium'}"]
+            parts.append(f"Duration: {'Lifetime' if requested_days <= 0 else str(requested_days) + ' Days'}")
+            if payment_method:
+                parts.append(f"Payment Method: {payment_method}")
+            if payment_reference:
+                parts.append(f"Payment Ref / Txn ID: {payment_reference}")
+            message = " | ".join(parts)
 
     t = db.create_ticket(
         user_id=user["id"],
@@ -1365,17 +1402,20 @@ def create_support_ticket():
         subject=subject,
         message=message,
         ticket_type=ticket_type,
-        requested_plan=requested_plan,
-        requested_days=requested_days,
-        payment_method=payment_method,
-        payment_reference=payment_reference,
+        requested_plan="" if ticket_type == "support" else requested_plan,
+        requested_days=0 if ticket_type == "support" else requested_days,
+        payment_method="" if ticket_type == "support" else payment_method,
+        payment_reference="" if ticket_type == "support" else payment_reference,
+        attachment_type=att_type,
+        attachment_name=att_name,
+        attachment_data=att_data,
     )
     try:
         from services import mongo_persistence
         mongo_persistence.trigger_sync_async()
     except Exception:
         pass
-    return jsonify({"success": True, "data": t, "message": f"Ticket {t['ticket_number']} created!"}), 201
+    return jsonify({"success": True, "data": t, "message": f"{t['ticket_number']} created!"}), 201
 
 
 @platform_bp.route("/tickets/<int:ticket_id>", methods=["GET"])
@@ -1402,19 +1442,25 @@ def post_ticket_message(ticket_id):
     if role != "superadmin" and int(t["user_id"]) != int(user["id"]):
         return jsonify({"success": False, "message": "Access denied"}), 403
     if t.get("status") == "closed" and role != "superadmin":
-        return jsonify({"success": False, "message": "This ticket is closed."}), 400
+        return jsonify({"success": False, "message": "This ticket is closed and archived in Ticket History."}), 400
 
     body = request.json or {}
     text = (body.get("message") or "").strip()
-    if not text:
-        return jsonify({"success": False, "message": "Message cannot be empty"}), 400
+    att_type, att_name, att_data, att_err = _validate_ticket_attachment(body)
+    if att_err:
+        return jsonify({"success": False, "message": att_err}), 400
+    if not text and not att_data:
+        return jsonify({"success": False, "message": "Enter a message, attach a file/image, or send a voice note"}), 400
 
     msg = db.add_ticket_message(
         ticket_id,
         sender_user_id=user["id"],
         sender_username=user.get("display_name") or user["username"],
-        sender_role="superadmin" if role == "superadmin" else "user",
+        sender_role="owner" if role == "superadmin" else "user",
         message=text,
+        attachment_type=att_type,
+        attachment_name=att_name,
+        attachment_data=att_data,
     )
     try:
         from services import mongo_persistence
@@ -1428,7 +1474,7 @@ def post_ticket_message(ticket_id):
 @api_login_required
 def approve_ticket_plan(ticket_id):
     if _platform_role() != "superadmin":
-        return jsonify({"success": False, "message": "Superadmin only"}), 403
+        return jsonify({"success": False, "message": "Owner access required"}), 403
     admin = _platform_user()
     t = db.get_ticket(ticket_id)
     if not t:
@@ -1474,15 +1520,63 @@ def approve_ticket_plan(ticket_id):
 def set_ticket_status(ticket_id):
     user = _platform_user()
     role = _platform_role()
+    if role != "superadmin":
+        return jsonify({"success": False, "message": "Only the Owner can close or update ticket status."}), 403
     t = db.get_ticket(ticket_id)
     if not t:
         return jsonify({"success": False, "message": "Ticket not found"}), 404
-    if role != "superadmin" and int(t["user_id"]) != int(user["id"]):
-        return jsonify({"success": False, "message": "Access denied"}), 403
     body = request.json or {}
     status = (body.get("status") or "").strip().lower()
-    if role != "superadmin" and status != "closed":
-        return jsonify({"success": False, "message": "Only Superadmin can reopen or approve tickets"}), 403
     if not db.update_ticket_status(ticket_id, status):
         return jsonify({"success": False, "message": "Invalid status"}), 400
+    if status == "closed":
+        db.add_ticket_message(
+            ticket_id,
+            sender_user_id=user["id"],
+            sender_username="ELITE SYSTEM",
+            sender_role="system",
+            message="Ticket closed by Owner — transcript archived in Ticket History.",
+        )
+    elif status == "open":
+        db.add_ticket_message(
+            ticket_id,
+            sender_user_id=user["id"],
+            sender_username="ELITE SYSTEM",
+            sender_role="system",
+            message="Ticket reopened by Owner.",
+        )
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
     return jsonify({"success": True, "ticket": db.get_ticket(ticket_id)})
+
+
+@platform_bp.route("/tickets/<int:ticket_id>", methods=["DELETE"])
+@api_login_required
+def delete_support_ticket(ticket_id):
+    if _platform_role() != "superadmin":
+        return jsonify({"success": False, "message": "Owner access required"}), 403
+    if not db.delete_ticket(ticket_id):
+        return jsonify({"success": False, "message": "Ticket not found"}), 404
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    return jsonify({"success": True, "message": "Ticket permanently deleted"})
+
+
+@platform_bp.route("/tickets/clear-history", methods=["POST"])
+@api_login_required
+def clear_ticket_history():
+    if _platform_role() != "superadmin":
+        return jsonify({"success": False, "message": "Owner access required"}), 403
+    removed = db.clear_closed_tickets()
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    return jsonify({"success": True, "removed": removed, "message": f"Cleared {removed} closed ticket(s) from history"})

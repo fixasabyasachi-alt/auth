@@ -78,7 +78,7 @@ def create_app():
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-Robots-Tag"] = "noarchive, nosnippet"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=(), payment=(), display-capture=()"
+        response.headers["Permissions-Policy"] = "geolocation=(), microphone=(self), camera=(), payment=(), display-capture=()"
         response.headers["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
@@ -86,6 +86,7 @@ def create_app():
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             "font-src 'self' https://fonts.gstatic.com data:; "
             "img-src 'self' data: blob: https:; "
+            "media-src 'self' data: blob:; "
             "connect-src 'self' https: https://cloudflareinsights.com; "
             "frame-src 'self' https://challenges.cloudflare.com; "
             "worker-src 'self' blob:; "

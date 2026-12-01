@@ -224,10 +224,25 @@ def init_db() -> None:
                 sender_username TEXT NOT NULL,
                 sender_role TEXT NOT NULL DEFAULT 'user',
                 message TEXT NOT NULL,
+                attachment_type TEXT DEFAULT '',
+                attachment_name TEXT DEFAULT '',
+                attachment_data TEXT DEFAULT '',
                 created_at TEXT NOT NULL,
                 FOREIGN KEY(ticket_id) REFERENCES support_tickets(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS password_resets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                code TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                used INTEGER DEFAULT 0,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(user_id) REFERENCES platform_users(id) ON DELETE CASCADE
+            );
         """)
+        _ensure_column(conn, "ticket_messages", "attachment_type", "TEXT DEFAULT ''")
+        _ensure_column(conn, "ticket_messages", "attachment_name", "TEXT DEFAULT ''")
+        _ensure_column(conn, "ticket_messages", "attachment_data", "TEXT DEFAULT ''")
 
     _ensure_superadmin()
     _ensure_app_ids()
@@ -244,7 +259,7 @@ def _ensure_superadmin() -> None:
             oid = gen_owner_id()
             cur = conn.execute(
                 """INSERT INTO platform_users(username,email,password_hash,plain_password,role,credits,plan,owner_id,display_name,created_at)
-                   VALUES('Dhruv','dhruv@eliteauth.auth',?,'elite567ii','superadmin',999999,'Enterprise Superadmin',?,'Dhruv-X Elite',?)""",
+                   VALUES('Dhruv','dhruv@eliteauth.auth',?,'elite567ii','superadmin',999999,'Enterprise Owner',?,'Dhruv-X Elite',?)""",
                 (generate_password_hash("elite567ii"), oid, ts_display()),
             )
             amit_id = cur.lastrowid
@@ -252,7 +267,7 @@ def _ensure_superadmin() -> None:
             amit_id = row["id"]
             conn.execute(
                 """UPDATE platform_users 
-                   SET username='Dhruv', email='dhruv@eliteauth.auth', role='superadmin', plan='Enterprise Superadmin', display_name='Dhruv-X Elite', password_hash=?, plain_password='elite567ii'
+                   SET username='Dhruv', email='dhruv@eliteauth.auth', role='superadmin', plan='Enterprise Owner', display_name='Dhruv-X Elite', password_hash=?, plain_password='elite567ii'
                    WHERE id=?""",
                 (generate_password_hash("elite567ii"), amit_id)
             )
@@ -368,7 +383,16 @@ def get_platform_user_by_id(uid: int) -> Optional[dict]:
 
 def get_platform_user_by_username(username: str) -> Optional[dict]:
     with get_conn() as conn:
-        row = conn.execute("SELECT * FROM platform_users WHERE username=?", (username,)).fetchone()
+        row = conn.execute("SELECT * FROM platform_users WHERE lower(username)=lower(?)", (username,)).fetchone()
+        return dict(row) if row else None
+
+
+def get_platform_user_by_email(email: str) -> Optional[dict]:
+    em = (email or "").strip().lower()
+    if not em:
+        return None
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM platform_users WHERE lower(email)=?", (em,)).fetchone()
         return dict(row) if row else None
 
 
@@ -382,26 +406,36 @@ def get_platform_user_by_oauth(provider: str, oauth_id: str) -> Optional[dict]:
         return dict(row) if row else None
 
 
+def link_platform_user_oauth(uid: int, provider: str, oauth_id: str, avatar_url: str = "") -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE platform_users SET oauth_provider=?, oauth_id=?, avatar_url=CASE WHEN ?!='' THEN ? ELSE avatar_url END WHERE id=?",
+            (provider, oauth_id, avatar_url or "", avatar_url or "", int(uid)),
+        )
+    notify_db_write()
+
+
 def create_platform_user_oauth(*, provider: str, oauth_id: str, username: str,
                                email: Optional[str], display_name: str,
-                               avatar_url: str = "") -> dict:
-    """Create a new platform user linked to an OAuth identity."""
+                               avatar_url: str = "", password_hash: str = "oauth_no_password",
+                               plain_password: str = "") -> dict:
+    """Create a new Free Tier platform user linked to a verified OAuth identity."""
     oid = gen_owner_id()
     with get_conn() as conn:
         while conn.execute("SELECT 1 FROM platform_users WHERE owner_id=?", (oid,)).fetchone():
             oid = gen_owner_id()
         free_credits = int(get_setting("free_start_credits", "50"))
-        if provider == "discord":
-            free_credits += 20
         cur = conn.execute(
             """INSERT INTO platform_users
-               (username, email, password_hash, role, credits, plan,
-                owner_id, display_name, created_at, oauth_provider, oauth_id, avatar_url)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+               (username, email, password_hash, plain_password, role, credits, plan,
+                owner_id, display_name, created_at, oauth_provider, oauth_id, avatar_url,
+                seller_api_enabled, plan_expires_at, seller_api_expires_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0,'','')""",
             (
                 username,
                 email,
-                "oauth_no_password",  # cannot log in with password
+                password_hash or "oauth_no_password",
+                plain_password or "",
                 "free_user",
                 free_credits,
                 "Free",
@@ -415,7 +449,9 @@ def create_platform_user_oauth(*, provider: str, oauth_id: str, username: str,
         )
         uid = int(cur.lastrowid)
         row = conn.execute("SELECT * FROM platform_users WHERE id=?", (uid,)).fetchone()
-        return dict(row)
+        res = dict(row)
+    notify_db_write()
+    return res
 
 
 def list_platform_users(viewer_role: str = "superadmin") -> list[dict]:
@@ -1618,7 +1654,7 @@ def evaluate_user_subscription(user_or_uid: Any, *, auto_pause: bool = True) -> 
         keys_used = conn.execute("SELECT COUNT(*) AS c FROM license_keys WHERE owner_user_id=?", (uid,)).fetchone()["c"]
 
     return {
-        "plan": "Enterprise Superadmin" if is_sa else plan_name,
+        "plan": "Enterprise Owner" if is_sa else plan_name,
         "plan_key": pkey,
         "is_superadmin": is_sa,
         "is_expired": plan_expired,
@@ -1682,10 +1718,14 @@ def activate_user_plan(
     return evaluate_user_subscription(uid, auto_pause=False)
 
 
-# ── Support & Plan Purchase Ticket System (with Live Chat) ───────────────────
+# ── Support & Plan Purchase Ticket System (Sequential Numbers + Media + History) ─
 
-def _gen_ticket_number() -> str:
-    return "TKT-" + str(secrets.randbelow(900000) + 100000)
+def _next_ticket_number(conn) -> str:
+    row = conn.execute("SELECT COALESCE(MAX(id), 0) AS mx FROM support_tickets").fetchone()
+    seq = int(row["mx"] or 0) + 1
+    while conn.execute("SELECT 1 FROM support_tickets WHERE ticket_number=?", (f"Ticket #{seq}",)).fetchone():
+        seq += 1
+    return f"Ticket #{seq}"
 
 
 def create_ticket(
@@ -1699,12 +1739,14 @@ def create_ticket(
     requested_days: int = 30,
     payment_method: str = "",
     payment_reference: str = "",
+    attachment_type: str = "",
+    attachment_name: str = "",
+    attachment_data: str = "",
 ) -> dict:
     now = ts_display()
+    ttype = "support" if (ticket_type or "").strip().lower() == "support" else "purchase"
     with get_conn() as conn:
-        tnum = _gen_ticket_number()
-        while conn.execute("SELECT 1 FROM support_tickets WHERE ticket_number=?", (tnum,)).fetchone():
-            tnum = _gen_ticket_number()
+        tnum = _next_ticket_number(conn)
         cur = conn.execute(
             """INSERT INTO support_tickets (
                    ticket_number, user_id, username, ticket_type, subject,
@@ -1712,17 +1754,28 @@ def create_ticket(
                    status, created_at, updated_at
                ) VALUES (?,?,?,?,?,?,?,?,?,'open',?,?)""",
             (
-                tnum, int(user_id), username, ticket_type or "purchase", subject.strip(),
+                tnum, int(user_id), username, ttype, subject.strip(),
                 requested_plan.strip(), int(requested_days or 30),
                 payment_method.strip(), payment_reference.strip(), now, now,
             ),
         )
         tid = int(cur.lastrowid)
-        initial_msg = message.strip() or f"Requested {requested_plan or 'plan'} ({requested_days} days)."
+        initial_msg = (message or "").strip()
+        if not initial_msg and not attachment_data:
+            initial_msg = (
+                "Support request opened."
+                if ttype == "support"
+                else f"Requested {requested_plan or 'plan'} ({requested_days} days)."
+            )
         conn.execute(
-            """INSERT INTO ticket_messages (ticket_id, sender_user_id, sender_username, sender_role, message, created_at)
-               VALUES (?,?,?,?,?,?)""",
-            (tid, int(user_id), username, "user", initial_msg, now),
+            """INSERT INTO ticket_messages (
+                   ticket_id, sender_user_id, sender_username, sender_role,
+                   message, attachment_type, attachment_name, attachment_data, created_at
+               ) VALUES (?,?,?,?,?,?,?,?,?)""",
+            (
+                tid, int(user_id), username, "user",
+                initial_msg, attachment_type or "", attachment_name or "", attachment_data or "", now,
+            ),
         )
     notify_db_write()
     return get_ticket(tid)
@@ -1734,7 +1787,8 @@ def list_tickets(user_id: int, role: str) -> list[dict]:
             rows = conn.execute(
                 """SELECT t.*,
                           (SELECT COUNT(*) FROM ticket_messages m WHERE m.ticket_id=t.id) AS message_count,
-                          (SELECT m.message FROM ticket_messages m WHERE m.ticket_id=t.id ORDER BY m.id DESC LIMIT 1) AS last_message
+                          (SELECT COALESCE(NULLIF(m.message,''), CASE WHEN m.attachment_type='audio' THEN '[Voice Note]' WHEN m.attachment_type='image' THEN '[Image]' WHEN m.attachment_type!='' THEN '[File]' ELSE '' END)
+                           FROM ticket_messages m WHERE m.ticket_id=t.id ORDER BY m.id DESC LIMIT 1) AS last_message
                    FROM support_tickets t
                    ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, t.id DESC"""
             ).fetchall()
@@ -1742,10 +1796,11 @@ def list_tickets(user_id: int, role: str) -> list[dict]:
             rows = conn.execute(
                 """SELECT t.*,
                           (SELECT COUNT(*) FROM ticket_messages m WHERE m.ticket_id=t.id) AS message_count,
-                          (SELECT m.message FROM ticket_messages m WHERE m.ticket_id=t.id ORDER BY m.id DESC LIMIT 1) AS last_message
+                          (SELECT COALESCE(NULLIF(m.message,''), CASE WHEN m.attachment_type='audio' THEN '[Voice Note]' WHEN m.attachment_type='image' THEN '[Image]' WHEN m.attachment_type!='' THEN '[File]' ELSE '' END)
+                           FROM ticket_messages m WHERE m.ticket_id=t.id ORDER BY m.id DESC LIMIT 1) AS last_message
                    FROM support_tickets t
                    WHERE t.user_id=?
-                   ORDER BY t.id DESC""",
+                   ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, t.id DESC""",
                 (int(user_id),),
             ).fetchall()
         return [dict(r) for r in rows]
@@ -1771,16 +1826,28 @@ def add_ticket_message(
     sender_user_id: int,
     sender_username: str,
     sender_role: str,
-    message: str,
+    message: str = "",
+    attachment_type: str = "",
+    attachment_name: str = "",
+    attachment_data: str = "",
 ) -> Optional[dict]:
     now = ts_display()
     with get_conn() as conn:
         if not conn.execute("SELECT 1 FROM support_tickets WHERE id=?", (int(ticket_id),)).fetchone():
             return None
         cur = conn.execute(
-            """INSERT INTO ticket_messages (ticket_id, sender_user_id, sender_username, sender_role, message, created_at)
-               VALUES (?,?,?,?,?,?)""",
-            (int(ticket_id), int(sender_user_id), sender_username, sender_role, message.strip(), now),
+            """INSERT INTO ticket_messages (
+                   ticket_id, sender_user_id, sender_username, sender_role,
+                   message, attachment_type, attachment_name, attachment_data, created_at
+               ) VALUES (?,?,?,?,?,?,?,?,?)""",
+            (
+                int(ticket_id), int(sender_user_id), sender_username, sender_role,
+                (message or "").strip(),
+                (attachment_type or "").strip(),
+                (attachment_name or "").strip(),
+                attachment_data or "",
+                now,
+            ),
         )
         conn.execute("UPDATE support_tickets SET updated_at=? WHERE id=?", (now, int(ticket_id)))
         mid = int(cur.lastrowid)
@@ -1801,3 +1868,64 @@ def update_ticket_status(ticket_id: int, status: str) -> bool:
     if ok:
         notify_db_write()
     return ok
+
+
+def delete_ticket(ticket_id: int) -> bool:
+    with get_conn() as conn:
+        conn.execute("DELETE FROM ticket_messages WHERE ticket_id=?", (int(ticket_id),))
+        cur = conn.execute("DELETE FROM support_tickets WHERE id=?", (int(ticket_id),))
+        ok = cur.rowcount > 0
+    if ok:
+        notify_db_write()
+    return ok
+
+
+def clear_closed_tickets() -> int:
+    with get_conn() as conn:
+        closed_ids = [
+            int(r["id"])
+            for r in conn.execute("SELECT id FROM support_tickets WHERE status='closed'").fetchall()
+        ]
+        if not closed_ids:
+            return 0
+        placeholders = ",".join("?" for _ in closed_ids)
+        conn.execute(f"DELETE FROM ticket_messages WHERE ticket_id IN ({placeholders})", closed_ids)
+        cur = conn.execute(f"DELETE FROM support_tickets WHERE id IN ({placeholders})", closed_ids)
+        count = int(cur.rowcount or 0)
+    if count > 0:
+        notify_db_write()
+    return count
+
+
+# ── Password Reset Codes ─────────────────────────────────────────────────────
+
+def create_password_reset_code(user_id: int, ttl_minutes: int = 15) -> str:
+    code = f"{secrets.randbelow(900000) + 100000}"
+    exp = (datetime.utcnow() + timedelta(minutes=ttl_minutes)).strftime("%Y-%m-%d %H:%M:%S")
+    with get_conn() as conn:
+        conn.execute("UPDATE password_resets SET used=1 WHERE user_id=? AND used=0", (int(user_id),))
+        conn.execute(
+            "INSERT INTO password_resets(user_id, code, expires_at, used, created_at) VALUES(?,?,?,0,?)",
+            (int(user_id), code, exp, ts_display()),
+        )
+    notify_db_write()
+    return code
+
+
+def verify_and_consume_password_reset_code(user_id: int, code: str) -> bool:
+    c = (code or "").strip()
+    if not c:
+        return False
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM password_resets WHERE user_id=? AND code=? AND used=0 ORDER BY id DESC LIMIT 1",
+            (int(user_id), c),
+        ).fetchone()
+        if not row:
+            return False
+        if is_expired(row["expires_at"]):
+            conn.execute("UPDATE password_resets SET used=1 WHERE id=?", (int(row["id"]),))
+            return False
+        conn.execute("UPDATE password_resets SET used=1 WHERE id=?", (int(row["id"]),))
+    notify_db_write()
+    return True
