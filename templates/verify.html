@@ -4,7 +4,7 @@
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
 <title>Just a moment... — {{ host_label }}</title>
-<link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}?v=6.0"/>
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}?v=7.0"/>
 <script src="{{ url_for('static', filename='js/site-guard.js') }}?v=2.0"></script>
 {% if turnstile_site_key %}
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
@@ -38,11 +38,10 @@
     margin-bottom: 18px;
   }
   .vf-brand img {
-    width: 34px;
-    height: 34px;
+    width: auto;
+    height: 48px;
     object-fit: contain;
-    border-radius: 8px;
-    filter: drop-shadow(0 0 12px rgba(239, 35, 60, 0.5));
+    filter: drop-shadow(0 0 14px rgba(239, 35, 60, 0.55));
   }
   .vf-domain {
     font-size: 28px;
@@ -161,7 +160,7 @@
 <div class="vf-page">
   <main class="vf-main">
     <div class="vf-brand">
-      <img src="{{ url_for('static', filename='img/logo.png') }}?v=6.0" alt="ELITE AUTH"/>
+      <img src="{{ url_for('static', filename='img/logo.png') }}?v=7.0" alt="ELITE AUTH"/>
       <div class="vf-domain">{{ host_label }}</div>
     </div>
 

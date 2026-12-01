@@ -114,7 +114,7 @@ html, body {
   gap: 20px;
 }
 .navbar .nav-logo-img {
-  height: 24px;
+  height: 36px;
   transition: height 0.42s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .navbar .nav-brand {
@@ -137,7 +137,7 @@ html, body {
   transition: padding 0.42s cubic-bezier(0.22, 1, 0.36, 1), font-size 0.38s ease, transform 0.16s ease, box-shadow 0.2s ease;
 }
 .navbar.nav-scrolled .nav-logo-img,
-.navbar.nav-full .nav-logo-img { height: 30px; }
+.navbar.nav-full .nav-logo-img { height: 44px; }
 .navbar.nav-scrolled .nav-brand,
 .navbar.nav-full .nav-brand { font-size: 20px; letter-spacing: 1.4px; }
 .navbar.nav-scrolled .nav-links,
@@ -353,7 +353,7 @@ html, body {
   align-items: center;
   gap: 9px;
 }
-.footer-logo-img { height: 26px; width: auto; }
+.footer-logo-img { height: 42px; width: auto; }
 .footer-brand {
   font-family: var(--font-head);
   font-size: 17px;
