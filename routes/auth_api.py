@@ -60,10 +60,36 @@ def _oauth_redirect_uri(endpoint: str) -> str:
     return url_for(endpoint, _external=True, _scheme=scheme)
 
 
+def _get_runtime_val(env_key: str, setting_key: str, default: str = "") -> str:
+    v = (os.environ.get(env_key) or getattr(cfg, env_key, "") or "").strip()
+    if v:
+        return v
+    try:
+        from services import mongo_persistence
+        rc = mongo_persistence.get_runtime_config()
+        mv = str(rc.get(setting_key) or rc.get(env_key) or "").strip()
+        if mv:
+            return mv
+    except Exception:
+        pass
+    try:
+        sv = (db.get_setting(setting_key, "") or "").strip()
+        if sv:
+            return sv
+    except Exception:
+        pass
+    return default
+
+
 def _get_google_oauth_creds() -> tuple[str, str]:
-    cid = (os.environ.get("GOOGLE_CLIENT_ID") or GOOGLE_CLIENT_ID or db.get_setting("google_client_id", "") or "").strip()
-    csec = (os.environ.get("GOOGLE_CLIENT_SECRET") or GOOGLE_CLIENT_SECRET or db.get_setting("google_client_secret", "") or "").strip()
+    cid = _get_runtime_val("GOOGLE_CLIENT_ID", "google_client_id", "")
+    csec = _get_runtime_val("GOOGLE_CLIENT_SECRET", "google_client_secret", "")
     return cid, csec
+
+
+def _stamp_fresh_login() -> None:
+    session["login_nonce"] = secrets.token_hex(16)
+    session["just_logged_in"] = True
 
 
 def _sync_db_async() -> None:
@@ -99,10 +125,10 @@ def _send_email_message(to_email: str, subject: str, body_text: str) -> tuple[bo
     if not to_email:
         return False, "no_email"
 
-    resend_key = (os.environ.get("RESEND_API_KEY") or "").strip()
+    resend_key = _get_runtime_val("RESEND_API_KEY", "resend_api_key", "")
     if resend_key:
         try:
-            resend_from = (os.environ.get("RESEND_FROM") or os.environ.get("SMTP_FROM") or "ELITE AUTH <onboarding@resend.dev>").strip()
+            resend_from = _get_runtime_val("RESEND_FROM", "resend_from", "") or _get_runtime_val("SMTP_FROM", "smtp_from", "") or "ELITE AUTH <onboarding@resend.dev>"
             r = requests.post(
                 "https://api.resend.com/emails",
                 headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
@@ -115,11 +141,12 @@ def _send_email_message(to_email: str, subject: str, body_text: str) -> tuple[bo
         except Exception as e:
             return False, str(e)
 
-    user = (os.environ.get("SMTP_USER") or getattr(cfg, "SMTP_USER", "") or "").strip()
-    pwd = (os.environ.get("SMTP_PASS") or getattr(cfg, "SMTP_PASS", "") or "").strip()
-    host = (os.environ.get("SMTP_HOST") or getattr(cfg, "SMTP_HOST", "") or ("smtp.gmail.com" if user else "")).strip()
-    port = int(os.environ.get("SMTP_PORT") or getattr(cfg, "SMTP_PORT", 587) or 587)
-    sender = (os.environ.get("SMTP_FROM") or getattr(cfg, "SMTP_FROM", "") or user).strip()
+    user = _get_runtime_val("SMTP_USER", "smtp_user", "")
+    pwd = _get_runtime_val("SMTP_PASS", "smtp_pass", "").replace(" ", "")
+    host = _get_runtime_val("SMTP_HOST", "smtp_host", "") or ("smtp.gmail.com" if user else "")
+    port_raw = _get_runtime_val("SMTP_PORT", "smtp_port", "465" if host == "smtp.gmail.com" else "587")
+    port = int(port_raw or "465")
+    sender = _get_runtime_val("SMTP_FROM", "smtp_from", "") or user
     if not (host and user and pwd):
         return False, "smtp_not_configured"
     try:
@@ -198,6 +225,7 @@ def login_api():
             session["permissions"] = member["permissions"]
             session["ap_user"] = member["username"]
             session["ap_role"] = "team_member"
+            _stamp_fresh_login()
 
             return jsonify({
                 "success": True,
@@ -232,6 +260,7 @@ def login_api():
     session["display_name"] = user.get("display_name") or user["username"]
     session["ap_user"] = user["username"]
     session["ap_role"] = user["role"]
+    _stamp_fresh_login()
 
     # Also keep plain_password updated if not set
     if not user.get("plain_password"):
@@ -334,6 +363,7 @@ def register_api():
     session["display_name"] = user.get("display_name") or user["username"]
     session["ap_user"] = user["username"]
     session["ap_role"] = user["role"]
+    _stamp_fresh_login()
 
     return jsonify({
         "success": True,
@@ -415,6 +445,7 @@ def impersonate_api(uid):
     session["ap_role"] = target["role"]
     session["is_impersonating"] = True
     session["target_username"] = target["username"]
+    _stamp_fresh_login()
 
     return jsonify({
         "success": True,
@@ -449,6 +480,7 @@ def revert_impersonate_api():
     session["display_name"] = admin_user.get("display_name") or admin_user["username"]
     session["ap_user"] = admin_user["username"]
     session["ap_role"] = admin_user["role"]
+    _stamp_fresh_login()
 
     if request.is_json or request.headers.get("Accept") == "application/json":
         return jsonify({"success": True, "message": "Returned to superadmin", "redirect": "/dashboard"})
@@ -648,6 +680,7 @@ def oauth_google_callback():
         session["display_name"] = user.get("display_name") or user["username"]
         session["ap_user"] = user["username"]
         session["ap_role"] = user["role"]
+        _stamp_fresh_login()
 
         return redirect(url_for("pages.dashboard_page"))
     except Exception as e:
@@ -717,6 +750,7 @@ def oauth_discord_callback():
         session["display_name"] = user.get("display_name") or user["username"]
         session["ap_user"] = user["username"]
         session["ap_role"] = user["role"]
+        _stamp_fresh_login()
 
         return redirect(url_for("pages.dashboard_page"))
     except Exception as e:

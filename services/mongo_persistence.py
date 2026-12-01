@@ -235,3 +235,70 @@ def stop_background_sync() -> None:
 
 def status() -> dict:
     return dict(_state)
+
+
+# ── Runtime Config Collection (independent of SQLite GridFS snapshots) ───────
+
+_rc_cache: dict = {}
+_rc_cache_ts: float = 0.0
+_rc_lock = threading.Lock()
+_RC_COLLECTION = "runtime_config"
+_RC_DOC_ID = "app_config"
+
+
+def get_runtime_config(force_refresh: bool = False) -> dict:
+    """Fetch live OAuth/SMTP runtime config from MongoDB (60s in-memory cache)."""
+    import time as _time
+    global _rc_cache, _rc_cache_ts
+    now = _time.monotonic()
+    with _rc_lock:
+        if not force_refresh and _rc_cache and (now - _rc_cache_ts) < 60.0:
+            return dict(_rc_cache)
+
+    if not MONGODB_URIS:
+        return dict(_rc_cache)
+
+    for uri in MONGODB_URIS:
+        try:
+            client = _client(uri)
+            doc = client[MONGODB_DB_NAME][_RC_COLLECTION].find_one({"_id": _RC_DOC_ID})
+            client.close()
+            if doc:
+                clean = {k: v for k, v in doc.items() if k != "_id"}
+                with _rc_lock:
+                    _rc_cache = clean
+                    _rc_cache_ts = _time.monotonic()
+                return dict(clean)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("MongoDB runtime_config read failed: %s", exc)
+    return dict(_rc_cache)
+
+
+def set_runtime_config(updates: dict) -> dict:
+    """Upsert runtime_config keys across all configured MongoDB clusters."""
+    import time as _time
+    global _rc_cache, _rc_cache_ts
+    if not MONGODB_URIS:
+        return {"ok": False, "error": "No MongoDB URIs configured", "updated": 0}
+    sent = 0
+    last_err = ""
+    payload = {str(k): str(v) for k, v in (updates or {}).items()}
+    payload["updated_at"] = datetime.now(timezone.utc).isoformat()
+    for uri in MONGODB_URIS:
+        try:
+            client = _client(uri)
+            client[MONGODB_DB_NAME][_RC_COLLECTION].update_one(
+                {"_id": _RC_DOC_ID},
+                {"$set": payload},
+                upsert=True,
+            )
+            client.close()
+            sent += 1
+        except Exception as exc:  # noqa: BLE001
+            last_err = str(exc)[:300]
+            log.warning("MongoDB runtime_config write failed: %s", exc)
+    if sent > 0:
+        with _rc_lock:
+            _rc_cache.update(payload)
+            _rc_cache_ts = _time.monotonic()
+    return {"ok": sent > 0, "clusters_updated": sent, "total_clusters": len(MONGODB_URIS), "error": last_err}

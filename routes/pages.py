@@ -2,7 +2,7 @@
 SynDex Auth Platform - Web Page Routes
 """
 
-from flask import Blueprint, render_template, redirect, url_for, session, jsonify, request
+from flask import Blueprint, render_template, redirect, url_for, session, jsonify, request, make_response
 from .auth_api import login_required
 from config import PUBLIC_BASE_URL
 
@@ -20,33 +20,49 @@ def _server_base_url() -> str:
     return request.url_root.rstrip("/")
 
 
+def _clear_auth_response(html_body: str):
+    """Clear any existing login session so opening homepage/login/register never auto-logs in."""
+    if session.get("user_id") or session.get("login_nonce"):
+        session.clear()
+    resp = make_response(html_body)
+    resp.delete_cookie("elite_session", path="/")
+    return resp
+
+
 @pages_bp.route("/")
 def home_page():
     """Public landing page or KeyAuth query params handler."""
     if request.args.get("type") or (request.args.get("ownerid") and request.args.get("name")):
         from flask import current_app
         return current_app.view_functions["keyauth_compat"]()
-    return render_template("index.html", server_base_url=_server_base_url())
+    return _clear_auth_response(render_template("index.html", server_base_url=_server_base_url()))
 
 
 @pages_bp.route("/login")
 def login_page():
-    """Login page — always requires explicit username & password entry."""
-    return render_template("login.html", server_base_url=_server_base_url())
+    """Login page — always clears old session and requires explicit login."""
+    return _clear_auth_response(render_template("login.html", server_base_url=_server_base_url()))
 
 
 @pages_bp.route("/register")
 def register_page():
     """Public Free Tier registration page with real Gmail OTP verification & Google Sign-In."""
-    return render_template("register.html", server_base_url=_server_base_url())
+    return _clear_auth_response(render_template("register.html", server_base_url=_server_base_url()))
 
 
 @pages_bp.route("/dashboard")
 @pages_bp.route("/dashboard/<path:subpath>")
 @login_required
 def dashboard_page(subpath=""):
-    """Developer Control Panel."""
+    """Developer Control Panel — requires an active tab-bound login nonce."""
     user_id = session.get("user_id")
+    tab_nonce = session.get("login_nonce") or ""
+    if not user_id or not tab_nonce:
+        session.clear()
+        resp = redirect(url_for("pages.login_page"))
+        resp.delete_cookie("elite_session", path="/")
+        return resp
+    is_fresh_login = bool(session.pop("just_logged_in", False))
     from database import db
     user = db.get_platform_user_by_id(user_id) if user_id else None
     if not user:
@@ -75,7 +91,14 @@ def dashboard_page(subpath=""):
         apps = [assigned_app] if assigned_app else []
     else:
         apps = db.list_applications(user["id"], user["role"])
-    return render_template("dashboard.html", user=user_dict, apps=apps, server_base_url=_server_base_url())
+    return render_template(
+        "dashboard.html",
+        user=user_dict,
+        apps=apps,
+        server_base_url=_server_base_url(),
+        tab_nonce=tab_nonce,
+        is_fresh_login=is_fresh_login,
+    )
 
 
 @pages_bp.route("/docs")

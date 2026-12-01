@@ -269,6 +269,8 @@ def impersonate_platform_user(uid):
     session["ap_role"] = target["role"]
     session["is_impersonating"] = True
     session["target_username"] = target["username"]
+    session["login_nonce"] = secrets.token_hex(16)
+    session["just_logged_in"] = True
 
     return jsonify({
         "success": True,
@@ -299,6 +301,8 @@ def revert_platform_impersonation():
     session["display_name"] = admin_user.get("display_name") or admin_user["username"]
     session["ap_user"] = admin_user["username"]
     session["ap_role"] = admin_user["role"]
+    session["login_nonce"] = secrets.token_hex(16)
+    session["just_logged_in"] = True
 
     return jsonify({"success": True, "redirect": "/dashboard"})
 

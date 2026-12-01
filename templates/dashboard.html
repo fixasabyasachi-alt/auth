@@ -15,6 +15,35 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/shiny-text.css') }}"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/star-border.css') }}"/>
 <script>
+  // Strict per-tab session guard: closing/reopening browser or tab ALWAYS forces fresh password login
+  (function() {
+    var expected = {{ (tab_nonce or '') | tojson | safe }};
+    var isFresh = {{ 'true' if is_fresh_login else 'false' }};
+    function forceRelogin() {
+      try { document.documentElement.style.visibility = 'hidden'; } catch (_) {}
+      try { sessionStorage.removeItem('elite_tab_nonce'); } catch (_) {}
+      try { fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', keepalive: true }); } catch (_) {}
+      window.location.replace('/login');
+    }
+    try {
+      if (isFresh && expected) {
+        sessionStorage.setItem('elite_tab_nonce', expected);
+      } else if (!expected || sessionStorage.getItem('elite_tab_nonce') !== expected) {
+        forceRelogin();
+      }
+    } catch (_) {
+      forceRelogin();
+    }
+    window.addEventListener('pageshow', function(ev) {
+      try {
+        if (ev.persisted || !expected || sessionStorage.getItem('elite_tab_nonce') !== expected) {
+          forceRelogin();
+        }
+      } catch (_) {
+        forceRelogin();
+      }
+    });
+  })();
   window.ELITE_SERVER_URL = {{ server_base_url | tojson | safe }};
   window.INITIAL_USER = {{ user | tojson | safe if user else 'null' }};
   window.INITIAL_APPS = {{ apps | tojson | safe if apps else '[]' }};

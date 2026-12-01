@@ -158,6 +158,8 @@ def create_app():
                         needs_verify = True
 
             if needs_verify:
+                if is_home and session.get("user_id"):
+                    session.clear()
                 host_label = (
                     request.headers.get("X-Forwarded-Host")
                     or request.host
