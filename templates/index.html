@@ -167,39 +167,6 @@ html,body{width:100%;overflow-x:clip}
 .ah-cta-title{font-family:var(--font-head);font-size:22px;font-weight:700;color:#fff;margin-bottom:5px}
 .ah-cta-sub{font-size:13px;color:#888}
 @media(max-width:600px){.ah-cta{flex-direction:column;text-align:center}}
-/* Developer SpotlightCard Section (React Bits Profile Card Layout) */
-.ah-dev-sec{width:100%;padding:20px 24px 84px;background:transparent;position:relative;z-index:1}
-.ah-dev-inner{max-width:1160px;margin:0 auto}
-.ah-dev-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;align-items:stretch;perspective:1200px}
-@media(max-width:1040px){.ah-dev-grid{grid-template-columns:repeat(2,minmax(0,1fr));max-width:820px;margin:0 auto}}
-@media(max-width:680px){.ah-dev-grid{grid-template-columns:1fr;max-width:400px;margin:0 auto}}
-.ah-dev-grid [data-spotlight-card]{transform-style:preserve-3d;will-change:transform;transition:transform .18s cubic-bezier(.22,1,.36,1),box-shadow .25s ease,border-color .25s ease;cursor:pointer}
-.ah-dev-grid [data-spotlight-card].tilting{transition:transform .05s linear,box-shadow .2s ease;box-shadow:0 34px 80px rgba(0,0,0,.75),0 0 50px rgba(200,16,46,.35),inset 0 1px 0 rgba(255,255,255,.24)!important}
-.ah-dev-grid [data-spotlight-card] .ah-dev-card{transform-style:preserve-3d}
-.ah-dev-grid [data-spotlight-card] .ah-dev-avatar{transform:translateZ(26px);transition:transform .2s ease;box-shadow:0 8px 24px rgba(0,0,0,.4)}
-.ah-dev-grid [data-spotlight-card] .ah-dev-name{transform:translateZ(20px);transition:transform .2s ease}
-.ah-dev-grid [data-spotlight-card] .ah-dev-role{transform:translateZ(14px);transition:transform .2s ease}
-.ah-dev-grid [data-spotlight-card] .ah-dev-tags{transform:translateZ(16px);transition:transform .2s ease}
-.ah-dev-grid [data-spotlight-card] .ah-dev-stats{transform:translateZ(18px);transition:transform .2s ease}
-.ah-dev-grid [data-spotlight-card] .ah-dev-actions{transform:translateZ(24px);transition:transform .2s ease}
-.ah-dev-card{display:flex;flex-direction:column;gap:0;text-align:left}
-.ah-dev-header{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:18px}
-.ah-dev-avatar{width:68px;height:68px;border-radius:50%;object-fit:cover;display:block;background:#1a1a1f;border:1px solid rgba(255,255,255,0.12)}
-.ah-dev-share{width:34px;height:34px;border-radius:10px;background:transparent;border:1px solid transparent;color:#a1a1aa;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:all .2s}
-.ah-dev-share:hover{color:#fff;background:rgba(255,255,255,0.06);border-color:rgba(255,255,255,0.1)}
-.ah-dev-name{font-family:'Outfit',sans-serif;font-size:24px;font-weight:700;letter-spacing:-0.2px;color:#fff;line-height:1.2;margin-bottom:4px}
-.ah-dev-role{font-size:14px;color:#9ca3af;font-weight:400;margin-bottom:16px}
-.ah-dev-tags{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:22px}
-.ah-dev-tag{padding:5px 12px;border-radius:9px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.08);color:#e4e4e7;font-size:12px;font-weight:500}
-.ah-dev-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:4px 0 22px;text-align:center}
-.ah-dev-stat-val{font-size:15px;font-weight:700;color:#fff;margin-bottom:3px}
-.ah-dev-stat-lbl{font-size:12px;color:#9ca3af}
-.ah-dev-actions{display:flex;align-items:center;gap:10px}
-.ah-dev-touch{flex:1;height:46px;border-radius:999px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.08);color:#fff;font-size:14px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:all .2s}
-.ah-dev-touch:hover{background:rgba(255,255,255,0.14);border-color:rgba(255,255,255,0.18)}
-.ah-dev-bookmark{width:46px;height:46px;flex-shrink:0;border-radius:50%;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.08);color:#e4e4e7;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:all .2s}
-.ah-dev-bookmark:hover{background:rgba(255,255,255,0.14);border-color:rgba(255,255,255,0.18);color:#fff}
-.ah-dev-toast{margin-top:10px;text-align:center;font-size:11.5px;color:#4ade80;min-height:16px}
 </style>
 </head>
 <body>
@@ -219,7 +186,6 @@ html,body{width:100%;overflow-x:clip}
     </a>
     <div class="nav-links">
       <a href="#features">Features</a>
-      <a href="#developer">Developer</a>
       <a href="/docs">Docs & SDK</a>
       <a href="/integrate">Integrate</a>
       <a href="https://discord.gg/jgj7YAQVfF" target="_blank" rel="noopener noreferrer">Discord</a>
@@ -367,152 +333,6 @@ KeyAuthApp.license(key);</pre>
   </div>
 </section>
 
-<!-- DEVELOPER SPOTLIGHT -->
-<section class="ah-dev-sec" id="developer">
-  <div class="ah-dev-inner">
-    <div class="ah-feat-hdr" style="margin-bottom:28px;" data-animated-content data-distance="45" data-duration="0.7">
-      <div class="ah-feat-label">Developers</div>
-      <h2 class="ah-feat-title">Meet the Team</h2>
-    </div>
-    <div class="ah-dev-grid" data-animated-content data-distance="70" data-duration="0.8" data-stagger="0.12" data-blur="4">
-      <div data-spotlight-card data-spotlight-color="#ffffff" data-intensity="0.15" data-spotlight-size="240" data-softness="0.7" data-shape="circle" data-border-glow="0.6" data-proximity="80" data-ambient="false" data-flare="true">
-        <div class="ah-dev-card">
-          <div class="ah-dev-header">
-            <img src="{{ url_for('static', filename='img/zixa-avatar.webp') }}?v=2.0" alt="zixa" class="ah-dev-avatar" id="zixa-avatar-img"/>
-            <button type="button" class="ah-dev-share" title="Copy Discord Profile Link" onclick="navigator.clipboard?.writeText('https://discord.gg/jgj7YAQVfF');document.getElementById('zixa-copy-msg').textContent='Discord link copied!';setTimeout(()=>document.getElementById('zixa-copy-msg').textContent='',1800)">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-            </button>
-          </div>
-
-          <div class="ah-dev-name">zixa</div>
-          <div class="ah-dev-role">UI &amp; IMGUI Developer</div>
-
-          <div class="ah-dev-tags">
-            <span class="ah-dev-tag">IMGUI</span>
-            <span class="ah-dev-tag">UI Design</span>
-            <span class="ah-dev-tag">C++ / WebGL</span>
-          </div>
-
-          <div class="ah-dev-stats">
-            <div>
-              <div class="ah-dev-stat-val">★ 5.0</div>
-              <div class="ah-dev-stat-lbl">Rating</div>
-            </div>
-            <div>
-              <div class="ah-dev-stat-val">50+</div>
-              <div class="ah-dev-stat-lbl">UI &amp; IMGUI</div>
-            </div>
-            <div>
-              <div class="ah-dev-stat-val">4+ Yrs</div>
-              <div class="ah-dev-stat-lbl">Experience</div>
-            </div>
-          </div>
-
-          <div class="ah-dev-actions">
-            <a href="https://discord.gg/jgj7YAQVfF" target="_blank" rel="noopener noreferrer" class="ah-dev-touch" title="Join Discord Server">
-              Get in touch
-            </a>
-            <button type="button" class="ah-dev-bookmark" title="Copy Discord ID: 1352309642721755137" onclick="navigator.clipboard?.writeText('1352309642721755137');document.getElementById('zixa-copy-msg').textContent='Discord ID copied: 1352309642721755137';setTimeout(()=>document.getElementById('zixa-copy-msg').textContent='',2000)">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
-            </button>
-          </div>
-          <div class="ah-dev-toast" id="zixa-copy-msg"></div>
-        </div>
-      </div>
-
-      <div data-spotlight-card data-spotlight-color="#ffffff" data-intensity="0.15" data-spotlight-size="240" data-softness="0.7" data-shape="circle" data-border-glow="0.6" data-proximity="80" data-ambient="false" data-flare="true">
-        <div class="ah-dev-card">
-          <div class="ah-dev-header">
-            <img src="{{ url_for('static', filename='img/dhruv-avatar.webp') }}?v=2.0" alt="Dhruv" class="ah-dev-avatar" id="dhruv-avatar-img"/>
-            <button type="button" class="ah-dev-share" title="Copy Discord Profile Link" onclick="navigator.clipboard?.writeText('https://discord.gg/jgj7YAQVfF');document.getElementById('dhruv-copy-msg').textContent='Discord link copied!';setTimeout(()=>document.getElementById('dhruv-copy-msg').textContent='',1800)">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-            </button>
-          </div>
-
-          <div class="ah-dev-name">Dhruv</div>
-          <div class="ah-dev-role">Core Developer &amp; Manager</div>
-
-          <div class="ah-dev-tags">
-            <span class="ah-dev-tag">Full-Stack</span>
-            <span class="ah-dev-tag">Backend &amp; APIs</span>
-            <span class="ah-dev-tag">Management</span>
-          </div>
-
-          <div class="ah-dev-stats">
-            <div>
-              <div class="ah-dev-stat-val">★ 5.0</div>
-              <div class="ah-dev-stat-lbl">Rating</div>
-            </div>
-            <div>
-              <div class="ah-dev-stat-val">60+</div>
-              <div class="ah-dev-stat-lbl">Builds</div>
-            </div>
-            <div>
-              <div class="ah-dev-stat-val">4+ Yrs</div>
-              <div class="ah-dev-stat-lbl">Experience</div>
-            </div>
-          </div>
-
-          <div class="ah-dev-actions">
-            <a href="https://discord.gg/jgj7YAQVfF" target="_blank" rel="noopener noreferrer" class="ah-dev-touch" title="Join Discord Server">
-              Get in touch
-            </a>
-            <button type="button" class="ah-dev-bookmark" title="Copy Discord ID: 1561247459164823621" onclick="navigator.clipboard?.writeText('1561247459164823621');document.getElementById('dhruv-copy-msg').textContent='Discord ID copied: 1561247459164823621';setTimeout(()=>document.getElementById('dhruv-copy-msg').textContent='',2000)">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
-            </button>
-          </div>
-          <div class="ah-dev-toast" id="dhruv-copy-msg"></div>
-        </div>
-      </div>
-
-      <div data-spotlight-card data-spotlight-color="#ffffff" data-intensity="0.15" data-spotlight-size="240" data-softness="0.7" data-shape="circle" data-border-glow="0.6" data-proximity="80" data-ambient="false" data-flare="true">
-        <div class="ah-dev-card">
-          <div class="ah-dev-header">
-            <img src="{{ url_for('static', filename='img/prince-avatar.webp') }}?v=1.0" alt="Pʀɪɴᴄᴇ" class="ah-dev-avatar" id="prince-avatar-img"/>
-            <button type="button" class="ah-dev-share" title="Copy Discord Profile Link" onclick="navigator.clipboard?.writeText('https://discord.gg/jgj7YAQVfF');document.getElementById('prince-copy-msg').textContent='Discord link copied!';setTimeout(()=>document.getElementById('prince-copy-msg').textContent='',1800)">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-            </button>
-          </div>
-
-          <div class="ah-dev-name">Pʀɪɴᴄᴇ</div>
-          <div class="ah-dev-role">Developer &amp; Systems Lead</div>
-
-          <div class="ah-dev-tags">
-            <span class="ah-dev-tag">C++ / Loaders</span>
-            <span class="ah-dev-tag">Security</span>
-            <span class="ah-dev-tag">Automation</span>
-          </div>
-
-          <div class="ah-dev-stats">
-            <div>
-              <div class="ah-dev-stat-val">★ 5.0</div>
-              <div class="ah-dev-stat-lbl">Rating</div>
-            </div>
-            <div>
-              <div class="ah-dev-stat-val">45+</div>
-              <div class="ah-dev-stat-lbl">Projects</div>
-            </div>
-            <div>
-              <div class="ah-dev-stat-val">4+ Yrs</div>
-              <div class="ah-dev-stat-lbl">Experience</div>
-            </div>
-          </div>
-
-          <div class="ah-dev-actions">
-            <a href="https://discord.gg/jgj7YAQVfF" target="_blank" rel="noopener noreferrer" class="ah-dev-touch" title="Join Discord Server">
-              Get in touch
-            </a>
-            <button type="button" class="ah-dev-bookmark" title="Copy Discord ID: 1391084088655609928" onclick="navigator.clipboard?.writeText('1391084088655609928');document.getElementById('prince-copy-msg').textContent='Discord ID copied: 1391084088655609928';setTimeout(()=>document.getElementById('prince-copy-msg').textContent='',2000)">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
-            </button>
-          </div>
-          <div class="ah-dev-toast" id="prince-copy-msg"></div>
-        </div>
-      </div>
-    </div>
-  </div>
-</section>
-
 <!-- FOOTER -->
 <footer class="footer">
   <div class="footer-inner">
@@ -615,43 +435,6 @@ document.querySelectorAll('a[href^="#"]').forEach(a => {
     card.style.transform = '';
     card.style.removeProperty('--mx');
     card.style.removeProperty('--my');
-  });
-})();
-
-/* High-fidelity 3D tilt animation for Developer Spotlight cards */
-(() => {
-  const cards = document.querySelectorAll('.ah-dev-grid [data-spotlight-card]');
-  if (!cards.length || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const MAX = 16;
-
-  cards.forEach(card => {
-    let px = 0, py = 0;
-    let rafId = 0;
-
-    const renderTilt = () => {
-      card.style.transform = `perspective(1000px) rotateX(${(-py * MAX).toFixed(2)}deg) rotateY(${(px * MAX).toFixed(2)}deg) translateY(-6px) scale3d(1.03, 1.03, 1.03)`;
-    };
-
-    card.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'touch') return;
-      const r = card.getBoundingClientRect();
-      px = (e.clientX - r.left) / r.width - 0.5;
-      py = (e.clientY - r.top) / r.height - 0.5;
-      card.classList.add('tilting');
-      cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(renderTilt);
-    });
-
-    card.addEventListener('pointerleave', () => {
-      cancelAnimationFrame(rafId);
-      card.classList.remove('tilting');
-      card.style.transform = 'perspective(1000px) rotateX(0deg) rotateY(0deg) translateY(0px) scale3d(1, 1, 1)';
-      setTimeout(() => {
-        if (!card.classList.contains('tilting')) {
-          card.style.transform = '';
-        }
-      }, 250);
-    });
   });
 })();
 function ahMockTab(mode, btn) {
