@@ -11,6 +11,7 @@ from email.message import EmailMessage
 from functools import wraps
 from urllib.parse import quote_plus
 from flask import Blueprint, jsonify, redirect, request, session, url_for
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from database import db
@@ -577,6 +578,53 @@ def reset_password_api():
 
 # ── OAuth Routes ──────────────────────────────────────────────────────────────
 
+_CANONICAL_GOOGLE_CALLBACK = "https://elite-auth-api-khe1.onrender.com/auth/oauth/google/callback"
+_CONSUMED_OAUTH_JTIS: set[str] = set()
+
+
+def _oauth_serializer() -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(cfg.SECRET_KEY, salt="elite-oauth-handoff-v1")
+
+
+def _request_origin() -> str:
+    scheme = "https" if (
+        request.is_secure
+        or request.headers.get("X-Forwarded-Proto", "").lower() == "https"
+        or '"https"' in (request.headers.get("CF-Visitor") or "").lower()
+    ) else request.scheme
+    fwd_host = (request.headers.get("X-Forwarded-Host") or "").split(",")[0].strip()
+    host = fwd_host or request.host
+    return f"{scheme}://{host}".rstrip("/")
+
+
+def _is_allowed_return_origin(origin: str) -> bool:
+    o = (origin or "").strip().rstrip("/").lower()
+    if not o:
+        return False
+    allowed = {
+        "https://www.eliteauth.online",
+        "https://eliteauth.online",
+        "https://elite-auth-api-khe1.onrender.com",
+        "http://localhost:2011",
+        "http://127.0.0.1:2011",
+        "http://localhost:5000",
+        "http://127.0.0.1:5000",
+    }
+    for c in getattr(cfg, "CORS_ORIGINS", []) or []:
+        allowed.add(c.strip().rstrip("/").lower())
+    return o in allowed
+
+
+def _google_redirect_uri() -> str:
+    override = _get_runtime_val("GOOGLE_REDIRECT_URI", "google_redirect_uri", "")
+    if override:
+        return override
+    origin = _request_origin()
+    if "localhost" in origin or "127.0.0.1" in origin:
+        return origin + url_for("auth_api.oauth_google_callback", _external=False)
+    return _CANONICAL_GOOGLE_CALLBACK
+
+
 @auth_bp.route("/auth/oauth/google")
 def oauth_google():
     client_id, client_secret = _get_google_oauth_creds()
@@ -586,9 +634,11 @@ def oauth_google():
             + "?error="
             + quote_plus("Google Sign-In is not linked yet. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in server environment.")
         )
-    state = secrets.token_urlsafe(24)
-    session["oauth_state"] = state
-    redirect_uri = _oauth_redirect_uri("auth_api.oauth_google_callback")
+    ret_origin = _request_origin()
+    if not _is_allowed_return_origin(ret_origin):
+        ret_origin = "https://www.eliteauth.online"
+    state = _oauth_serializer().dumps({"ret": ret_origin, "n": secrets.token_hex(8)})
+    redirect_uri = _google_redirect_uri()
     google_url = (
         f"https://accounts.google.com/o/oauth2/v2/auth?client_id={quote_plus(client_id)}"
         f"&response_type=code&scope=openid%20email%20profile&prompt=select_account"
@@ -642,15 +692,23 @@ def _find_or_create_google_user(user_info: dict) -> tuple[dict | None, str | Non
 def oauth_google_callback():
     client_id, client_secret = _get_google_oauth_creds()
     code = request.args.get("code")
-    state = request.args.get("state")
-    expected_state = session.pop("oauth_state", None)
+    state = request.args.get("state") or ""
 
+    ret_origin = ""
+    if state:
+        try:
+            st_data = _oauth_serializer().loads(state, max_age=600)
+            cand = (st_data.get("ret") or "").strip().rstrip("/")
+            if _is_allowed_return_origin(cand):
+                ret_origin = cand
+        except (BadSignature, SignatureExpired):
+            return redirect("https://www.eliteauth.online/login?error=" + quote_plus("Google Sign-In session expired. Please try again."))
+
+    login_base = (ret_origin + "/login") if ret_origin else url_for("pages.login_page")
     if not code:
-        return redirect(url_for("pages.login_page") + "?error=" + quote_plus("Google Sign-In was cancelled."))
-    if expected_state and state != expected_state:
-        return redirect(url_for("pages.login_page") + "?error=" + quote_plus("Invalid OAuth session state. Please try again."))
+        return redirect(login_base + "?error=" + quote_plus("Google Sign-In was cancelled."))
 
-    redirect_uri = _oauth_redirect_uri("auth_api.oauth_google_callback")
+    redirect_uri = _google_redirect_uri()
     token_url = "https://oauth2.googleapis.com/token"
     token_data = {
         "code": code,
@@ -665,13 +723,18 @@ def oauth_google_callback():
         token = tokens.get("access_token")
         if not token:
             err_desc = tokens.get("error_description") or tokens.get("error") or "Failed to obtain Google token"
-            return redirect(url_for("pages.login_page") + "?error=" + quote_plus(str(err_desc)))
+            return redirect(login_base + "?error=" + quote_plus(str(err_desc)))
 
         userinfo_url = "https://www.googleapis.com/oauth2/v2/userinfo"
         user_info = requests.get(userinfo_url, headers={"Authorization": f"Bearer {token}"}, timeout=12).json()
         user, err = _find_or_create_google_user(user_info)
         if err or not user:
-            return redirect(url_for("pages.login_page") + "?error=" + quote_plus(err or "Google login failed"))
+            return redirect(login_base + "?error=" + quote_plus(err or "Google login failed"))
+
+        cur_origin = _request_origin()
+        if ret_origin and ret_origin.lower() != cur_origin.lower():
+            handoff = _oauth_serializer().dumps({"uid": int(user["id"]), "jti": secrets.token_hex(12)})
+            return redirect(f"{ret_origin}/auth/oauth/complete?token={quote_plus(handoff)}")
 
         session.clear()
         session["user_id"] = user["id"]
@@ -684,7 +747,41 @@ def oauth_google_callback():
 
         return redirect(url_for("pages.dashboard_page"))
     except Exception as e:
-        return redirect(url_for("pages.login_page") + "?error=" + quote_plus(str(e)))
+        return redirect(login_base + "?error=" + quote_plus(str(e)))
+
+
+@auth_bp.route("/auth/oauth/complete")
+def oauth_complete_handoff():
+    """Establish session cookie on the originating domain (e.g. www.eliteauth.online) using single-use signed handoff."""
+    token = (request.args.get("token") or "").strip()
+    if not token:
+        return redirect(url_for("pages.login_page") + "?error=" + quote_plus("Missing OAuth handoff token."))
+    try:
+        data = _oauth_serializer().loads(token, max_age=90)
+    except (BadSignature, SignatureExpired):
+        return redirect(url_for("pages.login_page") + "?error=" + quote_plus("Login handoff expired. Please try Google Sign-In again."))
+
+    jti = str(data.get("jti") or "")
+    uid = int(data.get("uid") or 0)
+    if not jti or not uid or jti in _CONSUMED_OAUTH_JTIS:
+        return redirect(url_for("pages.login_page") + "?error=" + quote_plus("Login token already used."))
+    if len(_CONSUMED_OAUTH_JTIS) > 2000:
+        _CONSUMED_OAUTH_JTIS.clear()
+    _CONSUMED_OAUTH_JTIS.add(jti)
+
+    user = db.get_platform_user_by_id(uid)
+    if not user or user.get("banned"):
+        return redirect(url_for("pages.login_page") + "?error=" + quote_plus("Account not available."))
+
+    session.clear()
+    session["user_id"] = user["id"]
+    session["username"] = user["username"]
+    session["role"] = user["role"]
+    session["display_name"] = user.get("display_name") or user["username"]
+    session["ap_user"] = user["username"]
+    session["ap_role"] = user["role"]
+    _stamp_fresh_login()
+    return redirect(url_for("pages.dashboard_page"))
 
 
 @auth_bp.route("/auth/oauth/discord")
