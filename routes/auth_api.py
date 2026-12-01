@@ -53,7 +53,17 @@ def _oauth_redirect_uri(endpoint: str) -> str:
         or request.headers.get("X-Forwarded-Proto", "").lower() == "https"
         or '"https"' in (request.headers.get("CF-Visitor") or "").lower()
     ) else request.scheme
+    fwd_host = (request.headers.get("X-Forwarded-Host") or "").split(",")[0].strip()
+    if fwd_host:
+        path = url_for(endpoint, _external=False)
+        return f"{scheme}://{fwd_host}{path}"
     return url_for(endpoint, _external=True, _scheme=scheme)
+
+
+def _get_google_oauth_creds() -> tuple[str, str]:
+    cid = (os.environ.get("GOOGLE_CLIENT_ID") or GOOGLE_CLIENT_ID or db.get_setting("google_client_id", "") or "").strip()
+    csec = (os.environ.get("GOOGLE_CLIENT_SECRET") or GOOGLE_CLIENT_SECRET or db.get_setting("google_client_secret", "") or "").strip()
+    return cid, csec
 
 
 def _sync_db_async() -> None:
@@ -537,8 +547,7 @@ def reset_password_api():
 
 @auth_bp.route("/auth/oauth/google")
 def oauth_google():
-    client_id = (os.environ.get("GOOGLE_CLIENT_ID") or GOOGLE_CLIENT_ID or "").strip()
-    client_secret = (os.environ.get("GOOGLE_CLIENT_SECRET") or GOOGLE_CLIENT_SECRET or "").strip()
+    client_id, client_secret = _get_google_oauth_creds()
     if not client_id or not client_secret:
         return redirect(
             url_for("pages.login_page")
@@ -599,8 +608,7 @@ def _find_or_create_google_user(user_info: dict) -> tuple[dict | None, str | Non
 
 @auth_bp.route("/auth/oauth/google/callback")
 def oauth_google_callback():
-    client_id = (os.environ.get("GOOGLE_CLIENT_ID") or GOOGLE_CLIENT_ID or "").strip()
-    client_secret = (os.environ.get("GOOGLE_CLIENT_SECRET") or GOOGLE_CLIENT_SECRET or "").strip()
+    client_id, client_secret = _get_google_oauth_creds()
     code = request.args.get("code")
     state = request.args.get("state")
     expected_state = session.pop("oauth_state", None)
