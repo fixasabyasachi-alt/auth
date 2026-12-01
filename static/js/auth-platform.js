@@ -6079,14 +6079,12 @@ async function apEnsurePurchaseOptionsModal() {
   }
 
   let whatsappLink = "https://wa.me/message/FANMTSQG4YRKJ1?src=qr";
-  let discordLink = "https://discord.gg/jgj7YAQVfF";
 
   try {
     const res = await fetch('/api/site/config');
     const data = await res.json();
     if (data.success) {
       if (data.whatsapp_link) whatsappLink = data.whatsapp_link;
-      if (data.discord_link) discordLink = data.discord_link;
     }
   } catch (e) {
     console.error("Failed to load checkout config:", e);
@@ -6102,7 +6100,7 @@ async function apEnsurePurchaseOptionsModal() {
     </div>
     <div class="ap-modal-body" style="padding:24px; display:flex; flex-direction:column; gap:16px; align-items:stretch;">
       <p style="font-size:12px; color:var(--ap-muted); text-align:center; margin-bottom:8px;">
-        To purchase developer credits or upgrade your plan, choose one of the options below to contact support or join our community.
+        To purchase developer credits or upgrade your plan, contact support below.
       </p>
       
       <a href="${whatsappLink}" target="_blank" class="ap-btn" style="background:#25d366; color:#fff; border:none; display:flex; align-items:center; justify-content:center; gap:10px; padding:12px 20px; font-weight:600; font-size:13px; text-decoration:none; border-radius:8px; text-align:center; transition:opacity 0.2s;" onmouseover="this.style.opacity=0.9" onmouseout="this.style.opacity=1">
@@ -6110,13 +6108,6 @@ async function apEnsurePurchaseOptionsModal() {
           <path d="M12.004 2C6.51 2 2.014 6.5 2.014 12c0 2.14.67 4.12 1.82 5.75L2 22l4.4-.92c1.6.87 3.42 1.37 5.37 1.37 5.5 0 10-4.5 10-10S17.5 2 12.004 2zm0 1.66c4.6 0 8.34 3.74 8.34 8.34s-3.74 8.34-8.34 8.34c-1.88 0-3.62-.62-5.02-1.68l-.36-.27-2.6.55.56-2.5-.3-.38A8.3 8.3 0 0 1 3.67 12c0-4.6 3.74-8.34 8.34-8.34zm-3.6 3.12c-.22 0-.46.03-.68.22-.22.18-.84.8-.84 1.97s.84 2.3 1 2.5c.13.2 1.62 2.5 3.96 3.5.55.24 1 .38 1.33.48.56.17 1.07.15 1.47.1.45-.07 1.38-.57 1.58-1.12.2-.55.2-1.03.14-1.13-.06-.1-.23-.16-.48-.28s-1.48-.73-1.7-.8c-.23-.1-.4-.14-.56.1-.17.24-.65.82-.8 1-.15.15-.3.17-.55.05A7 7 0 0 1 8.9 10.3a7.8 7.8 0 0 1-1.33-1.66c-.15-.25-.02-.4.1-.52.12-.1.25-.3.38-.45.13-.15.17-.25.25-.42.08-.17.04-.32-.02-.45-.06-.13-.56-1.37-.77-1.87-.2-.5-.43-.42-.58-.42z"/>
         </svg>
         Purchase via WhatsApp
-      </a>
-      
-      <a href="${discordLink}" target="_blank" class="ap-btn" style="background:#5865f2; color:#fff; border:none; display:flex; align-items:center; justify-content:center; gap:10px; padding:12px 20px; font-weight:600; font-size:13px; text-decoration:none; border-radius:8px; text-align:center; transition:opacity 0.2s;" onmouseover="this.style.opacity=0.9" onmouseout="this.style.opacity=1">
-        <svg width="18" height="18" fill="currentColor" viewBox="0 0 127.14 96.36">
-          <path d="M107.7,8.07A105.15,105.15,0,0,0,77.26,0a77.19,77.19,0,0,0-3.3,6.83A96.67,96.67,0,0,0,53.22,6.83,77.19,77.19,0,0,0,49.88,0,105.15,105.15,0,0,0,19.44,8.07C3.66,31.58-1.86,54.65,1,77.53A105.73,105.73,0,0,0,32,96.36a77.7,77.7,0,0,0,6.63-10.85,69.43,69.43,0,0,1-10.45-5c.87-.64,1.71-1.32,2.51-2a75.43,75.43,0,0,0,72.77,0c.8,.65,1.64,1.28,2.51,2a69.43,69.43,0,0,1-10.45,5,77.7,77.7,0,0,0,6.63,10.85,105.73,105.73,0,0,0,31.06-18.83C129.86,48.86,123.51,26,107.7,8.07ZM42.45,65.69C36.18,65.69,31,60,31,53S36.18,40.36,42.45,40.36,53.83,46,53.83,53,48.72,65.69,42.45,65.69Zm42.24,0C78.41,65.69,73.24,60,73.24,53S78.41,40.36,84.69,40.36,96.07,46,96.07,53,91,65.69,84.69,65.69Z"/>
-        </svg>
-        Discord Server Invite
       </a>
     </div>
   </div>`;
