@@ -107,3 +107,8 @@ GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
 
 DISCORD_CLIENT_ID = os.environ.get("DISCORD_CLIENT_ID", "")
 DISCORD_CLIENT_SECRET = os.environ.get("DISCORD_CLIENT_SECRET", "")
+
+# ── Cloudflare Turnstile & Automatic Browser Verification Gate (100% Free) ───
+TURNSTILE_SITE_KEY = os.environ.get("TURNSTILE_SITE_KEY", "").strip()
+TURNSTILE_SECRET_KEY = os.environ.get("TURNSTILE_SECRET_KEY", "").strip()
+ENABLE_VERIFY_GATE = os.environ.get("ENABLE_VERIFY_GATE", "1") not in ("0", "false", "False")

@@ -4,15 +4,20 @@ Security helpers: rate limiting, origin checks, safe webhook URLs.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import ipaddress
+import json
+import secrets
 import socket
 import threading
 import time
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
+from urllib.request import Request, urlopen
 
 from flask import jsonify, request
 
-from config import CORS_ORIGINS
+from config import CORS_ORIGINS, SECRET_KEY, TURNSTILE_SECRET_KEY
 
 _LOCK = threading.Lock()
 _BUCKETS: dict[str, list] = {}
@@ -216,3 +221,96 @@ def is_scraper_blocked() -> bool:
             return True
 
     return False
+
+
+# ── Browser Security Verification Gate (Turnstile + Signed PoW) ──────────────
+def _ua_fingerprint(ua: str) -> str:
+    return hashlib.sha256((ua or "").strip().encode("utf-8")).hexdigest()[:16]
+
+
+def make_clearance_token(ua: str, ttl_seconds: int = 43200) -> str:
+    """Create HMAC-SHA256 signed browser clearance cookie token."""
+    exp = int(time.time()) + ttl_seconds
+    fp = _ua_fingerprint(ua)
+    payload = f"{exp}.{fp}"
+    sig = hmac.new(SECRET_KEY.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+    return f"{payload}.{sig}"
+
+
+def verify_clearance_token(token: str, ua: str) -> bool:
+    """Verify HMAC-SHA256 signed browser clearance cookie."""
+    if not token or "." not in token:
+        return False
+    parts = token.split(".")
+    if len(parts) != 3:
+        return False
+    exp_s, fp, sig = parts
+    try:
+        exp = int(exp_s)
+    except ValueError:
+        return False
+    if exp < int(time.time()):
+        return False
+    if not hmac.compare_digest(fp, _ua_fingerprint(ua)):
+        return False
+    payload = f"{exp_s}.{fp}"
+    expected = hmac.new(SECRET_KEY.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+    return hmac.compare_digest(sig, expected)
+
+
+def make_pow_challenge(ua: str) -> str:
+    """Issue a short-lived signed cryptographic challenge for automatic browser verification."""
+    ts = int(time.time())
+    rnd = secrets.token_hex(8)
+    fp = _ua_fingerprint(ua)
+    body = f"{ts}:{rnd}:{fp}"
+    sig = hmac.new(SECRET_KEY.encode("utf-8"), body.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
+    return f"{body}:{sig}"
+
+
+def verify_pow_solution(challenge: str, nonce: str, ua: str) -> bool:
+    """Verify signed challenge and SHA-256 leading-zero PoW solution."""
+    if not challenge or not nonce:
+        return False
+    parts = challenge.split(":")
+    if len(parts) != 4:
+        return False
+    ts_s, rnd, fp, sig = parts
+    try:
+        ts = int(ts_s)
+    except ValueError:
+        return False
+    now = int(time.time())
+    if now - ts > 180 or ts - now > 30:
+        return False
+    if not hmac.compare_digest(fp, _ua_fingerprint(ua)):
+        return False
+    body = f"{ts_s}:{rnd}:{fp}"
+    expected = hmac.new(SECRET_KEY.encode("utf-8"), body.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
+    if not hmac.compare_digest(sig, expected):
+        return False
+    digest = hashlib.sha256(f"{challenge}:{nonce}".encode("utf-8")).hexdigest()
+    return digest.startswith("000")
+
+
+def verify_turnstile_token(token: str, remote_ip: str = "") -> bool:
+    """Verify Cloudflare Turnstile token against Cloudflare's official siteverify API."""
+    if not TURNSTILE_SECRET_KEY or not token:
+        return False
+    try:
+        data = urlencode({
+            "secret": TURNSTILE_SECRET_KEY,
+            "response": token,
+            "remoteip": remote_ip,
+        }).encode("utf-8")
+        req = Request(
+            "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+            data=data,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            method="POST",
+        )
+        with urlopen(req, timeout=6) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        return bool(payload.get("success"))
+    except Exception:
+        return False

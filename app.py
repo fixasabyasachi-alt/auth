@@ -12,7 +12,8 @@ from werkzeug.serving import WSGIRequestHandler
 
 from config import (
     SECRET_KEY, SESSION_COOKIE_HTTPONLY, SESSION_COOKIE_SAMESITE,
-    SESSION_COOKIE_SECURE, HOST, PORT, UPLOAD_FOLDER, CORS_ORIGINS
+    SESSION_COOKIE_SECURE, HOST, PORT, UPLOAD_FOLDER, CORS_ORIGINS,
+    ENABLE_VERIFY_GATE, TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY,
 )
 from database import db
 from services import webhook_service
@@ -127,8 +128,81 @@ def create_app():
         if not allowed:
             return security.rate_limit_response(retry_after)
 
+        # Automatic Browser Verification Gate (Cloudflare Turnstile or built-in signed PoW)
+        if ENABLE_VERIFY_GATE and request.method == "GET":
+            p = request.path or "/"
+            is_html_page = (
+                p in ("/", "/login", "/docs", "/integrate", "/dashboard")
+                or p.startswith("/dashboard/")
+            )
+            is_keyauth_get = bool(request.args.get("type") or request.args.get("ownerid"))
+            ua_raw = request.headers.get("User-Agent") or ""
+            ua_low = ua_raw.lower()
+            if (
+                is_html_page
+                and not is_keyauth_get
+                and "cloudflare" not in ua_low
+                and not session.get("user_id")
+                and not request.cookies.get("cf_clearance")
+                and not security.verify_clearance_token(request.cookies.get("elite_clearance", ""), ua_raw)
+            ):
+                host_label = (
+                    request.headers.get("X-Forwarded-Host")
+                    or request.host
+                    or "eliteauth.online"
+                ).split(":")[0].strip()
+                ray_id = request.headers.get("CF-Ray") or secrets.token_hex(8)
+                use_ts = bool(TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY)
+                challenge = "" if use_ts else security.make_pow_challenge(ua_raw)
+                next_url = request.full_path.rstrip("?") if request.query_string else p
+                return render_template(
+                    "verify.html",
+                    host_label=host_label,
+                    next_url=next_url,
+                    challenge=challenge,
+                    ray_id=ray_id,
+                    turnstile_site_key=TURNSTILE_SITE_KEY if use_ts else "",
+                ), 200
+
         session.permanent = True
         return None
+
+    @app.route("/api/security/verify", methods=["POST"])
+    def security_verify_endpoint():
+        from services import security
+        data = request.get_json(silent=True) or {}
+        ua_raw = request.headers.get("User-Agent") or ""
+        use_ts = bool(TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY)
+
+        if use_ts:
+            token = (data.get("turnstile_token") or "").strip()
+            ok = security.verify_turnstile_token(token, security.client_ip())
+        else:
+            challenge = (data.get("challenge") or "").strip()
+            nonce = str(data.get("nonce") or "").strip()
+            ok = security.verify_pow_solution(challenge, nonce, ua_raw)
+
+        if not ok:
+            return jsonify({"success": False, "message": "Security verification failed"}), 403
+
+        clearance = security.make_clearance_token(ua_raw, ttl_seconds=43200)
+        resp = jsonify({"success": True})
+        cf_visitor = (request.headers.get("CF-Visitor") or "").lower()
+        is_https = (
+            request.is_secure
+            or request.headers.get("X-Forwarded-Proto", "").lower() == "https"
+            or '"https"' in cf_visitor
+        )
+        resp.set_cookie(
+            "elite_clearance",
+            clearance,
+            max_age=43200,
+            httponly=True,
+            samesite="Lax",
+            secure=is_https,
+            path="/",
+        )
+        return resp
 
     @app.errorhandler(500)
     def internal_error(_error):
