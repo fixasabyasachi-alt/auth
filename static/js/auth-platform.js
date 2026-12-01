@@ -4830,7 +4830,7 @@ curl -X POST "${serverUrl}/" \\
         </div>
         <div style="display:flex; align-items:center; gap:12px;">
           <label style="font-size:13px; font-weight:700; color:var(--ap-text); white-space:nowrap;">Application:</label>
-          <select id="ap-sdk-app" onchange="apSdkAppChanged(this.value)" style="min-width:240px; background:var(--ap-bg3); border:1px solid rgba(239,68,68,0.3); border-radius:10px; padding:9px 14px; color:var(--ap-text); font-size:13.5px; font-weight:600; outline:none;">
+          <select id="ap-sdk-app" class="ap-select" onchange="apSdkAppChanged(this.value)" style="min-width:250px; background-color:#130e18; border:1px solid rgba(239,68,68,0.35); border-radius:11px; padding:10px 36px 10px 14px; color:#f8fafc; font-size:13.5px; font-weight:600; outline:none;">
             ${opts}
           </select>
         </div>

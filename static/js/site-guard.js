@@ -48,13 +48,62 @@
     }
   }, true);
 
-  /* 6. Block DevTools, View-Source, Save-Page, and Print shortcuts */
+  /* 5b. Inject @media print hide rule & disable getDisplayMedia screen-capture API */
+  try {
+    var ps = document.createElement('style');
+    ps.textContent = '@media print{html,body{display:none!important;visibility:hidden!important;opacity:0!important;}}';
+    (document.head || document.documentElement).appendChild(ps);
+  } catch (_) {}
+  try {
+    if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
+      navigator.mediaDevices.getDisplayMedia = function () {
+        return Promise.reject(new DOMException('Screen capture is disabled on ELITE AUTH.', 'NotAllowedError'));
+      };
+    }
+  } catch (_) {}
+
+  /* 5c. Temporary privacy blackout curtain on screenshot attempts */
+  var curtainTimer = 0;
+  function flashScreenshotCurtain() {
+    var id = '__elite_ss_curtain__';
+    var el = document.getElementById(id);
+    if (!el && document.body) {
+      el = document.createElement('div');
+      el.id = id;
+      el.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:#040307;display:flex;align-items:center;justify-content:center;color:#ff4d6d;font-family:Inter,Outfit,sans-serif;font-weight:800;font-size:18px;letter-spacing:1.2px;text-transform:uppercase;user-select:none;';
+      el.innerHTML = '<div style="padding:22px 32px;border:1px solid rgba(239,35,60,0.45);border-radius:16px;background:rgba(16,10,16,0.92);box-shadow:0 20px 60px rgba(0,0,0,0.85);">SCREENSHOT &amp; CAPTURE RESTRICTED — ELITE AUTH</div>';
+      document.body.appendChild(el);
+    }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText('ELITE AUTH — Screenshot Restricted').catch(function () {});
+      }
+    } catch (_) {}
+    clearTimeout(curtainTimer);
+    curtainTimer = setTimeout(function () {
+      var c = document.getElementById(id);
+      if (c) c.remove();
+    }, 1800);
+  }
+
+  /* 6. Block DevTools, View-Source, Save-Page, Print, and Screenshot shortcuts */
   document.addEventListener('keydown', function (e) {
     var key = (e.key || '').toLowerCase();
     var code = e.keyCode || e.which || 0;
     var ctrl = e.ctrlKey || e.metaKey;
     var shift = e.shiftKey;
     var alt = e.altKey;
+
+    var isScreenshot =
+      key === 'printscreen' || code === 44 ||
+      (e.metaKey && shift && (key === 's' || key === '3' || key === '4' || key === '5'));
+
+    if (isScreenshot) {
+      e.preventDefault();
+      e.stopPropagation();
+      flashScreenshotCurtain();
+      return false;
+    }
 
     var blocked =
       code === 123 || key === 'f12' ||                          // F12
@@ -66,10 +115,20 @@
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
-      if (code === 123 || key === 'f12' || (ctrl && shift && (key === 'i' || key === 'j' || key === 'c'))) {
+      if (key === 'p' && ctrl) {
+        flashScreenshotCurtain();
+      } else if (code === 123 || key === 'f12' || (ctrl && shift && (key === 'i' || key === 'j' || key === 'c'))) {
         triggerLock('Developer shortcut blocked');
       }
       return false;
+    }
+  }, true);
+
+  document.addEventListener('keyup', function (e) {
+    var key = (e.key || '').toLowerCase();
+    var code = e.keyCode || e.which || 0;
+    if (key === 'printscreen' || code === 44) {
+      flashScreenshotCurtain();
     }
   }, true);
 

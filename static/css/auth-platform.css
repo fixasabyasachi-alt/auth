@@ -1,4 +1,5 @@
-:root, html.theme-crimson {
+:root, html, html.theme-crimson {
+  color-scheme: dark;
   --ap-bg: transparent;
   --ap-bg2: rgba(10, 10, 15, 0.22);
   --ap-bg3: rgba(255, 255, 255, 0.05);
@@ -3437,4 +3438,70 @@ html,body{height:100%;overflow:hidden;}
 .ah-dev-touch:active,
 .ah-dev-bookmark:active {
   transform: scale(0.97) !important;
+}
+
+/* ── DARK OBSIDIAN DROPDOWN (<select>) GLOBAL FIX ── */
+select,
+.ap-select,
+.authcloud-dropdown-select,
+select.ap-input {
+  color-scheme: dark !important;
+  background-color: #130e18 !important;
+  color: #f8fafc !important;
+  border: 1px solid rgba(255, 100, 120, 0.3) !important;
+  border-radius: 11px !important;
+  padding-right: 36px !important;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23ff4d6d' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 12px center !important;
+  background-size: 15px 15px !important;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease !important;
+}
+
+select:hover,
+.ap-select:hover,
+.authcloud-dropdown-select:hover,
+select.ap-input:hover {
+  background-color: #1a1220 !important;
+  border-color: rgba(239, 35, 60, 0.55) !important;
+}
+
+select:focus,
+.ap-select:focus,
+.authcloud-dropdown-select:focus,
+select.ap-input:focus {
+  background-color: #1a1220 !important;
+  border-color: #ef233c !important;
+  box-shadow: 0 0 0 3px rgba(239, 35, 60, 0.22), 0 8px 24px rgba(0, 0, 0, 0.45) !important;
+  outline: none !important;
+}
+
+select option,
+select optgroup,
+.ap-select option {
+  background-color: #120d16 !important;
+  color: #f8fafc !important;
+  font-weight: 500;
+  padding: 10px 14px;
+}
+
+select option:checked,
+select option:hover,
+select option:focus {
+  background-color: #c8102e !important;
+  color: #ffffff !important;
+}
+
+/* Block printing / print-to-PDF capture */
+@media print {
+  html, body {
+    display: none !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+  }
 }

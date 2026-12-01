@@ -182,20 +182,21 @@ def is_scraper_blocked() -> bool:
     path = request.path or "/"
     method = request.method or "GET"
 
-    # Never block API, KeyAuth POST /, health checks, OAuth, or CDN file downloads
+    # Never block API, KeyAuth POST /, health checks, OAuth, Cloudflare internal paths, or CDN file downloads
     if (
         method != "GET"
         or path.startswith("/api/")
         or path.startswith("/files/download/")
         or path.startswith("/auth/oauth/")
+        or path.startswith("/cdn-cgi/")
         or path == "/health"
     ):
         return False
 
     ua = (request.headers.get("User-Agent") or "").strip().lower()
 
-    # Allow Werkzeug test client locally
-    if "werkzeug" in ua:
+    # Allow Werkzeug test client locally and Cloudflare internal edge/healthcheck probes
+    if "werkzeug" in ua or "cloudflare" in ua:
         return False
 
     # Block empty User-Agent on HTML/static frontend routes

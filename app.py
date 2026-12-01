@@ -41,6 +41,12 @@ def _emit_hook(app_row, event, cred=None, *, username="", hwid="", expiry="", ex
 
 def create_app():
     app = Flask(__name__)
+    # Trust Cloudflare + Render/Vercel reverse proxy headers (real IP, HTTPS scheme, custom host)
+    try:
+        from werkzeug.middleware.proxy_fix import ProxyFix
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=2, x_proto=1, x_host=1, x_prefix=1)
+    except Exception:
+        pass
     app.secret_key = SECRET_KEY
     app.config["SESSION_COOKIE_HTTPONLY"] = SESSION_COOKIE_HTTPONLY
     app.config["SESSION_COOKIE_SAMESITE"] = SESSION_COOKIE_SAMESITE
@@ -68,18 +74,21 @@ def create_app():
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-Robots-Tag"] = "noarchive, nosnippet"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=(), payment=()"
-        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=(), payment=(), display-capture=()"
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; "
+            "script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://static.cloudflareinsights.com https://challenges.cloudflare.com; "
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             "font-src 'self' https://fonts.gstatic.com data:; "
-            "img-src 'self' data: https:; "
-            "connect-src 'self' https:; "
+            "img-src 'self' data: blob: https:; "
+            "connect-src 'self' https: https://cloudflareinsights.com; "
+            "frame-src 'self' https://challenges.cloudflare.com; "
+            "worker-src 'self' blob:; "
             "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
         )
-        if request.is_secure or request.headers.get("X-Forwarded-Proto", "").lower() == "https":
+        cf_visitor = (request.headers.get("CF-Visitor") or "").lower()
+        if request.is_secure or request.headers.get("X-Forwarded-Proto", "").lower() == "https" or '"https"' in cf_visitor:
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         origin = request.headers.get("Origin", "")
         if origin:
