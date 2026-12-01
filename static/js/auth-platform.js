@@ -303,8 +303,14 @@ async function apRenderPage(page) {
 }
 
 async function apLogout() {
-  await fetch('/api/auth/logout', { method: 'POST' });
-  window.location.href = '/login';
+  try {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  } catch (_) {}
+  try {
+    localStorage.removeItem('ap-active-app-id');
+    sessionStorage.clear();
+  } catch (_) {}
+  window.location.replace('/login');
 }
 // ── Dashboard ─────────────────────────────────────────────────────────────────
 async function apPopulateAppSelectorDropdownOnly() {

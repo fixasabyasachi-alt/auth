@@ -24,7 +24,7 @@ _BUCKETS: dict[str, list] = {}
 
 # path -> (max requests, window seconds, block seconds)
 RATE_RULES = {
-    "/api/auth/login": (8, 60, 300),
+    "/api/auth/login": (20, 60, 120),
     "/api/auth/register": (5, 3600, 900),
     "/api/auth/impersonate": (10, 60, 300),
     "/api/sdk/user-login": (30, 60, 120),

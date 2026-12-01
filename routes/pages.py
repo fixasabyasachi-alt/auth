@@ -31,9 +31,7 @@ def home_page():
 
 @pages_bp.route("/login")
 def login_page():
-    """Login and registration page."""
-    if session.get("user_id"):
-        return redirect(url_for("pages.dashboard_page"))
+    """Login page — always requires explicit username & password entry."""
     return render_template("login.html", server_base_url=_server_base_url())
 
 

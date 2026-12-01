@@ -137,8 +137,13 @@ def register_api():
 def logout_api():
     session.clear()
     if request.path.startswith("/api/"):
-        return jsonify({"success": True, "message": "Logged out successfully"})
-    return redirect(url_for("pages.login_page"))
+        resp = jsonify({"success": True, "message": "Logged out successfully"})
+    else:
+        resp = redirect(url_for("pages.login_page"))
+    resp.delete_cookie("elite_session", path="/")
+    resp.delete_cookie("elite_clearance", path="/")
+    resp.delete_cookie("elite_nav_ok", path="/")
+    return resp
 
 
 @auth_bp.route("/api/auth/me", methods=["GET"])

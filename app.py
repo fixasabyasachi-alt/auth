@@ -71,6 +71,9 @@ def create_app():
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
             response.headers["Pragma"] = "no-cache"
             response.headers["Expires"] = "0"
+        # Consume single-use verification pass token right after serving homepage so every fresh open re-verifies
+        if getattr(request, "_consume_elite_clearance", False):
+            response.delete_cookie("elite_clearance", path="/")
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-Robots-Tag"] = "noarchive, nosnippet"
@@ -131,21 +134,29 @@ def create_app():
         # Automatic Browser Verification Gate (Cloudflare Turnstile or built-in signed PoW)
         if ENABLE_VERIFY_GATE and request.method == "GET":
             p = request.path or "/"
-            is_html_page = (
-                p in ("/", "/login", "/docs", "/integrate", "/dashboard")
-                or p.startswith("/dashboard/")
-            )
+            is_home = p == "/"
+            is_sub_page = p in ("/login", "/docs", "/integrate", "/dashboard") or p.startswith("/dashboard/")
             is_keyauth_get = bool(request.args.get("type") or request.args.get("ownerid"))
             ua_raw = request.headers.get("User-Agent") or ""
             ua_low = ua_raw.lower()
-            if (
-                is_html_page
-                and not is_keyauth_get
-                and "cloudflare" not in ua_low
-                and not session.get("user_id")
-                and not request.cookies.get("cf_clearance")
-                and not security.verify_clearance_token(request.cookies.get("elite_clearance", ""), ua_raw)
-            ):
+            has_single_pass = security.verify_clearance_token(request.cookies.get("elite_clearance", ""), ua_raw)
+            has_nav_pass = security.verify_clearance_token(request.cookies.get("elite_nav_ok", ""), ua_raw)
+            has_cf_edge = bool(request.cookies.get("cf_clearance"))
+
+            needs_verify = False
+            if (is_home or is_sub_page) and not is_keyauth_get and "cloudflare" not in ua_low and not has_cf_edge:
+                if is_home:
+                    # Always verify on fresh homepage open/reload; consume single-use pass right after rendering
+                    if has_single_pass:
+                        request._consume_elite_clearance = True
+                    else:
+                        needs_verify = True
+                else:
+                    # Sub-pages (/login, /docs, /integrate, /dashboard) pass if user verified in this browser session
+                    if not (has_single_pass or has_nav_pass or session.get("user_id")):
+                        needs_verify = True
+
+            if needs_verify:
                 host_label = (
                     request.headers.get("X-Forwarded-Host")
                     or request.host
@@ -164,7 +175,8 @@ def create_app():
                     turnstile_site_key=TURNSTILE_SITE_KEY if use_ts else "",
                 ), 200
 
-        session.permanent = True
+        # Session-only login cookie (clears when browser closes; never persists across restarts)
+        session.permanent = False
         return None
 
     @app.route("/api/security/verify", methods=["POST"])
@@ -186,7 +198,8 @@ def create_app():
         if not ok:
             return jsonify({"success": False, "message": "Security verification failed"}), 403
 
-        clearance = security.make_clearance_token(ua_raw, ttl_seconds=43200)
+        single_pass = security.make_clearance_token(ua_raw, ttl_seconds=45)
+        nav_pass = security.make_clearance_token(ua_raw, ttl_seconds=7200)
         resp = jsonify({"success": True})
         cf_visitor = (request.headers.get("CF-Visitor") or "").lower()
         is_https = (
@@ -194,10 +207,20 @@ def create_app():
             or request.headers.get("X-Forwarded-Proto", "").lower() == "https"
             or '"https"' in cf_visitor
         )
+        # Single-use pass token (consumed when homepage renders -> forces fresh verify on every new open/reload)
         resp.set_cookie(
             "elite_clearance",
-            clearance,
-            max_age=43200,
+            single_pass,
+            max_age=45,
+            httponly=True,
+            samesite="Lax",
+            secure=is_https,
+            path="/",
+        )
+        # Session-only cookie for clicking internal links (/docs, /login, /dashboard) without extra prompts
+        resp.set_cookie(
+            "elite_nav_ok",
+            nav_pass,
             httponly=True,
             samesite="Lax",
             secure=is_https,
