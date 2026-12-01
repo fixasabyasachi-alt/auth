@@ -66,12 +66,13 @@ def create_app():
             response.headers["Expires"] = "0"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-Robots-Tag"] = "noarchive, nosnippet"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=(), payment=()"
         response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline'; "
+            "script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; "
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             "font-src 'self' https://fonts.gstatic.com data:; "
             "img-src 'self' data: https:; "
@@ -97,6 +98,18 @@ def create_app():
             return ("", 204)
 
         from services import security
+
+        if security.is_scraper_blocked():
+            return (
+                "<!DOCTYPE html><html><head><title>403 Restricted</title></head>"
+                "<body style='margin:0;background:#050408;color:#f8fafc;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;'>"
+                "<div style='text-align:center;padding:32px;border:1px solid rgba(239,35,60,0.4);border-radius:16px;background:rgba(12,10,16,0.9);'>"
+                "<h2 style='color:#ff4d6d;margin:0 0 8px;'>Access Restricted</h2>"
+                "<p style='color:#94a3b8;font-size:14px;margin:0;'>Automated downloading, scraping, or direct source access is blocked.</p>"
+                "</div></body></html>",
+                403,
+                {"Content-Type": "text/html; charset=utf-8"},
+            )
 
         if not security.origin_allowed():
             return jsonify({"success": False, "message": "Origin not allowed"}), 403

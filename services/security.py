@@ -164,3 +164,54 @@ def is_safe_webhook_url(url: str) -> bool:
         return True
     except Exception:
         return False
+
+
+_SCRAPER_UA_TOKENS = (
+    "httrack", "winhttrack", "webcopier", "teleport", "offline explorer",
+    "sitesucker", "site sucker", "webzip", "cyotek", "saveweb2zip", "singlefile",
+    "wget", "curl/", "python-requests", "python-urllib", "aiohttp", "httpx",
+    "scrapy", "go-http-client", "libwww-perl", "okhttp", "axios/", "node-fetch",
+    "undici", "headlesschrome", "phantomjs", "playwright", "puppeteer", "selenium",
+    "powershell", "invoke-webrequest", "postmanruntime", "insomnia/", "httpie",
+    "grabber", "webripper", "sitescraper", "page-downloader", "web-downloader",
+)
+
+
+def is_scraper_blocked() -> bool:
+    """Block website cloners, offline downloaders, and direct JS/CSS source inspection."""
+    path = request.path or "/"
+    method = request.method or "GET"
+
+    # Never block API, KeyAuth POST /, health checks, OAuth, or CDN file downloads
+    if (
+        method != "GET"
+        or path.startswith("/api/")
+        or path.startswith("/files/download/")
+        or path.startswith("/auth/oauth/")
+        or path == "/health"
+    ):
+        return False
+
+    ua = (request.headers.get("User-Agent") or "").strip().lower()
+
+    # Allow Werkzeug test client locally
+    if "werkzeug" in ua:
+        return False
+
+    # Block empty User-Agent on HTML/static frontend routes
+    if not ua:
+        return True
+
+    # Block known website downloaders, scrapers, and headless rippers
+    for token in _SCRAPER_UA_TOKENS:
+        if token in ua:
+            return True
+
+    # Block direct browser navigation to raw JS/CSS source files (still allows <script>/<link> loading)
+    if path.startswith("/static/js/") or path.startswith("/static/css/"):
+        sec_dest = (request.headers.get("Sec-Fetch-Dest") or "").lower()
+        sec_mode = (request.headers.get("Sec-Fetch-Mode") or "").lower()
+        if sec_dest == "document" or sec_mode == "navigate":
+            return True
+
+    return False

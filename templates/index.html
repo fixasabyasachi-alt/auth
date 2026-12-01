@@ -8,7 +8,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;600;700&family=Outfit:wght@300;400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet"/>
 <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}?v=6.0"/>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}"/>
+<script src="{{ url_for('static', filename='js/site-guard.js') }}?v=1.0"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}?v=53.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/lighting.css') }}?v=1.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/silk.css') }}"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/light-rays.css') }}"/>
@@ -533,18 +534,14 @@ KeyAuthApp.license(key);</pre>
 const navbar = document.getElementById('navbar');
 (() => {
   if (!navbar) return;
+  navbar.classList.add('nav-compact');
   let ticking = false;
   const updateNav = () => {
     const y = window.scrollY || 0;
-    if (y <= 24) {
-      // Top of page -> compact 50% rounded glass pill
-      navbar.classList.add('nav-compact');
-      navbar.classList.remove('nav-full');
-    } else {
-      // Scrolled down -> expands smoothly to full 100% bar
-      navbar.classList.remove('nav-compact');
-      navbar.classList.add('nav-full');
-    }
+    // Always keep floating rounded pill shape; deepen glass backdrop when scrolled
+    navbar.classList.add('nav-compact');
+    navbar.classList.remove('nav-full');
+    navbar.classList.toggle('nav-scrolled', y > 24);
     ticking = false;
   };
   window.addEventListener('scroll', () => {

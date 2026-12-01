@@ -7,7 +7,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;600;700&family=Outfit:wght@300;400;500;600;700&family=Space+Mono:wght@400;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet"/>
 <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}?v=6.0"/>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}"/>
+<script src="{{ url_for('static', filename='js/site-guard.js') }}?v=1.0"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}?v=53.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/auth-platform.css') }}?v=50.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/lighting.css') }}?v=1.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/silk.css') }}"/>
@@ -17,8 +18,8 @@
 <style>
 html, body { height: auto !important; min-height: 100% !important; overflow: visible !important; }
 body { overflow-x: hidden !important; overflow-y: auto !important; background: #07040d; color: #f1f5f9; font-family: 'Outfit', sans-serif; margin: 0; padding: 0; }
-.navbar, .docs-header, .docs-container, footer { position: relative; z-index: 1; }
-.docs-header { padding: 92px 24px 24px; text-align: center; background: transparent; }
+.docs-header, .docs-container, footer { position: relative; z-index: 1; }
+.docs-header { padding: 108px 24px 24px; text-align: center; background: transparent; }
 .docs-container { max-width: 1200px; margin: 0 auto; padding: 20px 24px 80px; }
 .code-box { background: rgba(10, 10, 15, 0.48); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 14px; padding: 18px 22px; font-family: 'JetBrains Mono', monospace; font-size: 13.5px; line-height: 1.6; color: #fecdd3; overflow-x: auto; margin-bottom: 24px; }
 .ep-badge { background: rgba(34,197,94,0.18); color: #22c55e; border: 1px solid rgba(34,197,94,0.35); padding: 4px 10px; border-radius: 6px; font-weight: 800; font-size: 12px; }
@@ -27,17 +28,17 @@ body { overflow-x: hidden !important; overflow-y: auto !important; background: #
 <body>
 
 <!-- NAVBAR -->
-<nav class="navbar" id="navbar" style="border-bottom: 1px solid rgba(168,85,247,0.2);">
-  <div class="nav-inner" style="max-width: 1200px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; padding: 14px 24px;">
-    <a href="/" class="nav-logo" style="display:flex; align-items:center; gap:10px; text-decoration:none;">
-      <img src="{{ url_for('static', filename='img/logo-violet.png') }}?v=6.0" alt="ELITE" style="width:auto; height:34px; max-width:120px; object-fit:contain; filter:drop-shadow(0 0 12px rgba(168,85,247,0.55));"/>
-      <span class="nav-brand" style="font-family:'Rajdhani',sans-serif; font-size:20px; font-weight:800; color:#ffffff; letter-spacing:1px;">ELITE <em style="color:#a855f7; font-style:normal;">AUTH</em></span>
+<nav class="navbar nav-compact" id="navbar">
+  <div class="nav-inner">
+    <a href="/" class="nav-logo">
+      <img src="{{ url_for('static', filename='img/logo.png') }}?v=6.0" alt="ELITE" class="nav-logo-img"/>
+      <span class="nav-brand">ELITE <em>AUTH</em></span>
     </a>
-    <div class="nav-links" style="display:flex; gap:20px;">
-      <a href="/" style="color:#cbd5e1; text-decoration:none; font-weight:600; font-size:14px;">Home</a>
-      <a href="/docs" style="color:#c084fc; text-decoration:none; font-weight:700; font-size:14px;">Docs &amp; SDK</a>
-      <a href="/integrate" style="color:#cbd5e1; text-decoration:none; font-weight:600; font-size:14px;">Integrate</a>
-      <a href="/dashboard" style="color:#cbd5e1; text-decoration:none; font-weight:600; font-size:14px;">Dashboard</a>
+    <div class="nav-links">
+      <a href="/">Home</a>
+      <a href="/docs" style="color:#ff4d6d; font-weight:700;">Docs &amp; SDK</a>
+      <a href="/integrate">Integrate</a>
+      <a href="/dashboard">Dashboard</a>
     </div>
   </div>
 </nav>
