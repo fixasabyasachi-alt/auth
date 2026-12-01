@@ -254,16 +254,31 @@
     }
   }
 
+  var fallbackTriggered = false;
+  function triggerFallback(reason) {
+    if (fallbackTriggered) return;
+    fallbackTriggered = true;
+    var st = document.getElementById('vf-ts-status');
+    if (st) st.textContent = reason || 'Completing automatic security check...';
+    solveAndVerify();
+  }
+
   if (USE_TURNSTILE) {
+    var tsDone = false;
     window.onTurnstileVerified = function (token) {
+      tsDone = true;
       var st = document.getElementById('vf-ts-status');
-      if (st) st.textContent = 'Token verified. Opening site...';
+      if (st) st.textContent = 'Cloudflare verified. Opening site...';
       submitVerification({ turnstile_token: token });
     };
     window.onTurnstileError = function () {
-      showError('Cloudflare verification failed. Click Retry.');
+      if (!tsDone) triggerFallback('Completing secondary verification...');
     };
-    return;
+    setTimeout(function () {
+      if (!tsDone && !window.turnstile) {
+        triggerFallback('Completing browser verification...');
+      }
+    }, 6500);
   }
 
   /* Compact SHA-256 fallback for environments without SubtleCrypto */
@@ -339,7 +354,9 @@
     showError('Verification timed out.');
   }
 
-  setTimeout(solveAndVerify, 220);
+  if (!USE_TURNSTILE) {
+    setTimeout(solveAndVerify, 220);
+  }
 })();
 </script>
 </body>

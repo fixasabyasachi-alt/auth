@@ -153,7 +153,7 @@ def create_app():
                 ).split(":")[0].strip()
                 ray_id = request.headers.get("CF-Ray") or secrets.token_hex(8)
                 use_ts = bool(TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY)
-                challenge = "" if use_ts else security.make_pow_challenge(ua_raw)
+                challenge = security.make_pow_challenge(ua_raw)
                 next_url = request.full_path.rstrip("?") if request.query_string else p
                 return render_template(
                     "verify.html",
@@ -173,11 +173,12 @@ def create_app():
         data = request.get_json(silent=True) or {}
         ua_raw = request.headers.get("User-Agent") or ""
         use_ts = bool(TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY)
+        token = (data.get("turnstile_token") or "").strip()
 
-        if use_ts:
-            token = (data.get("turnstile_token") or "").strip()
+        ok = False
+        if use_ts and token:
             ok = security.verify_turnstile_token(token, security.client_ip())
-        else:
+        elif data.get("challenge") and data.get("nonce") is not None:
             challenge = (data.get("challenge") or "").strip()
             nonce = str(data.get("nonce") or "").strip()
             ok = security.verify_pow_solution(challenge, nonce, ua_raw)
