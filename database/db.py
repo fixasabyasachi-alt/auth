@@ -247,6 +247,41 @@ def init_db() -> None:
                 used INTEGER DEFAULT 0,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS app_variables (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_user_id INTEGER NOT NULL,
+                application_id INTEGER NOT NULL DEFAULT 0,
+                var_name TEXT NOT NULL,
+                var_value TEXT NOT NULL DEFAULT '',
+                authed_only INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(owner_user_id) REFERENCES platform_users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS app_access_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_user_id INTEGER NOT NULL,
+                application_id INTEGER NOT NULL DEFAULT 0,
+                rule_mode TEXT NOT NULL DEFAULT 'blacklist',
+                target_type TEXT NOT NULL DEFAULT 'hwid',
+                target_value TEXT NOT NULL,
+                reason TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(owner_user_id) REFERENCES platform_users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS telegram_bot_config (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_user_id INTEGER NOT NULL UNIQUE,
+                bot_token TEXT DEFAULT '',
+                chat_id TEXT DEFAULT '',
+                is_enabled INTEGER DEFAULT 0,
+                notify_login INTEGER DEFAULT 1,
+                notify_register INTEGER DEFAULT 1,
+                notify_ban INTEGER DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(owner_user_id) REFERENCES platform_users(id) ON DELETE CASCADE
+            );
         """)
         _ensure_column(conn, "ticket_messages", "attachment_type", "TEXT DEFAULT ''")
         _ensure_column(conn, "ticket_messages", "attachment_name", "TEXT DEFAULT ''")
@@ -1520,10 +1555,17 @@ PLAN_CATALOG = {
         "name": "Free Trial",
         "max_apps": 1,
         "max_users": 10,
+        "max_users_per_app": 10,
         "max_keys": 10,
+        "file_management": False,
+        "team_management": False,
+        "variables": False,
+        "blacklists": False,
         "seller_api": False,
-        "discord_bot": False,
         "webhooks": False,
+        "discord_bot": False,
+        "telegram_bot": False,
+        "web_loader": False,
         "price_monthly": 0,
         "price_yearly": 0,
         "price_label": "Free",
@@ -1531,35 +1573,43 @@ PLAN_CATALOG = {
         "badge": "Trial",
         "features": [
             "1 Application",
-            "Up to 10 Client Users",
-            "Up to 10 License Keys",
-            "HWID Locking & KeyAuth v1.3 API",
-            "No Seller API Access",
-            "No Discord Bot or Webhooks Logs",
+            "10 Users per App · 10 Licenses",
+            "HWID Protection, Token System & Hash Checks",
+            "No File Management",
+            "No Team Management",
+            "No Variables / Blacklists / Whitelists",
+            "No Seller API, Webhooks, Discord or Telegram Bot",
         ],
     },
     "developer": {
         "id": "Developer",
         "name": "Developer Plan",
-        "max_apps": -1,
-        "max_users": -1,
+        "max_apps": 10,
+        "max_users": 10000,
+        "max_users_per_app": 10000,
         "max_keys": -1,
+        "file_management": True,
+        "team_management": True,
+        "variables": True,
+        "blacklists": True,
         "seller_api": False,
-        "discord_bot": False,
         "webhooks": False,
+        "discord_bot": False,
+        "telegram_bot": False,
+        "web_loader": False,
         "price_monthly": 150,
         "price_yearly": 1000,
         "price_label": "₹150 / 30 Days",
         "price_yearly_label": "₹1,000 / 1 Year",
         "badge": "Developer",
         "features": [
-            "Unlimited Applications",
-            "Unlimited Client Users",
-            "Unlimited Client Licenses",
-            "HWID Locking & KeyAuth v1.3 API",
+            "Up to 10 Applications",
+            "10,000 Users per App · Unlimited Licenses",
+            "File Management Included",
+            "Variables, Blacklists & Whitelists Included",
+            "Team Management Included",
             "No Seller API Access",
-            "No Discord Bot Access",
-            "No Webhooks Logs",
+            "No Webhooks, Discord Bot or Telegram Bot",
         ],
     },
     "seller": {
@@ -1567,10 +1617,17 @@ PLAN_CATALOG = {
         "name": "Seller Plan",
         "max_apps": -1,
         "max_users": -1,
+        "max_users_per_app": -1,
         "max_keys": -1,
+        "file_management": True,
+        "team_management": True,
+        "variables": True,
+        "blacklists": True,
         "seller_api": True,
-        "discord_bot": True,
         "webhooks": True,
+        "discord_bot": True,
+        "telegram_bot": True,
+        "web_loader": True,
         "price_monthly": 399,
         "price_yearly": 1500,
         "price_label": "₹399 / 30 Days",
@@ -1578,11 +1635,11 @@ PLAN_CATALOG = {
         "badge": "Seller",
         "features": [
             "Unlimited Applications",
-            "Unlimited Client Users",
-            "Unlimited License Keys",
-            "Seller API Access Included",
-            "Discord Bot Access Included",
-            "Webhooks & Logs Included",
+            "Unlimited Users per App · Unlimited Licenses",
+            "File Management, Variables & Blacklists/Whitelists",
+            "Full Seller API Access Included",
+            "Discord Bot & Telegram Bot Included",
+            "Webhooks, Event Logs & Team Management",
         ],
     },
 }
@@ -1626,12 +1683,19 @@ def evaluate_user_subscription(user_or_uid: Any, *, auto_pause: bool = True) -> 
             "days_remaining": 0,
             "max_apps": 0,
             "max_users": 0,
+            "max_users_per_app": 0,
             "max_keys": 0,
+            "file_management_active": False,
+            "team_management_active": False,
+            "variables_active": False,
+            "blacklists_active": False,
             "seller_api_active": False,
             "seller_api_expires_at": "",
             "seller_api_days_remaining": 0,
             "discord_bot_active": False,
+            "telegram_bot_active": False,
             "webhooks_active": False,
+            "web_loader_active": False,
             "apps_used": 0,
             "users_used": 0,
             "keys_used": 0,
@@ -1665,20 +1729,38 @@ def evaluate_user_subscription(user_or_uid: Any, *, auto_pause: bool = True) -> 
     if is_sa:
         seller_active = True
         discord_bot_active = True
+        telegram_bot_active = True
         webhooks_active = True
+        file_management_active = True
+        team_management_active = True
+        variables_active = True
+        blacklists_active = True
+        web_loader_active = True
     elif plan_expired:
         seller_active = False
         discord_bot_active = False
+        telegram_bot_active = False
         webhooks_active = False
+        file_management_active = False
+        team_management_active = False
+        variables_active = False
+        blacklists_active = False
+        web_loader_active = False
     else:
-        # Seller API, Discord Bot, and Webhooks Logs are ONLY included in Seller Plan (or explicit Owner grant)
+        # Seller API, Discord Bot, Telegram Bot, and Webhooks are ONLY in Seller Plan (or explicit Owner Seller API grant)
         has_entitlement = seller_flag or (pkey == "seller")
         if has_entitlement and seller_exp and seller_exp.lower() != "lifetime":
             seller_active = not is_expired(seller_exp)
         else:
             seller_active = has_entitlement
-        discord_bot_active = (pkey == "seller")
-        webhooks_active = (pkey == "seller")
+        discord_bot_active = bool(spec.get("discord_bot"))
+        telegram_bot_active = bool(spec.get("telegram_bot"))
+        webhooks_active = bool(spec.get("webhooks"))
+        file_management_active = bool(spec.get("file_management"))
+        team_management_active = bool(spec.get("team_management"))
+        variables_active = bool(spec.get("variables"))
+        blacklists_active = bool(spec.get("blacklists"))
+        web_loader_active = bool(spec.get("web_loader"))
 
     with get_conn() as conn:
         apps_used = conn.execute("SELECT COUNT(*) AS c FROM applications WHERE owner_user_id=?", (uid,)).fetchone()["c"]
@@ -1694,17 +1776,224 @@ def evaluate_user_subscription(user_or_uid: Any, *, auto_pause: bool = True) -> 
         "days_remaining": None if is_sa else _days_remaining(plan_exp),
         "max_apps": -1 if is_sa else spec["max_apps"],
         "max_users": -1 if is_sa else spec["max_users"],
+        "max_users_per_app": -1 if is_sa else spec["max_users_per_app"],
         "max_keys": -1 if is_sa else spec["max_keys"],
+        "file_management_active": file_management_active,
+        "team_management_active": team_management_active,
+        "variables_active": variables_active,
+        "blacklists_active": blacklists_active,
         "seller_api_enabled": True if is_sa else seller_flag,
         "seller_api_active": seller_active,
         "seller_api_expires_at": "" if is_sa else seller_exp,
         "seller_api_days_remaining": None if is_sa else _days_remaining(seller_exp),
         "discord_bot_active": discord_bot_active,
+        "telegram_bot_active": telegram_bot_active,
         "webhooks_active": webhooks_active,
+        "web_loader_active": web_loader_active,
         "apps_used": int(apps_used),
         "users_used": int(users_used),
         "keys_used": int(keys_used),
     }
+
+
+def count_app_credentials(application_id: int) -> int:
+    with get_conn() as conn:
+        row = conn.execute("SELECT COUNT(*) AS c FROM auth_credentials WHERE application_id=?", (int(application_id),)).fetchone()
+        return int(row["c"] if row else 0)
+
+
+# ── App Variables, Blacklists/Whitelists & Telegram Bot Helpers ──────────────
+
+def list_app_variables(owner_user_id: int, role: str, application_id: Optional[int] = None) -> list[dict]:
+    with get_conn() as conn:
+        if application_id:
+            if role == "superadmin":
+                rows = conn.execute(
+                    "SELECT v.*, COALESCE(a.name,'All Apps') AS app_name FROM app_variables v LEFT JOIN applications a ON a.id=v.application_id WHERE v.application_id=? ORDER BY v.id DESC",
+                    (int(application_id),),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT v.*, COALESCE(a.name,'All Apps') AS app_name FROM app_variables v LEFT JOIN applications a ON a.id=v.application_id WHERE v.owner_user_id=? AND v.application_id=? ORDER BY v.id DESC",
+                    (int(owner_user_id), int(application_id)),
+                ).fetchall()
+        else:
+            if role == "superadmin":
+                rows = conn.execute(
+                    "SELECT v.*, COALESCE(a.name,'All Apps') AS app_name FROM app_variables v LEFT JOIN applications a ON a.id=v.application_id ORDER BY v.id DESC"
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT v.*, COALESCE(a.name,'All Apps') AS app_name FROM app_variables v LEFT JOIN applications a ON a.id=v.application_id WHERE v.owner_user_id=? ORDER BY v.id DESC",
+                    (int(owner_user_id),),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def create_app_variable(*, owner_user_id: int, application_id: int, var_name: str, var_value: str, authed_only: int = 1) -> dict:
+    now = ts_display()
+    with get_conn() as conn:
+        existing = conn.execute(
+            "SELECT id FROM app_variables WHERE owner_user_id=? AND application_id=? AND var_name=?",
+            (int(owner_user_id), int(application_id), var_name.strip()),
+        ).fetchone()
+        if existing:
+            conn.execute(
+                "UPDATE app_variables SET var_value=?, authed_only=?, updated_at=? WHERE id=?",
+                (var_value, int(authed_only), now, int(existing["id"])),
+            )
+            vid = int(existing["id"])
+        else:
+            cur = conn.execute(
+                "INSERT INTO app_variables(owner_user_id, application_id, var_name, var_value, authed_only, created_at, updated_at) VALUES(?,?,?,?,?,?,?)",
+                (int(owner_user_id), int(application_id), var_name.strip(), var_value, int(authed_only), now, now),
+            )
+            vid = int(cur.lastrowid)
+        row = conn.execute("SELECT * FROM app_variables WHERE id=?", (vid,)).fetchone()
+    notify_db_write()
+    return dict(row)
+
+
+def delete_app_variable(var_id: int, owner_user_id: int, role: str) -> bool:
+    with get_conn() as conn:
+        if role == "superadmin":
+            cur = conn.execute("DELETE FROM app_variables WHERE id=?", (int(var_id),))
+        else:
+            cur = conn.execute("DELETE FROM app_variables WHERE id=? AND owner_user_id=?", (int(var_id), int(owner_user_id)))
+        ok = cur.rowcount > 0
+    if ok:
+        notify_db_write()
+    return ok
+
+
+def get_app_variable_by_name(application_id: int, var_name: str) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM app_variables WHERE (application_id=? OR application_id=0) AND var_name=? ORDER BY application_id DESC LIMIT 1",
+            (int(application_id), var_name.strip()),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def list_access_rules(owner_user_id: int, role: str, application_id: Optional[int] = None) -> list[dict]:
+    with get_conn() as conn:
+        if role == "superadmin":
+            if application_id:
+                rows = conn.execute(
+                    "SELECT r.*, COALESCE(a.name,'All Apps') AS app_name FROM app_access_rules r LEFT JOIN applications a ON a.id=r.application_id WHERE r.application_id=? ORDER BY r.id DESC",
+                    (int(application_id),),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT r.*, COALESCE(a.name,'All Apps') AS app_name FROM app_access_rules r LEFT JOIN applications a ON a.id=r.application_id ORDER BY r.id DESC"
+                ).fetchall()
+        else:
+            if application_id:
+                rows = conn.execute(
+                    "SELECT r.*, COALESCE(a.name,'All Apps') AS app_name FROM app_access_rules r LEFT JOIN applications a ON a.id=r.application_id WHERE r.owner_user_id=? AND r.application_id=? ORDER BY r.id DESC",
+                    (int(owner_user_id), int(application_id)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT r.*, COALESCE(a.name,'All Apps') AS app_name FROM app_access_rules r LEFT JOIN applications a ON a.id=r.application_id WHERE r.owner_user_id=? ORDER BY r.id DESC",
+                    (int(owner_user_id),),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def create_access_rule(*, owner_user_id: int, application_id: int, rule_mode: str, target_type: str, target_value: str, reason: str = "") -> dict:
+    mode = "whitelist" if (rule_mode or "").lower() == "whitelist" else "blacklist"
+    ttype = (target_type or "hwid").lower()
+    if ttype not in ("ip", "hwid", "username"):
+        ttype = "hwid"
+    with get_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO app_access_rules(owner_user_id, application_id, rule_mode, target_type, target_value, reason, created_at) VALUES(?,?,?,?,?,?,?)",
+            (int(owner_user_id), int(application_id or 0), mode, ttype, target_value.strip(), (reason or "").strip(), ts_display()),
+        )
+        rid = int(cur.lastrowid)
+        row = conn.execute("SELECT * FROM app_access_rules WHERE id=?", (rid,)).fetchone()
+    notify_db_write()
+    return dict(row)
+
+
+def delete_access_rule(rule_id: int, owner_user_id: int, role: str) -> bool:
+    with get_conn() as conn:
+        if role == "superadmin":
+            cur = conn.execute("DELETE FROM app_access_rules WHERE id=?", (int(rule_id),))
+        else:
+            cur = conn.execute("DELETE FROM app_access_rules WHERE id=? AND owner_user_id=?", (int(rule_id), int(owner_user_id)))
+        ok = cur.rowcount > 0
+    if ok:
+        notify_db_write()
+    return ok
+
+
+def check_access_rules(owner_user_id: int, application_id: int, *, ip: str = "", hwid: str = "", username: str = "") -> tuple[bool, str]:
+    """Return (allowed, block_reason). Whitelists bypass blacklists for matching targets."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT rule_mode, target_type, target_value, reason FROM app_access_rules WHERE owner_user_id=? AND (application_id=? OR application_id=0)",
+            (int(owner_user_id), int(application_id)),
+        ).fetchall()
+    if not rows:
+        return True, ""
+    vals = {
+        "ip": (ip or "").strip().lower(),
+        "hwid": (hwid or "").strip().lower(),
+        "username": (username or "").strip().lower(),
+    }
+    whitelisted = set()
+    for r in rows:
+        if r["rule_mode"] == "whitelist":
+            t = r["target_type"]
+            v = (r["target_value"] or "").strip().lower()
+            if v and vals.get(t) == v:
+                whitelisted.add(t)
+    for r in rows:
+        if r["rule_mode"] == "blacklist":
+            t = r["target_type"]
+            v = (r["target_value"] or "").strip().lower()
+            if v and vals.get(t) == v and t not in whitelisted:
+                return False, r["reason"] or f"Access blocked: {t.upper()} is blacklisted."
+    return True, ""
+
+
+def get_telegram_bot_config(owner_user_id: int) -> dict:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM telegram_bot_config WHERE owner_user_id=?", (int(owner_user_id),)).fetchone()
+        if row:
+            return dict(row)
+    return {
+        "owner_user_id": int(owner_user_id),
+        "bot_token": "",
+        "chat_id": "",
+        "is_enabled": 0,
+        "notify_login": 1,
+        "notify_register": 1,
+        "notify_ban": 1,
+    }
+
+
+def save_telegram_bot_config(owner_user_id: int, *, bot_token: str, chat_id: str, is_enabled: int = 0, notify_login: int = 1, notify_register: int = 1, notify_ban: int = 1) -> dict:
+    now = ts_display()
+    with get_conn() as conn:
+        existing = conn.execute("SELECT id, bot_token FROM telegram_bot_config WHERE owner_user_id=?", (int(owner_user_id),)).fetchone()
+        tok = bot_token.strip() if bot_token.strip() else (existing["bot_token"] if existing else "")
+        if existing:
+            conn.execute(
+                """UPDATE telegram_bot_config SET bot_token=?, chat_id=?, is_enabled=?, notify_login=?, notify_register=?, notify_ban=?, updated_at=?
+                   WHERE owner_user_id=?""",
+                (tok, chat_id.strip(), int(is_enabled), int(notify_login), int(notify_register), int(notify_ban), now, int(owner_user_id)),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO telegram_bot_config(owner_user_id, bot_token, chat_id, is_enabled, notify_login, notify_register, notify_ban, created_at, updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (int(owner_user_id), tok, chat_id.strip(), int(is_enabled), int(notify_login), int(notify_register), int(notify_ban), now, now),
+            )
+    notify_db_write()
+    return get_telegram_bot_config(owner_user_id)
 
 
 def activate_user_plan(

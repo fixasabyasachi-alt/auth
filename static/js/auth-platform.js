@@ -227,6 +227,9 @@ const AP_PAGES = {
   applications:     { title: 'Applications',    bc: 'Applications' },
   files:            { title: 'Files & Loaders', bc: 'Files' },
   'discord-bot':    { title: 'Discord Bot Manager', bc: 'Discord Bot' },
+  'telegram-bot':   { title: 'Telegram Bot Manager', bc: 'Telegram Bot' },
+  variables:        { title: 'Variables Management', bc: 'Variables' },
+  'security-rules': { title: 'Blacklists & Whitelists', bc: 'Security Rules' },
   credentials:      { title: 'Create User',     bc: 'Create User' },
   keys:             { title: 'Licenses',        bc: 'Licenses' },
   webhooks:         { title: 'Webhooks',        bc: 'Webhooks' },
@@ -286,6 +289,9 @@ async function apRenderPage(page) {
       case 'sdk':            await apSdk(); break;
       case 'files':          await apFilesPage(); break;
       case 'discord-bot':    await apDiscordBotPage(); break;
+      case 'telegram-bot':   await apTelegramBotPage(); break;
+      case 'variables':      await apVariablesPage(); break;
+      case 'security-rules': await apSecurityRulesPage(); break;
       case 'ap-integration': apIntegration(); break;
       case 'create-account':
       case 'platform-users': await apPlatformUsers(); break;
@@ -1739,6 +1745,18 @@ async function apFilesPage() {
     apFetch('/files'),
     apFetch('/applications')
   ]);
+
+  if (filesRes && filesRes.files_locked) {
+    c.innerHTML = `
+      <div class="ap-card" style="padding:36px 26px; text-align:center; border:1px solid rgba(239,35,60,0.4);">
+        <div style="font-size:18px; font-weight:800; color:#fff; margin-bottom:8px;">File Management Locked</div>
+        <p style="font-size:13.5px; color:var(--ap-muted); max-width:520px; margin:0 auto 18px;">
+          ${apEsc(filesRes.message || 'File Management is not included in Free Trial. Upgrade to Developer Plan (₹150/30d) or Seller Plan (₹399/30d).')}
+        </p>
+        <button class="ap-btn ap-btn-primary" onclick="apNav('tickets', document.getElementById('ap-nav-tickets'))">View Plans &amp; Upgrade →</button>
+      </div>`;
+    return;
+  }
 
   const files = filesRes?.files || [];
   const apps = appsRes?.data || [];
@@ -5317,9 +5335,9 @@ function apEnsurePUModal() {
         <div class="ap-field">
           <label>Subscription Plan</label>
           <select id="ap-pu-plan" class="ap-select" onchange="const s=document.getElementById('ap-pu-seller-api'); if(s) s.checked=(this.value==='Seller');">
-            <option value="Free">Free Trial (1 App, 10 Users, 10 Keys — Free)</option>
-            <option value="Developer" selected>Developer Plan (Unlimited Apps/Users/Licenses — ₹150/30d · ₹1,000/1yr)</option>
-            <option value="Seller">Seller Plan (Unlimited + Seller API + Discord Bot + Webhooks — ₹399/30d · ₹1,500/1yr)</option>
+            <option value="Free">Free Trial (1 App, 10 Users/App, 10 Keys — Free)</option>
+            <option value="Developer" selected>Developer Plan (10 Apps, 10,000 Users/App, File Mgmt — ₹150/30d · ₹1,000/1yr)</option>
+            <option value="Seller">Seller Plan (Unlimited + Seller API + Discord/Telegram Bot + Webhooks — ₹399/30d · ₹1,500/1yr)</option>
           </select>
         </div>
         <div class="ap-field">
@@ -5527,6 +5545,7 @@ async function apBootstrap() {
       document.getElementById('ap-nav-create-account')?.style.removeProperty('display');
       document.getElementById('ap-nav-pUsers')?.style.removeProperty('display');
       document.getElementById('ap-nav-discord-bot')?.style.removeProperty('display');
+      document.getElementById('ap-nav-telegram-bot')?.style.removeProperty('display');
     } else {
       document.getElementById('ap-nav-create-account')?.style.setProperty('display', 'none', 'important');
       document.getElementById('ap-nav-pUsers')?.style.setProperty('display', 'none', 'important');
@@ -5534,6 +5553,11 @@ async function apBootstrap() {
         document.getElementById('ap-nav-discord-bot')?.style.removeProperty('display');
       } else {
         document.getElementById('ap-nav-discord-bot')?.style.setProperty('display', 'none', 'important');
+      }
+      if (AP_USER?.subscription?.telegram_bot_active) {
+        document.getElementById('ap-nav-telegram-bot')?.style.removeProperty('display');
+      } else {
+        document.getElementById('ap-nav-telegram-bot')?.style.setProperty('display', 'none', 'important');
       }
     }
 
@@ -5571,7 +5595,7 @@ async function apBootstrap() {
         const hashMatch = hash.match(/^#\/([a-zA-Z0-9_-]+)/);
         const pageFromUrl = (pathMatch && pathMatch[1] !== 'app') ? pathMatch[1] : (hashMatch ? hashMatch[1] : null);
         const savedPage = pageFromUrl || (sessionStorage.getItem('ap-current-page') || 'applications');
-        const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'tickets'];
+        const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'tickets'];
         const targetPage = validPages.includes(savedPage) ? savedPage : 'applications';
 
         const navItem = document.querySelector(`.ap-nav-item[data-page="${targetPage}"]`);
@@ -5603,7 +5627,7 @@ function apHandleRouteNavigation() {
     const pathMatch = path.match(/\/dashboard\/([a-zA-Z0-9_-]+)/);
     const hashMatch = hash.match(/^#\/([a-zA-Z0-9_-]+)/);
     const targetPage = (pathMatch && pathMatch[1] !== 'app') ? pathMatch[1] : (hashMatch ? hashMatch[1] : 'applications');
-    const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'tickets'];
+    const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'tickets'];
     const resolvedPage = validPages.includes(targetPage) ? targetPage : 'applications';
     if (apActiveApp) {
       document.getElementById('ap-sb-app-workspace')?.style.setProperty('display', 'none');
@@ -7549,6 +7573,18 @@ async function apTeam() {
     apFetch('/team'),
     apFetch('/applications')
   ]);
+
+  if (tr && tr.team_locked) {
+    content.innerHTML = `
+      <div class="ap-card" style="padding:36px 26px; text-align:center; border:1px solid rgba(239,35,60,0.4);">
+        <div style="font-size:18px; font-weight:800; color:#fff; margin-bottom:8px;">Team Management Locked</div>
+        <p style="font-size:13.5px; color:var(--ap-muted); max-width:520px; margin:0 auto 18px;">
+          ${apEsc(tr.message || 'Team Management is not included in Free Trial. Upgrade to Developer Plan (₹150/30d) or Seller Plan (₹399/30d).')}
+        </p>
+        <button class="ap-btn ap-btn-primary" onclick="apNav('tickets', document.getElementById('ap-nav-tickets'))">View Plans &amp; Upgrade →</button>
+      </div>`;
+    return;
+  }
 
   const team = tr.data || [];
   apGlobalTeamList = team;

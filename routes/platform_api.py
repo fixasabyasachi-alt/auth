@@ -563,10 +563,11 @@ def create_credential():
     sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
     if sub.get("is_expired"):
         return jsonify({"success": False, "message": "Subscription expired — renew your plan to create users."}), 403
-    if sub.get("max_users", -1) != -1 and sub.get("users_used", 0) >= sub["max_users"]:
+    max_per_app = sub.get("max_users_per_app", sub.get("max_users", -1))
+    if max_per_app != -1 and db.count_app_credentials(int(app_id)) >= max_per_app:
         return jsonify({
             "success": False,
-            "message": f"Plan limit reached: {sub['plan']} supports up to {sub['max_users']} users. Upgrade to Premium/Seller for unlimited users."
+            "message": f"Plan limit reached: {sub['plan']} supports up to {max_per_app:,} users per application. Upgrade your plan for higher limits."
         }), 403
 
     cred_id = db.create_auth_credential(
@@ -1213,6 +1214,14 @@ def list_global_team():
     role = _platform_role()
     if session.get("is_team_member"):
         return jsonify({"success": False, "message": "Unauthorized"}), 403
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if role != "superadmin" and (sub.get("is_expired") or not sub.get("team_management_active")):
+        return jsonify({
+            "success": True,
+            "team_locked": True,
+            "data": [],
+            "message": "Team Management is not included in Free Trial. Upgrade to Developer Plan (₹150/30d) or Seller Plan (₹399/30d).",
+        })
 
     members = db.list_owner_team_members(owner_id, role)
     # Enrich with application info
@@ -1230,7 +1239,7 @@ def list_global_team():
             m["assigned_apps"] = resolved
             m["assigned_app_ids"] = app_ids_str
 
-    return jsonify({"success": True, "data": members})
+    return jsonify({"success": True, "team_locked": False, "data": members})
 
 
 @platform_bp.route("/team", methods=["POST"])
@@ -1240,6 +1249,13 @@ def create_global_team_member():
     role = _platform_role()
     if session.get("is_team_member"):
         return jsonify({"success": False, "message": "Only platform owners can manage team access"}), 403
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if role != "superadmin" and (sub.get("is_expired") or not sub.get("team_management_active")):
+        return jsonify({
+            "success": False,
+            "team_locked": True,
+            "message": "Team Management requires Developer Plan (₹150/30d) or Seller Plan (₹399/30d).",
+        }), 403
 
     body = request.json or {}
     username = (body.get("username") or "").strip()
@@ -1614,3 +1630,206 @@ def clear_ticket_history():
     except Exception:
         pass
     return jsonify({"success": True, "removed": removed, "message": f"Cleared {removed} closed ticket(s) from history"})
+
+
+# ── App Variables Management (Developer Plan & Seller Plan) ──────────────────
+
+@platform_bp.route("/variables", methods=["GET"])
+@api_login_required
+def list_variables_api():
+    owner_id = _platform_user_id()
+    role = _platform_role()
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if role != "superadmin" and (sub.get("is_expired") or not sub.get("variables_active")):
+        return jsonify({
+            "success": True,
+            "variables_locked": True,
+            "data": [],
+            "message": "Variables Management requires Developer Plan (₹150/30d) or Seller Plan (₹399/30d).",
+        })
+    app_id = request.args.get("application_id", type=int)
+    return jsonify({"success": True, "variables_locked": False, "data": db.list_app_variables(owner_id, role, app_id)})
+
+
+@platform_bp.route("/variables", methods=["POST"])
+@api_login_required
+def create_variable_api():
+    owner_id = _platform_user_id()
+    role = _platform_role()
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if role != "superadmin" and (sub.get("is_expired") or not sub.get("variables_active")):
+        return jsonify({"success": False, "variables_locked": True, "message": "Variables Management requires Developer or Seller Plan."}), 403
+    body = request.json or {}
+    var_name = (body.get("var_name") or body.get("name") or "").strip()
+    var_value = str(body.get("var_value") if body.get("var_value") is not None else (body.get("value") or ""))
+    app_id = int(body.get("application_id") or 0)
+    authed_only = 1 if str(body.get("authed_only", "1")).lower() in ("1", "true", "yes", "on") else 0
+    if not var_name:
+        return jsonify({"success": False, "message": "Variable name is required"}), 400
+    if app_id and not db.user_has_app_access(owner_id, role, app_id):
+        return jsonify({"success": False, "message": "Access denied to application"}), 403
+    row = db.create_app_variable(owner_user_id=owner_id, application_id=app_id, var_name=var_name, var_value=var_value, authed_only=authed_only)
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    return jsonify({"success": True, "data": row, "message": f"Variable '{var_name}' saved!"})
+
+
+@platform_bp.route("/variables/<int:var_id>", methods=["DELETE"])
+@api_login_required
+def delete_variable_api(var_id):
+    owner_id = _platform_user_id()
+    role = _platform_role()
+    if db.delete_app_variable(var_id, owner_id, role):
+        return jsonify({"success": True, "message": "Variable deleted"})
+    return jsonify({"success": False, "message": "Variable not found"}), 404
+
+
+# ── Blacklists & Whitelists (Developer Plan & Seller Plan) ───────────────────
+
+@platform_bp.route("/security-rules", methods=["GET"])
+@api_login_required
+def list_security_rules_api():
+    owner_id = _platform_user_id()
+    role = _platform_role()
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if role != "superadmin" and (sub.get("is_expired") or not sub.get("blacklists_active")):
+        return jsonify({
+            "success": True,
+            "rules_locked": True,
+            "data": [],
+            "message": "Blacklists & Whitelists require Developer Plan (₹150/30d) or Seller Plan (₹399/30d).",
+        })
+    app_id = request.args.get("application_id", type=int)
+    return jsonify({"success": True, "rules_locked": False, "data": db.list_access_rules(owner_id, role, app_id)})
+
+
+@platform_bp.route("/security-rules", methods=["POST"])
+@api_login_required
+def create_security_rule_api():
+    owner_id = _platform_user_id()
+    role = _platform_role()
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if role != "superadmin" and (sub.get("is_expired") or not sub.get("blacklists_active")):
+        return jsonify({"success": False, "rules_locked": True, "message": "Blacklists & Whitelists require Developer or Seller Plan."}), 403
+    body = request.json or {}
+    rule_mode = (body.get("rule_mode") or "blacklist").strip().lower()
+    target_type = (body.get("target_type") or "hwid").strip().lower()
+    target_value = (body.get("target_value") or "").strip()
+    reason = (body.get("reason") or "").strip()
+    app_id = int(body.get("application_id") or 0)
+    if not target_value:
+        return jsonify({"success": False, "message": "Target IP, HWID, or Username is required"}), 400
+    if app_id and not db.user_has_app_access(owner_id, role, app_id):
+        return jsonify({"success": False, "message": "Access denied to application"}), 403
+    row = db.create_access_rule(
+        owner_user_id=owner_id, application_id=app_id,
+        rule_mode=rule_mode, target_type=target_type, target_value=target_value, reason=reason,
+    )
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    return jsonify({"success": True, "data": row, "message": f"{rule_mode.title()} rule added!"})
+
+
+@platform_bp.route("/security-rules/<int:rule_id>", methods=["DELETE"])
+@api_login_required
+def delete_security_rule_api(rule_id):
+    owner_id = _platform_user_id()
+    role = _platform_role()
+    if db.delete_access_rule(rule_id, owner_id, role):
+        return jsonify({"success": True, "message": "Rule removed"})
+    return jsonify({"success": False, "message": "Rule not found"}), 404
+
+
+# ── Telegram Bot Integration (Seller Plan & Owner Only) ──────────────────────
+
+@platform_bp.route("/telegram-bot", methods=["GET"])
+@api_login_required
+def get_telegram_bot_api():
+    owner_id = _platform_user_id()
+    role = _platform_role()
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if role != "superadmin" and (sub.get("is_expired") or not sub.get("telegram_bot_active")):
+        return jsonify({
+            "success": True,
+            "telegram_locked": True,
+            "config": None,
+            "message": "Telegram Bot access is exclusively included in the Seller Plan (₹399/30d or ₹1,500/1yr).",
+        })
+    conf = db.get_telegram_bot_config(owner_id)
+    has_token = bool(conf.get("bot_token"))
+    return jsonify({
+        "success": True,
+        "telegram_locked": False,
+        "config": {
+            "has_token": has_token,
+            "bot_token": "••••••••••••••••••••••••" if has_token else "",
+            "chat_id": conf.get("chat_id") or "",
+            "is_enabled": int(conf.get("is_enabled") or 0),
+            "notify_login": int(conf.get("notify_login", 1)),
+            "notify_register": int(conf.get("notify_register", 1)),
+            "notify_ban": int(conf.get("notify_ban", 1)),
+        },
+    })
+
+
+@platform_bp.route("/telegram-bot", methods=["POST"])
+@api_login_required
+def save_telegram_bot_api():
+    owner_id = _platform_user_id()
+    role = _platform_role()
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if role != "superadmin" and (sub.get("is_expired") or not sub.get("telegram_bot_active")):
+        return jsonify({"success": False, "telegram_locked": True, "message": "Telegram Bot requires an active Seller Plan."}), 403
+    body = request.json or {}
+    raw_tok = (body.get("bot_token") or "").strip()
+    tok = "" if "•••" in raw_tok else raw_tok
+    chat_id = (body.get("chat_id") or "").strip()
+    conf = db.save_telegram_bot_config(
+        owner_id,
+        bot_token=tok,
+        chat_id=chat_id,
+        is_enabled=1 if body.get("is_enabled") else 0,
+        notify_login=1 if body.get("notify_login", True) else 0,
+        notify_register=1 if body.get("notify_register", True) else 0,
+        notify_ban=1 if body.get("notify_ban", True) else 0,
+    )
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    return jsonify({"success": True, "message": "Telegram Bot configuration saved!", "has_token": bool(conf.get("bot_token"))})
+
+
+@platform_bp.route("/telegram-bot/test", methods=["POST"])
+@api_login_required
+def test_telegram_bot_api():
+    owner_id = _platform_user_id()
+    role = _platform_role()
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if role != "superadmin" and (sub.get("is_expired") or not sub.get("telegram_bot_active")):
+        return jsonify({"success": False, "message": "Telegram Bot requires an active Seller Plan."}), 403
+    conf = db.get_telegram_bot_config(owner_id)
+    tok = (conf.get("bot_token") or "").strip()
+    chat_id = (conf.get("chat_id") or "").strip()
+    if not tok or not chat_id:
+        return jsonify({"success": False, "message": "Save both Bot Token and Chat ID first."}), 400
+    try:
+        import requests as _req
+        r = _req.post(
+            f"https://api.telegram.org/bot{tok}/sendMessage",
+            json={"chat_id": chat_id, "text": "✅ ELITE AUTH Telegram Bot connected successfully!"},
+            timeout=10,
+        )
+        j = r.json()
+        if r.status_code == 200 and j.get("ok"):
+            return jsonify({"success": True, "message": "Test message sent to Telegram!"})
+        return jsonify({"success": False, "message": j.get("description") or f"Telegram API error ({r.status_code})"}), 400
+    except Exception as e:
+        return jsonify({"success": False, "message": str(e)}), 502

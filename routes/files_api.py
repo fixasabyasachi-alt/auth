@@ -54,6 +54,15 @@ def list_all_files():
     user = _platform_user()
     if not user:
         return jsonify({"success": False, "message": "Authentication required"}), 401
+    role = user.get("role", "free_user")
+    sub = db.evaluate_user_subscription(user["id"], auto_pause=True)
+    if role != "superadmin" and (sub.get("is_expired") or not sub.get("file_management_active")):
+        return jsonify({
+            "success": True,
+            "files_locked": True,
+            "files": [],
+            "message": "File Management is not included in Free Trial. Upgrade to Developer Plan (₹150/30d) or Seller Plan (₹399/30d) to unlock Files.",
+        })
     
     app_id = request.args.get("application_id")
     if app_id:
@@ -63,10 +72,10 @@ def list_all_files():
         except Exception:
             raw_files = []
     else:
-        raw_files = db.list_user_files(user["id"], user.get("role", "free_user"))
+        raw_files = db.list_user_files(user["id"], role)
     
     files = [_enrich_file(f) for f in raw_files]
-    return jsonify({"success": True, "files": files})
+    return jsonify({"success": True, "files_locked": False, "files": files})
 
 
 @files_bp.route("/api/auth-platform/files/upload", methods=["POST"])
@@ -75,6 +84,14 @@ def upload_file_direct():
     user = _platform_user()
     if not user:
         return jsonify({"success": False, "message": "Authentication required"}), 401
+    role = user.get("role", "free_user")
+    sub = db.evaluate_user_subscription(user["id"], auto_pause=True)
+    if role != "superadmin" and (sub.get("is_expired") or not sub.get("file_management_active")):
+        return jsonify({
+            "success": False,
+            "files_locked": True,
+            "message": "File Management requires Developer Plan (₹150/30d) or Seller Plan (₹399/30d).",
+        }), 403
     
     app_id_str = request.form.get("application_id") or request.form.get("app_id")
     if not app_id_str:

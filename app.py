@@ -346,12 +346,22 @@ def create_app():
         if not typ:
             return "KeyAuth_Invalid"
 
-        # Enforce owner subscription expiry & application pause state
+        # Enforce owner subscription expiry, application pause state, and IP/HWID/Username blacklists
         owner_sub = db.evaluate_user_subscription(int(app_row["owner_user_id"]), auto_pause=True)
         if owner_sub.get("is_expired"):
             return resp(False, message="Application paused: owner subscription has expired. Please renew plan.")
         if int(app_row.get("paused") or 0):
             return resp(False, message="Application is currently paused.")
+        if owner_sub.get("blacklists_active"):
+            allowed_rule, block_reason = db.check_access_rules(
+                int(app_row["owner_user_id"]),
+                int(app_row["id"]),
+                ip=client_ip,
+                hwid=(data.get("hwid") or "").strip(),
+                username=(data.get("username") or "").strip(),
+            )
+            if not allowed_rule:
+                return resp(False, message=block_reason)
 
         # Verify application secret if set and provided
         app_secret = (app_row.get("secret") or "").strip()
@@ -620,8 +630,13 @@ def create_app():
             return resp(True, message="Pong")
 
         if typ in ("var", "getvar"):
+            if not owner_sub.get("variables_active"):
+                return resp(False, message="Variables require Developer or Seller Plan.")
             varid = (data.get("varid") or data.get("var") or "").strip()
-            return resp(True, message="Success", info={"response": "", "var": varid})
+            vrow = db.get_app_variable_by_name(int(app_row["id"]), varid) if varid else None
+            if not vrow:
+                return resp(False, message="Variable not found")
+            return resp(True, message=vrow["var_value"], info={"response": vrow["var_value"], "var": varid})
 
         if typ == "log":
             return resp(True, message="Logged")

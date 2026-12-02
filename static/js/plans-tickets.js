@@ -503,6 +503,31 @@
                 `;
               }).join('')}
             </div>
+
+            <!-- KeyAuth-Style Full Feature Comparison Matrix -->
+            <div class="ap-card" style="margin-top:20px; padding:0; overflow:hidden;">
+              <div style="padding:15px 20px; border-bottom:1px solid var(--ap-border); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                <div>
+                  <div style="font-size:15px; font-weight:800; color:#fff;">Complete Feature Comparison</div>
+                  <div style="font-size:12px; color:var(--ap-muted);">Official ELITE AUTH plan matrix — exact quotas &amp; module permissions</div>
+                </div>
+              </div>
+              <div style="overflow-x:auto;">
+                <table class="ap-table" style="min-width:640px;">
+                  <thead>
+                    <tr>
+                      <th style="width:42%;">Features</th>
+                      <th style="text-align:center;">Free Trial<div style="font-size:11px;font-weight:600;color:var(--ap-muted);">Free</div></th>
+                      <th style="text-align:center;">Developer<div style="font-size:11px;font-weight:600;color:#ff6b81;">₹150/30d · ₹1,000/1yr</div></th>
+                      <th style="text-align:center;">Seller<div style="font-size:11px;font-weight:600;color:#4ade80;">₹399/30d · ₹1,500/1yr</div></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${renderComparisonRowsHtml()}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         ` : ''}
 
@@ -977,10 +1002,363 @@
     if (!el) return;
     if (plan === 'Seller') {
       const price = days >= 365 ? '₹1,500 (1 Year)' : '₹399 (30 Days)';
-      el.textContent = `Seller Plan · ${price} — Unlimited Apps/Users/Keys + Seller API + Discord Bot + Webhooks`;
+      el.textContent = `Seller Plan · ${price} — Unlimited Apps & Users + File Mgmt + Seller API + Discord & Telegram Bot + Webhooks`;
     } else {
       const price = days >= 365 ? '₹1,000 (1 Year)' : '₹150 (30 Days)';
-      el.textContent = `Developer Plan · ${price} — Unlimited Apps/Users/Licenses (No Seller API / Discord Bot / Webhooks)`;
+      el.textContent = `Developer Plan · ${price} — 10 Apps · 10,000 Users/App + File Mgmt + Variables + Blacklists + Team (No Seller API / Bots / Webhooks)`;
+    }
+  };
+
+  function renderComparisonRowsHtml() {
+    const ok = '<span style="color:#22c55e;font-weight:800;">✓</span>';
+    const no = '<span style="color:#f87171;font-weight:700;">—</span>';
+    const sections = [
+      {
+        title: 'Core Authentication',
+        rows: [
+          ['Applications', '<strong>1</strong>', '<strong>10</strong>', '<strong style="color:#4ade80;">Unlimited</strong>'],
+          ['Users per App', '<strong>10</strong>', '<strong>10,000</strong>', '<strong style="color:#4ade80;">Unlimited</strong>'],
+          ['License Keys', '<strong>10</strong>', '<strong>Unlimited</strong>', '<strong style="color:#4ade80;">Unlimited</strong>'],
+          ['All Authentication Methods (KeyAuth v1.3)', ok, ok, ok],
+          ['Token System &amp; Hash Checks', ok, ok, ok],
+          ['HWID Protection', ok, ok, ok],
+        ],
+      },
+      {
+        title: 'Management & Administration',
+        rows: [
+          ['App, User, License &amp; Session Management', ok, ok, ok],
+          ['File Management (Loaders / DLLs / Raw Links)', no, ok, ok],
+          ['Variables Management (App Vars API)', no, ok, ok],
+        ],
+      },
+      {
+        title: 'Security & Protection',
+        rows: [
+          ['Blacklists (IP / HWID / Username)', no, ok, ok],
+          ['Whitelists (Bypass Rules)', no, ok, ok],
+          ['Verified Gmail &amp; Google Sign-In', ok, ok, ok],
+        ],
+      },
+      {
+        title: 'Communication & Integration',
+        rows: [
+          ['Seller API Access (/api/v1 &amp; Automation)', no, no, ok],
+          ['Webhooks &amp; Webhook Testing', no, no, ok],
+          ['Discord Bot Management', no, no, ok],
+          ['Telegram Bot Notifications', no, no, ok],
+        ],
+      },
+      {
+        title: 'Team, Tools & Support',
+        rows: [
+          ['Team Management (Normal Team Access)', no, ok, ok],
+          ['Web Loader &amp; Seller Logs', no, no, ok],
+          ['Premade SDK Examples (C++, C#, Python, Java, Lua)', ok, ok, ok],
+          ['Support Level', 'Standard', 'Fast', '<strong style="color:#ff6b81;">Priority</strong>'],
+        ],
+      },
+    ];
+    return sections.map(sec => `
+      <tr style="background:rgba(239,35,60,0.08);">
+        <td colspan="4" style="font-size:11.5px;font-weight:800;color:#ff6b81;text-transform:uppercase;letter-spacing:0.6px;padding:9px 14px;">${sec.title}</td>
+      </tr>
+      ${sec.rows.map(r => `
+        <tr>
+          <td style="font-weight:600;color:#e2e8f0;">${r[0]}</td>
+          <td style="text-align:center;">${r[1]}</td>
+          <td style="text-align:center;">${r[2]}</td>
+          <td style="text-align:center;">${r[3]}</td>
+        </tr>
+      `).join('')}
+    `).join('');
+  }
+
+  function renderLockedCard(title, message, targetPlan) {
+    return `
+      <div class="ap-card" style="padding:38px 26px; text-align:center; border:1px solid rgba(239,35,60,0.42); max-width:640px; margin:24px auto;">
+        <div style="font-size:19px; font-weight:800; color:#fff; margin-bottom:8px;">${apEsc(title)}</div>
+        <p style="font-size:13.5px; color:var(--ap-muted); margin:0 auto 20px; max-width:500px; line-height:1.55;">${apEsc(message)}</p>
+        <button type="button" class="ap-btn ap-btn-primary" onclick="apNav('tickets', document.getElementById('ap-nav-tickets')); setTimeout(()=>window.apOpenCreateTicketModal && apOpenCreateTicketModal('${apAttr(targetPlan || 'Developer')}'), 200);">
+          Upgrade to ${apEsc(targetPlan || 'Developer')} Plan →
+        </button>
+      </div>
+    `;
+  }
+
+  // ── Variables Management Page (Developer Plan & Seller Plan) ───────────────
+  window.apVariablesPage = async function () {
+    const c = document.getElementById('ap-content');
+    if (!c) return;
+    const [vr, ar] = await Promise.all([apFetch('/variables'), apFetch('/applications')]);
+    if (vr && vr.variables_locked) {
+      c.innerHTML = renderLockedCard('Variables Management Locked', vr.message, 'Developer');
+      return;
+    }
+    const vars = vr?.data || [];
+    const apps = ar?.data || [];
+    c.innerHTML = `
+      <div class="app-ws-container">
+        <div class="ap-card" style="margin-bottom:18px;">
+          <div class="ap-card-hd">
+            <div>
+              <div class="ap-card-title">Variables Management</div>
+              <div class="ap-card-sub">Store server-side variables fetched securely by your loader via KeyAuth v1.3 <code>type=var&amp;varid=NAME</code>.</div>
+            </div>
+          </div>
+          <form onsubmit="apSubmitVariable(event)" class="ap-card-body" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; align-items:end;">
+            <div class="ap-field" style="margin:0;">
+              <label>Application</label>
+              <select id="ap-var-app" class="ap-select">
+                <option value="0">All Applications</option>
+                ${apps.map(a => `<option value="${a.id}">${apEsc(a.name)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="ap-field" style="margin:0;">
+              <label>Variable Name (varid)</label>
+              <input id="ap-var-name" class="ap-input" placeholder="e.g. loader_version" required/>
+            </div>
+            <div class="ap-field" style="margin:0;">
+              <label>Variable Value</label>
+              <input id="ap-var-val" class="ap-input" placeholder="e.g. 2.4.1 or download URL" required/>
+            </div>
+            <button type="submit" class="ap-btn ap-btn-primary" style="height:40px; justify-content:center;">+ Save Variable</button>
+          </form>
+        </div>
+
+        <div class="ap-card">
+          <div style="overflow-x:auto;">
+            <table class="ap-table">
+              <thead><tr><th>Application</th><th>Name (varid)</th><th>Value</th><th>Updated</th><th style="text-align:right;">Action</th></tr></thead>
+              <tbody>
+                ${vars.length === 0 ? `<tr><td colspan="5" class="ap-empty">No variables created yet.</td></tr>` : vars.map(v => `
+                  <tr>
+                    <td style="color:#ff6b81;font-weight:700;">${apEsc(v.app_name || 'All Apps')}</td>
+                    <td class="ap-mono" style="font-weight:700;color:#fff;">${apEsc(v.var_name)}</td>
+                    <td class="ap-mono" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${apEsc(v.var_value)}</td>
+                    <td style="font-size:11.5px;color:var(--ap-muted);">${apEsc(v.updated_at || v.created_at || '')}</td>
+                    <td style="text-align:right;">
+                      <button type="button" class="ap-btn ap-btn-danger ap-btn-sm" onclick="apDeleteVariable(${v.id})">Delete</button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  window.apSubmitVariable = async function (e) {
+    e.preventDefault();
+    const res = await apFetch('/variables', 'POST', {
+      application_id: parseInt(document.getElementById('ap-var-app')?.value || '0', 10),
+      var_name: (document.getElementById('ap-var-name')?.value || '').trim(),
+      var_value: document.getElementById('ap-var-val')?.value || '',
+    });
+    if (res && res.success) {
+      apToast(res.message || 'Variable saved!', 'success');
+      await window.apVariablesPage();
+    } else {
+      apToast((res && res.message) || 'Failed to save variable', 'error');
+    }
+  };
+
+  window.apDeleteVariable = async function (id) {
+    const res = await apFetch(`/variables/${id}`, 'DELETE');
+    if (res && res.success) {
+      apToast('Variable deleted', 'success');
+      await window.apVariablesPage();
+    } else {
+      apToast((res && res.message) || 'Delete failed', 'error');
+    }
+  };
+
+  // ── Blacklists & Whitelists Page (Developer Plan & Seller Plan) ────────────
+  window.apSecurityRulesPage = async function () {
+    const c = document.getElementById('ap-content');
+    if (!c) return;
+    const [rr, ar] = await Promise.all([apFetch('/security-rules'), apFetch('/applications')]);
+    if (rr && rr.rules_locked) {
+      c.innerHTML = renderLockedCard('Blacklists & Whitelists Locked', rr.message, 'Developer');
+      return;
+    }
+    const rules = rr?.data || [];
+    const apps = ar?.data || [];
+    c.innerHTML = `
+      <div class="app-ws-container">
+        <div class="ap-card" style="margin-bottom:18px;">
+          <div class="ap-card-hd">
+            <div>
+              <div class="ap-card-title">Blacklists &amp; Whitelists</div>
+              <div class="ap-card-sub">Block or whitelist specific HWIDs, IP addresses, or usernames in real time on KeyAuth v1.3 authentication.</div>
+            </div>
+          </div>
+          <form onsubmit="apSubmitSecurityRule(event)" class="ap-card-body" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; align-items:end;">
+            <div class="ap-field" style="margin:0;">
+              <label>Mode</label>
+              <select id="ap-rule-mode" class="ap-select">
+                <option value="blacklist">Blacklist (Block)</option>
+                <option value="whitelist">Whitelist (Allow)</option>
+              </select>
+            </div>
+            <div class="ap-field" style="margin:0;">
+              <label>Target Type</label>
+              <select id="ap-rule-type" class="ap-select">
+                <option value="hwid">HWID</option>
+                <option value="ip">IP Address</option>
+                <option value="username">Username</option>
+              </select>
+            </div>
+            <div class="ap-field" style="margin:0;">
+              <label>Application</label>
+              <select id="ap-rule-app" class="ap-select">
+                <option value="0">All Applications</option>
+                ${apps.map(a => `<option value="${a.id}">${apEsc(a.name)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="ap-field" style="margin:0;">
+              <label>Target Value</label>
+              <input id="ap-rule-val" class="ap-input" placeholder="IP / HWID / Username" required/>
+            </div>
+            <div class="ap-field" style="margin:0;">
+              <label>Reason (Optional)</label>
+              <input id="ap-rule-reason" class="ap-input" placeholder="e.g. Cracker / Bypass"/>
+            </div>
+            <button type="submit" class="ap-btn ap-btn-primary" style="height:40px; justify-content:center;">+ Add Rule</button>
+          </form>
+        </div>
+
+        <div class="ap-card">
+          <div style="overflow-x:auto;">
+            <table class="ap-table">
+              <thead><tr><th>Mode</th><th>Type</th><th>Application</th><th>Value</th><th>Reason</th><th style="text-align:right;">Action</th></tr></thead>
+              <tbody>
+                ${rules.length === 0 ? `<tr><td colspan="6" class="ap-empty">No blacklist or whitelist rules yet.</td></tr>` : rules.map(r => `
+                  <tr>
+                    <td><span class="ap-badge ${r.rule_mode === 'whitelist' ? 'ap-badge-green' : 'ap-badge-red'}">${apEsc((r.rule_mode || 'blacklist').toUpperCase())}</span></td>
+                    <td class="ap-mono" style="font-weight:700;">${apEsc((r.target_type || '').toUpperCase())}</td>
+                    <td>${apEsc(r.app_name || 'All Apps')}</td>
+                    <td class="ap-mono" style="color:#fff;">${apEsc(r.target_value)}</td>
+                    <td style="font-size:12px;color:var(--ap-muted);">${apEsc(r.reason || '—')}</td>
+                    <td style="text-align:right;">
+                      <button type="button" class="ap-btn ap-btn-danger ap-btn-sm" onclick="apDeleteSecurityRule(${r.id})">Remove</button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  window.apSubmitSecurityRule = async function (e) {
+    e.preventDefault();
+    const res = await apFetch('/security-rules', 'POST', {
+      rule_mode: document.getElementById('ap-rule-mode')?.value || 'blacklist',
+      target_type: document.getElementById('ap-rule-type')?.value || 'hwid',
+      application_id: parseInt(document.getElementById('ap-rule-app')?.value || '0', 10),
+      target_value: (document.getElementById('ap-rule-val')?.value || '').trim(),
+      reason: (document.getElementById('ap-rule-reason')?.value || '').trim(),
+    });
+    if (res && res.success) {
+      apToast(res.message || 'Rule added!', 'success');
+      await window.apSecurityRulesPage();
+    } else {
+      apToast((res && res.message) || 'Failed to add rule', 'error');
+    }
+  };
+
+  window.apDeleteSecurityRule = async function (id) {
+    const res = await apFetch(`/security-rules/${id}`, 'DELETE');
+    if (res && res.success) {
+      apToast('Rule removed', 'success');
+      await window.apSecurityRulesPage();
+    } else {
+      apToast((res && res.message) || 'Remove failed', 'error');
+    }
+  };
+
+  // ── Telegram Bot Page (Seller Plan & Owner Only) ───────────────────────────
+  window.apTelegramBotPage = async function () {
+    const c = document.getElementById('ap-content');
+    if (!c) return;
+    const res = await apFetch('/telegram-bot');
+    if (res && res.telegram_locked) {
+      c.innerHTML = renderLockedCard('Telegram Bot Locked', res.message, 'Seller');
+      return;
+    }
+    const cfg = res?.config || {};
+    c.innerHTML = `
+      <div class="app-ws-container" style="max-width:680px;">
+        <div class="ap-card">
+          <div class="ap-card-hd">
+            <div>
+              <div class="ap-card-title">Telegram Bot Integration</div>
+              <div class="ap-card-sub">Connect your BotFather token &amp; Chat ID for live Seller Plan notifications.</div>
+            </div>
+            <span class="ap-badge ${cfg.is_enabled ? 'ap-badge-green' : 'ap-badge-gray'}">${cfg.is_enabled ? 'ENABLED' : 'DISABLED'}</span>
+          </div>
+          <form onsubmit="apSaveTelegramBot(event)" class="ap-card-body">
+            <div class="ap-field">
+              <label>Telegram Bot Token (from @BotFather)</label>
+              <input id="ap-tg-token" class="ap-input" placeholder="123456:ABC-DEF..." value="${apAttr(cfg.bot_token || '')}" autocomplete="off"/>
+            </div>
+            <div class="ap-field">
+              <label>Target Chat ID / Admin ID</label>
+              <input id="ap-tg-chat" class="ap-input" placeholder="e.g. -1001234567890 or your numeric ID" value="${apAttr(cfg.chat_id || '')}" autocomplete="off"/>
+            </div>
+            <div style="display:flex; gap:18px; flex-wrap:wrap; margin:12px 0 18px;">
+              <label style="display:inline-flex;align-items:center;gap:7px;font-size:13px;color:#f8fafc;cursor:pointer;">
+                <input type="checkbox" id="ap-tg-enabled" ${cfg.is_enabled ? 'checked' : ''} style="accent-color:#ef233c;width:15px;height:15px;"/> Enable Bot Alerts
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:7px;font-size:13px;color:#cbd5e1;cursor:pointer;">
+                <input type="checkbox" id="ap-tg-login" ${cfg.notify_login !== 0 ? 'checked' : ''} style="accent-color:#ef233c;width:15px;height:15px;"/> Login Events
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:7px;font-size:13px;color:#cbd5e1;cursor:pointer;">
+                <input type="checkbox" id="ap-tg-reg" ${cfg.notify_register !== 0 ? 'checked' : ''} style="accent-color:#ef233c;width:15px;height:15px;"/> Register Events
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:7px;font-size:13px;color:#cbd5e1;cursor:pointer;">
+                <input type="checkbox" id="ap-tg-ban" ${cfg.notify_ban !== 0 ? 'checked' : ''} style="accent-color:#ef233c;width:15px;height:15px;"/> Ban Events
+              </label>
+            </div>
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <button type="submit" class="ap-btn ap-btn-primary">Save Telegram Config</button>
+              <button type="button" class="ap-btn ap-btn-ghost" onclick="apTestTelegramBot()">Send Test Message</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+  };
+
+  window.apSaveTelegramBot = async function (e) {
+    e.preventDefault();
+    const res = await apFetch('/telegram-bot', 'POST', {
+      bot_token: document.getElementById('ap-tg-token')?.value || '',
+      chat_id: document.getElementById('ap-tg-chat')?.value || '',
+      is_enabled: Boolean(document.getElementById('ap-tg-enabled')?.checked),
+      notify_login: Boolean(document.getElementById('ap-tg-login')?.checked),
+      notify_register: Boolean(document.getElementById('ap-tg-reg')?.checked),
+      notify_ban: Boolean(document.getElementById('ap-tg-ban')?.checked),
+    });
+    if (res && res.success) {
+      apToast(res.message || 'Saved!', 'success');
+      await window.apTelegramBotPage();
+    } else {
+      apToast((res && res.message) || 'Failed to save', 'error');
+    }
+  };
+
+  window.apTestTelegramBot = async function () {
+    const res = await apFetch('/telegram-bot/test', 'POST', {});
+    if (res && res.success) {
+      apToast(res.message || 'Test message sent!', 'success');
+    } else {
+      apToast((res && res.message) || 'Test failed', 'error');
     }
   };
 

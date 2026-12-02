@@ -203,9 +203,21 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
         <span>Team Access</span>
       </div>
+      <div class="ap-nav-item" data-page="variables" id="ap-nav-variables" onclick="apNav('variables',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+        <span>Variables</span>
+      </div>
+      <div class="ap-nav-item" data-page="security-rules" id="ap-nav-security-rules" onclick="apNav('security-rules',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <span>Blacklists / Whitelists</span>
+      </div>
       <div class="ap-nav-item" data-page="discord-bot" id="ap-nav-discord-bot" style="display:none" onclick="apNav('discord-bot',this)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6h-2a6 6 0 0 0-12 0H2a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2a6 6 0 0 0 12 0h2a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2z"/><circle cx="8" cy="12" r="1.5"/><circle cx="16" cy="12" r="1.5"/><line x1="8" y1="2" x2="8" y2="4"/><line x1="16" y1="2" x2="16" y2="4"/></svg>
         <span>Discord Bot</span>
+      </div>
+      <div class="ap-nav-item" data-page="telegram-bot" id="ap-nav-telegram-bot" style="display:none" onclick="apNav('telegram-bot',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        <span>Telegram Bot</span>
       </div>
       <div class="ap-nav-item" data-page="files" id="ap-nav-files-sys" onclick="apNav('files',this)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="12" y2="18"/><line x1="15" y1="15" x2="12" y2="18"/></svg>
@@ -360,8 +372,8 @@
 
 <div id="ap-toasts"></div>
 
-<script src="{{ url_for('static', filename='js/auth-platform.js') }}?v=59.0" defer></script>
-<script src="{{ url_for('static', filename='js/plans-tickets.js') }}?v=4.0" defer></script>
+<script src="{{ url_for('static', filename='js/auth-platform.js') }}?v=60.0" defer></script>
+<script src="{{ url_for('static', filename='js/plans-tickets.js') }}?v=5.0" defer></script>
 <script src="{{ url_for('static', filename='js/liquid-chrome-bg.js') }}" data-color="#b91c34" data-speed="0.18" data-amplitude="0.3" data-detail="3" data-thickness="1" defer></script>
 <script src="{{ url_for('static', filename='js/light-rays-bg.js') }}" data-origin="top-center" data-color="#e11d38" data-opacity="0.2" data-glow="0.24" data-atmosphere="0.06" data-intensity="0.65" defer></script>
 <script src="{{ url_for('static', filename='js/shiny-text.js') }}" defer></script>
