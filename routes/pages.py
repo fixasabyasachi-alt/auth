@@ -89,12 +89,16 @@ def dashboard_page(subpath=""):
     if is_team:
         assigned_app = db.get_application(session.get("assigned_app_id"))
         apps = [assigned_app] if assigned_app else []
+        initial_tickets = []
     else:
         apps = db.list_applications(user["id"], user["role"])
+        initial_tickets = db.list_tickets(user["id"], user["role"])
     return render_template(
         "dashboard.html",
         user=user_dict,
         apps=apps,
+        initial_plans=list(db.PLAN_CATALOG.values()),
+        initial_tickets=initial_tickets,
         server_base_url=_server_base_url(),
         tab_nonce=tab_nonce,
         is_fresh_login=is_fresh_login,

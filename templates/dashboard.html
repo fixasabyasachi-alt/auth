@@ -47,6 +47,8 @@
   window.ELITE_SERVER_URL = {{ server_base_url | tojson | safe }};
   window.INITIAL_USER = {{ user | tojson | safe if user else 'null' }};
   window.INITIAL_APPS = {{ apps | tojson | safe if apps else '[]' }};
+  window.INITIAL_PLANS = {{ initial_plans | tojson | safe if initial_plans else '[]' }};
+  window.INITIAL_TICKETS = {{ initial_tickets | tojson | safe if initial_tickets else '[]' }};
   // Force obsidian glass + crimson red theme permanently
   (function() {
     localStorage.setItem('ap-theme', 'crimson');
@@ -144,10 +146,20 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="12" y2="18"/><line x1="15" y1="15" x2="12" y2="18"/></svg>
         <span>Files</span>
       </div>
+      <div class="ap-nav-item" data-page="plans" id="ap-nav-plans" onclick="apNav('plans',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        <span>Plans</span>
+      </div>
       <div class="ap-nav-item" data-page="tickets" id="ap-nav-tickets" onclick="apNav('tickets',this)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        <span>{% if user and user.role == 'superadmin' %}Tickets &amp; Plans{% else %}Buy Plan &amp; Tickets{% endif %}</span>
+        <span>Tickets</span>
         <span id="ap-tickets-badge" style="display:none; margin-left:auto; background:#ef233c; color:#fff; font-size:10px; font-weight:800; padding:1px 7px; border-radius:999px;">0</span>
+      </div>
+      <div id="ap-sb-ticket-channels" style="display:flex; flex-direction:column; gap:2px; padding-left:14px; margin-bottom:4px;"></div>
+      <div class="ap-nav-item" data-page="ticket-history" id="ap-nav-ticket-history" style="display:none" onclick="apNav('ticket-history',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <span>History</span>
+        <span id="ap-history-badge" style="display:none; margin-left:auto; background:rgba(255,255,255,0.14); color:#e2e8f0; font-size:10px; font-weight:800; padding:1px 7px; border-radius:999px;">0</span>
       </div>
     </div>
 
@@ -281,7 +293,7 @@
           <span style="font-size:12px; font-weight:800; color:#ff6b81; letter-spacing:0.8px;">OWNER</span>
         </div>
         {% else %}
-        <div class="ap-credits-chip" id="ap-credits-chip-wrap" onclick="apNav('tickets', document.getElementById('ap-nav-tickets'))" style="cursor:pointer; display:flex; align-items:center; gap:7px; border-color:{% if user and user.subscription and user.subscription.is_expired %}rgba(239,35,60,0.65){% else %}rgba(255,255,255,0.16){% endif %};">
+        <div class="ap-credits-chip" id="ap-credits-chip-wrap" onclick="apNav('plans', document.getElementById('ap-nav-plans'))" style="cursor:pointer; display:flex; align-items:center; gap:7px; border-color:{% if user and user.subscription and user.subscription.is_expired %}rgba(239,35,60,0.65){% else %}rgba(255,255,255,0.16){% endif %};">
           <span style="width:7px;height:7px;border-radius:50%;background:{% if user and user.subscription and user.subscription.is_expired %}#ef4444{% elif user and user.subscription and user.subscription.plan_key != 'free' %}#22c55e{% else %}#f59e0b{% endif %};"></span>
           <span id="ap-plan-chip-label" style="font-weight:700; color:#f8fafc;">
             {% if user and user.subscription and user.subscription.is_expired %}
@@ -301,15 +313,15 @@
           <div class="ap-profile-menu" id="ap-billing-corner-menu" style="min-width:210px;">
             <div class="ap-profile-menu-item" style="font-weight:800; color:#ff6b81; font-size:11px; letter-spacing:0.6px; text-transform:uppercase; cursor:default;">Billing &amp; Support</div>
             <div class="ap-profile-menu-sep"></div>
-            <div class="ap-profile-menu-item" onclick="apNav('tickets', document.getElementById('ap-nav-tickets')); document.getElementById('ap-billing-corner-menu').classList.remove('open');">
+            <div class="ap-profile-menu-item" onclick="apNav('plans', document.getElementById('ap-nav-plans')); document.getElementById('ap-billing-corner-menu').classList.remove('open');">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
               <strong>Billing &amp; Plans</strong>
             </div>
-            <div class="ap-profile-menu-item" onclick="apNav('tickets', document.getElementById('ap-nav-tickets')); setTimeout(()=>window.apOpenCreateTicketModal && apOpenCreateTicketModal('Developer'), 250); document.getElementById('ap-billing-corner-menu').classList.remove('open');">
+            <div class="ap-profile-menu-item" onclick="apNav('plans', document.getElementById('ap-nav-plans')); setTimeout(()=>window.apOpenCreateTicketModal && apOpenCreateTicketModal('Developer'), 100); document.getElementById('ap-billing-corner-menu').classList.remove('open');">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
               Buy Subscription Ticket
             </div>
-            <div class="ap-profile-menu-item" onclick="apNav('tickets', document.getElementById('ap-nav-tickets')); setTimeout(()=>window.apOpenCreateTicketModal && apOpenCreateTicketModal(''), 250); document.getElementById('ap-billing-corner-menu').classList.remove('open');">
+            <div class="ap-profile-menu-item" onclick="apNav('tickets', document.getElementById('ap-nav-tickets')); setTimeout(()=>window.apOpenCreateTicketModal && apOpenCreateTicketModal(''), 100); document.getElementById('ap-billing-corner-menu').classList.remove('open');">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
               Free Support Ticket
             </div>
@@ -372,15 +384,11 @@
 
 <div id="ap-toasts"></div>
 
-<script src="{{ url_for('static', filename='js/auth-platform.js') }}?v=60.0" defer></script>
-<script src="{{ url_for('static', filename='js/plans-tickets.js') }}?v=5.0" defer></script>
-<script src="{{ url_for('static', filename='js/liquid-chrome-bg.js') }}" data-color="#b91c34" data-speed="0.18" data-amplitude="0.3" data-detail="3" data-thickness="1" defer></script>
-<script src="{{ url_for('static', filename='js/light-rays-bg.js') }}" data-origin="top-center" data-color="#e11d38" data-opacity="0.2" data-glow="0.24" data-atmosphere="0.06" data-intensity="0.65" defer></script>
+<script src="{{ url_for('static', filename='js/auth-platform.js') }}?v=61.0" defer></script>
+<script src="{{ url_for('static', filename='js/plans-tickets.js') }}?v=6.0" defer></script>
+<script src="{{ url_for('static', filename='js/liquid-chrome-bg.js') }}?v=2.0" data-color="#b91c34" data-speed="0.16" data-amplitude="0.28" data-detail="2" data-thickness="1" defer></script>
 <script src="{{ url_for('static', filename='js/shiny-text.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/star-border.js') }}" defer></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js" defer></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js" defer></script>
-<script src="{{ url_for('static', filename='js/animated-content.js') }}" defer></script>
 <script>
   // Close topbar dropdown menus if clicking outside
   document.addEventListener('click', function(e) {

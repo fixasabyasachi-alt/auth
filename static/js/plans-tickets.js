@@ -84,15 +84,428 @@
 
   window.apRefreshTicketBadge = refreshTicketBadge;
 
-  window.apOpenUpgradeModal = function () {
-    apNav('tickets', document.getElementById('ap-nav-tickets'));
+  window.apRenderSidebarTickets = function (tickets) {
+    if (Array.isArray(tickets)) _cachedTickets = tickets;
+    const list = _cachedTickets || [];
+    const isOwner = (window.AP_USER && AP_USER.role === 'superadmin');
+    const active = list.filter(t => (t.status || 'open').toLowerCase() !== 'closed');
+    const closed = list.filter(t => (t.status || '').toLowerCase() === 'closed');
+
+    const badge = document.getElementById('ap-tickets-badge');
+    if (badge) {
+      badge.textContent = String(active.length);
+      badge.style.display = active.length > 0 ? 'inline-block' : 'none';
+    }
+    const hBadge = document.getElementById('ap-history-badge');
+    if (hBadge && isOwner) {
+      hBadge.textContent = String(closed.length);
+      hBadge.style.display = closed.length > 0 ? 'inline-block' : 'none';
+    }
+    const wrap = document.getElementById('ap-sb-ticket-channels');
+    if (!wrap) return;
+    if (active.length === 0) {
+      wrap.innerHTML = '';
+      return;
+    }
+    wrap.innerHTML = active.map(t => {
+      const isSelected = Number(_activeTicketId) === Number(t.id) && window.apCurrentPage === 'tickets';
+      const subLabel = isOwner ? apEsc(t.username || '') : (t.requested_plan ? apEsc(t.requested_plan) : 'Support');
+      return `
+        <div class="ap-nav-item ap-sb-ticket-item ${isSelected ? 'active' : ''}" data-sb-tid="${t.id}"
+             onclick="apOpenSidebarTicket(${t.id})"
+             style="padding:6px 10px; font-size:12px; border-radius:8px; display:flex; align-items:center; justify-content:space-between; gap:6px;">
+          <span style="display:flex; align-items:center; gap:6px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+            <span style="color:#ff4d6d; font-weight:800;">#</span>
+            <strong style="color:#f8fafc;">${apEsc(t.ticket_number)}</strong>
+          </span>
+          <span style="font-size:10.5px; color:var(--ap-muted); max-width:74px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${subLabel}</span>
+        </div>
+      `;
+    }).join('');
   };
 
-  window.apSwitchTicketListTab = function (tab) {
-    _ticketListTab = tab === 'history' ? 'history' : 'active';
-    _pendingAttachment = null;
+  window.apOpenSidebarTicket = async function (ticketId) {
+    _activeTicketId = ticketId;
+    document.querySelectorAll('.ap-nav-item').forEach(i => i.classList.remove('active'));
+    document.querySelector(`.ap-sb-ticket-item[data-sb-tid="${ticketId}"]`)?.classList.add('active');
+    window.apCurrentPage = 'tickets';
+    const titleEl = document.getElementById('ap-page-title');
+    const bcEl = document.getElementById('ap-bc-current');
+    if (titleEl) titleEl.textContent = 'Support & Billing Tickets';
+    if (bcEl) bcEl.textContent = 'Tickets';
+    await window.apTicketsPage(ticketId);
+  };
+
+  window.apOpenUpgradeModal = function () {
+    apNav('plans', document.getElementById('ap-nav-plans'));
+  };
+
+  window.apPlansPage = async function () {
+    stopTicketPoll();
     cleanupRecorder();
-    window.apTicketsPage(null, true);
+    const content = document.getElementById('ap-content');
+    if (!content) return;
+
+    function _renderPlans(plans, sub) {
+      const isOwner = (window.AP_USER && AP_USER.role === 'superadmin');
+      const expLabel = sub.is_superadmin
+        ? 'Lifetime (Owner)'
+        : sub.is_expired
+          ? `<span style="color:#ff4d6d;font-weight:800;">EXPIRED (${apEsc(sub.plan_expires_at || '')})</span>`
+          : sub.plan_expires_at
+            ? `${sub.days_remaining}d left <span style="color:var(--ap-muted);font-size:11px;">(${apEsc(sub.plan_expires_at)})</span>`
+            : (sub.plan_key === 'free' ? 'Free Tier (No Expiry)' : 'Lifetime');
+      const sellerLabel = sub.seller_api_active
+        ? `<span class="ap-badge ap-badge-green">ACTIVE</span>${sub.seller_api_days_remaining ? ` <span style="font-size:11px;color:var(--ap-muted);">${sub.seller_api_days_remaining}d left</span>` : ''}`
+        : `<span class="ap-badge ap-badge-red">LOCKED</span>`;
+
+      content.innerHTML = `
+        <div class="app-ws-container">
+          <div class="ap-section-hdr" style="margin-bottom:20px;">
+            <div>
+              <h2 style="font-size:22px; font-weight:800; color:var(--ap-text);">Subscription Plans</h2>
+              <p style="font-size:13.5px; color:var(--ap-muted); margin-top:3px;">
+                Compare Free Trial, Developer Plan, and Seller Plan — open a ticket to upgrade or get support.
+              </p>
+            </div>
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              ${!isOwner ? `
+                <button type="button" class="ap-btn ap-btn-primary" onclick="apOpenCreateTicketModal('Developer')">+ Buy Plan Ticket</button>
+                <button type="button" class="ap-btn ap-btn-ghost" onclick="apOpenCreateTicketModal('')">+ Free Support Ticket</button>
+              ` : `
+                <button type="button" class="ap-btn ap-btn-primary" onclick="apNav('tickets', document.getElementById('ap-nav-tickets'))">Open Active Tickets</button>
+                <button type="button" class="ap-btn ap-btn-ghost" onclick="apNav('ticket-history', document.getElementById('ap-nav-ticket-history'))">Closed History</button>
+              `}
+            </div>
+          </div>
+
+          <!-- Current Subscription & Usage Summary -->
+          <div class="ap-grid ap-grid-4" style="margin-bottom:22px;">
+            <div class="ap-card" style="padding:18px 20px;">
+              <div class="ap-stat-lbl">Current Plan</div>
+              <div class="ap-stat-val" style="font-size:20px; color:${sub.is_expired ? '#ff4d6d' : '#fff'};">${apEsc(sub.plan || 'Free')}</div>
+              <div style="font-size:12px; color:var(--ap-muted); margin-top:4px;">${expLabel}</div>
+            </div>
+            <div class="ap-card" style="padding:18px 20px;">
+              <div class="ap-stat-lbl">Applications Limit</div>
+              <div class="ap-stat-val" style="font-size:20px;">${limitText(sub.apps_used || 0, sub.max_apps ?? 1)}</div>
+              <div style="font-size:12px; color:var(--ap-muted); margin-top:4px;">${sub.is_expired ? 'All apps paused on expiry' : 'Active workspace quota'}</div>
+            </div>
+            <div class="ap-card" style="padding:18px 20px;">
+              <div class="ap-stat-lbl">Users/App &amp; Licenses</div>
+              <div class="ap-stat-val" style="font-size:18px;">${sub.max_users_per_app === -1 ? 'Unlimited' : (sub.max_users_per_app || 10).toLocaleString()} <span style="font-size:12px;color:var(--ap-muted);">/ app</span></div>
+              <div style="font-size:12px; color:var(--ap-muted); margin-top:4px;">${limitText(sub.keys_used || 0, sub.max_keys ?? 10)} license keys</div>
+            </div>
+            <div class="ap-card" style="padding:18px 20px;">
+              <div class="ap-stat-lbl">Seller API · Bots · Webhooks</div>
+              <div style="margin-top:8px;">${sellerLabel}</div>
+              <div style="font-size:11.5px; color:var(--ap-muted); margin-top:6px;">
+                ${sub.seller_api_active ? 'Seller API, Discord &amp; Telegram Bot ready' : 'Requires Seller Plan (₹399/mo · ₹1,500/yr)'}
+              </div>
+            </div>
+          </div>
+
+          ${!isOwner ? `
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:16px; margin-bottom:22px;">
+              <div class="ap-card" style="padding:18px 20px; border:1px solid rgba(59,130,246,0.3); display:flex; align-items:center; justify-content:space-between; gap:14px;">
+                <div>
+                  <div style="font-size:14.5px; font-weight:800; color:#fff;">Free Tier Support Ticket</div>
+                  <div style="font-size:12px; color:var(--ap-muted); margin-top:3px;">Need help with setup, SDKs, or your account?</div>
+                </div>
+                <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apOpenCreateTicketModal('')">Open Support</button>
+              </div>
+              <div class="ap-card" style="padding:18px 20px; border:1px solid rgba(239,35,60,0.45); display:flex; align-items:center; justify-content:space-between; gap:14px;">
+                <div>
+                  <div style="font-size:14.5px; font-weight:800; color:#fff;">Buy Developer / Seller Plan</div>
+                  <div style="font-size:12px; color:var(--ap-muted); margin-top:3px;">Creates a live ticket under Tickets in your sidebar immediately.</div>
+                </div>
+                <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apOpenCreateTicketModal('Seller')">Buy Plan</button>
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- 3 Plan Cards -->
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:18px; margin-bottom:22px;">
+            ${plans.map(p => {
+              const isCurrent = (sub.plan_key === (p.id || '').toLowerCase()) && !sub.is_expired;
+              const highlight = p.id === 'Developer' || p.id === 'Seller';
+              return `
+                <div class="ap-card" style="padding:22px; display:flex; flex-direction:column; justify-content:space-between; border:1px solid ${p.id === 'Seller' ? 'rgba(239,35,60,0.52)' : 'var(--ap-border)'};">
+                  <div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                      <span style="font-size:18px; font-weight:800; color:#fff;">${apEsc(p.name)}</span>
+                      <span class="ap-badge ${p.id === 'Free' ? 'ap-badge-amber' : (p.id === 'Developer' ? 'ap-badge-blue' : 'ap-badge-red')}">${apEsc(p.badge || p.id)}</span>
+                    </div>
+                    <div style="font-size:22px; font-weight:800; color:#ff4d6d; font-family:var(--ap-mono);">${apEsc(p.price_label)}</div>
+                    ${p.price_yearly_label && p.id !== 'Free' ? `<div style="font-size:13px; font-weight:700; color:#cbd5e1; margin-top:3px; margin-bottom:14px; font-family:var(--ap-mono);">or ${apEsc(p.price_yearly_label)}</div>` : `<div style="margin-bottom:14px;"></div>`}
+                    <ul style="list-style:none; padding:0; margin:0 0 18px; display:flex; flex-direction:column; gap:8px;">
+                      ${(p.features || []).map(f => {
+                        const isNo = f.toLowerCase().startsWith('no ');
+                        return `
+                          <li style="font-size:13px; color:${isNo ? '#94a3b8' : '#cbd5e1'}; display:flex; align-items:center; gap:8px;">
+                            <span style="color:${isNo ? '#f87171' : '#22c55e'}; font-weight:800;">${isNo ? '✕' : '✓'}</span>
+                            <span>${apEsc(f)}</span>
+                          </li>
+                        `;
+                      }).join('')}
+                    </ul>
+                  </div>
+                  ${p.id === 'Free' ? `
+                    <button type="button" class="ap-btn ap-btn-ghost" style="width:100%; justify-content:center;" disabled>
+                      ${isCurrent ? 'Current Plan' : 'Default Free Tier'}
+                    </button>
+                  ` : `
+                    <button type="button" class="ap-btn ${highlight ? 'ap-btn-primary' : 'ap-btn-ghost'}" style="width:100%; justify-content:center;" onclick="apOpenCreateTicketModal('${apAttr(p.id)}')">
+                      ${isCurrent ? 'Renew / Extend ' + apEsc(p.name) : 'Buy ' + apEsc(p.name) + ' (Open Ticket)'}
+                    </button>
+                  `}
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          <!-- KeyAuth-Style Full Feature Comparison Matrix -->
+          <div class="ap-card" style="padding:0; overflow:hidden;">
+            <div style="padding:15px 20px; border-bottom:1px solid var(--ap-border);">
+              <div style="font-size:15px; font-weight:800; color:#fff;">Complete Feature Comparison</div>
+              <div style="font-size:12px; color:var(--ap-muted);">Official ELITE AUTH plan matrix — exact quotas &amp; module permissions</div>
+            </div>
+            <div style="overflow-x:auto;">
+              <table class="ap-table" style="min-width:640px;">
+                <thead>
+                  <tr>
+                    <th style="width:42%;">Features</th>
+                    <th style="text-align:center;">Free Trial<div style="font-size:11px;font-weight:600;color:var(--ap-muted);">Free</div></th>
+                    <th style="text-align:center;">Developer<div style="font-size:11px;font-weight:600;color:#ff6b81;">₹150/30d · ₹1,000/1yr</div></th>
+                    <th style="text-align:center;">Seller<div style="font-size:11px;font-weight:600;color:#4ade80;">₹399/30d · ₹1,500/1yr</div></th>
+                  </tr>
+                </thead>
+                <tbody>${renderComparisonRowsHtml()}</tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // 0ms instant render from server-injected INITIAL_PLANS!
+    if (Array.isArray(window.INITIAL_PLANS) && window.INITIAL_PLANS.length > 0) {
+      _cachedPlans = window.INITIAL_PLANS;
+      _cachedSub = (window.AP_USER && AP_USER.subscription) || _cachedSub || {};
+      _renderPlans(_cachedPlans, _cachedSub);
+    } else if (_cachedPlans.length > 0) {
+      _renderPlans(_cachedPlans, _cachedSub || (window.AP_USER && AP_USER.subscription) || {});
+    } else {
+      content.innerHTML = `<div class="ap-loading"><div class="ap-spinner"></div></div>`;
+    }
+
+    const plansRes = await apFetch('/plans');
+    if (plansRes && plansRes.success) {
+      _cachedPlans = plansRes.plans || _cachedPlans;
+      _cachedSub = plansRes.subscription || _cachedSub;
+      _renderPlans(_cachedPlans, _cachedSub);
+    }
+  };
+
+  window.apTicketsPage = async function (openTicketId) {
+    stopTicketPoll();
+    cleanupRecorder();
+    _pendingAttachment = null;
+    const content = document.getElementById('ap-content');
+    if (!content) return;
+
+    const isOwner = (window.AP_USER && AP_USER.role === 'superadmin');
+    if (!Array.isArray(_cachedTickets) || _cachedTickets.length === 0) {
+      if (Array.isArray(window.INITIAL_TICKETS)) {
+        _cachedTickets = window.INITIAL_TICKETS;
+      }
+    }
+
+    const ticketsRes = await apFetch('/tickets');
+    if (ticketsRes && ticketsRes.success) {
+      _cachedTickets = ticketsRes.data || [];
+    }
+    window.apRenderSidebarTickets(_cachedTickets);
+
+    const activeTickets = _cachedTickets.filter(t => (t.status || 'open').toLowerCase() !== 'closed');
+
+    content.innerHTML = `
+      <div class="app-ws-container">
+        <div class="ap-section-hdr" style="margin-bottom:16px;">
+          <div>
+            <h2 style="font-size:21px; font-weight:800; color:var(--ap-text);">
+              ${isOwner ? 'Active Open Tickets' : 'Your Active Tickets'} (${activeTickets.length})
+            </h2>
+            <p style="font-size:13px; color:var(--ap-muted); margin-top:2px;">
+              ${isOwner
+                ? 'Live chats with buyers — send QR, screenshots, voice notes, approve plans, or close tickets directly to History.'
+                : 'Your open support &amp; plan purchase tickets. Only the Owner can close a ticket.'}
+            </p>
+          </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            ${!isOwner ? `
+              <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apOpenCreateTicketModal('Developer')">+ Buy Plan Ticket</button>
+              <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apOpenCreateTicketModal('')">+ Support Ticket</button>
+            ` : `
+              <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apNav('ticket-history', document.getElementById('ap-nav-ticket-history'))">Open Closed History</button>
+            `}
+            <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apTicketsPage(_activeTicketId)">↻ Refresh</button>
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:minmax(260px, 320px) 1fr; gap:16px; align-items:start;" id="ap-tickets-layout">
+          <div class="ap-card" style="padding:0; overflow:hidden;">
+            <div style="padding:12px 16px; border-bottom:1px solid var(--ap-border); font-size:12.5px; font-weight:800; color:#fff; display:flex; align-items:center; justify-content:space-between;">
+              <span>Open Tickets (${activeTickets.length})</span>
+            </div>
+            <div id="ap-ticket-list" style="max-height:600px; overflow-y:auto;">
+              ${activeTickets.length === 0 ? `
+                <div style="padding:36px 20px; text-align:center; color:var(--ap-muted); font-size:13px;">
+                  No active tickets right now.${!isOwner ? '<br/>Go to <strong>Plans</strong> or click <strong>+ Buy Plan Ticket</strong> above.' : ''}
+                </div>
+              ` : activeTickets.map(t => `
+                <div class="ap-ticket-row" data-tid="${t.id}" onclick="apOpenTicketChat(${t.id})"
+                     style="padding:13px 15px; border-bottom:1px solid rgba(255,255,255,0.06); cursor:pointer; transition:background 0.15s; background:${Number(_activeTicketId) === Number(t.id) ? 'rgba(239,35,60,0.16)' : 'transparent'};">
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:4px;">
+                    <div style="display:flex; align-items:center; gap:6px;">
+                      <span class="ap-mono" style="font-size:12.5px; font-weight:800; color:#ff4d6d;">${apEsc(t.ticket_number)}</span>
+                      ${typeBadge(t.ticket_type)}
+                    </div>
+                    ${statusBadge(t.status)}
+                  </div>
+                  <div style="font-size:13px; font-weight:700; color:#fff; margin-bottom:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                    ${apEsc(t.subject)}
+                  </div>
+                  <div style="display:flex; align-items:center; justify-content:space-between; font-size:11.5px; color:var(--ap-muted);">
+                    <span>${isOwner ? 'Buyer: <strong style="color:#f8fafc;">' + apEsc(t.username) + '</strong>' : (t.requested_plan ? apEsc(t.requested_plan) + ' · ' + (t.requested_days <= 0 ? 'Lifetime' : t.requested_days + 'd') : 'Support')}</span>
+                    <span>${t.message_count || 1} msg</span>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="ap-card" id="ap-ticket-chat-panel" style="padding:0; min-height:560px; display:flex; flex-direction:column; overflow:hidden;">
+            <div style="padding:60px 24px; text-align:center; color:var(--ap-muted); margin:auto;">
+              <div style="font-size:15px; font-weight:700; color:#fff; margin-bottom:6px;">Select a Ticket to Open Live Chat</div>
+              <div style="font-size:13px;">Click any Ticket # from the sidebar or left list.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const targetId = openTicketId || (activeTickets.some(x => Number(x.id) === Number(_activeTicketId)) ? _activeTicketId : (activeTickets[0] && activeTickets[0].id));
+    if (targetId && activeTickets.some(x => Number(x.id) === Number(targetId))) {
+      await window.apOpenTicketChat(targetId);
+    } else {
+      _activeTicketId = null;
+    }
+  };
+
+  window.apTicketHistoryPage = async function (openTicketId) {
+    stopTicketPoll();
+    cleanupRecorder();
+    _pendingAttachment = null;
+    const content = document.getElementById('ap-content');
+    if (!content) return;
+
+    const isOwner = (window.AP_USER && AP_USER.role === 'superadmin');
+    if (!isOwner) {
+      content.innerHTML = `<div class="ap-card" style="padding:36px;text-align:center;max-width:520px;margin:24px auto;"><h3 style="color:#ff4d6d;margin-bottom:8px;">Owner Only</h3><p style="color:var(--ap-muted);font-size:13.5px;">Closed ticket history is strictly private to the Owner.</p></div>`;
+      return;
+    }
+
+    const ticketsRes = await apFetch('/tickets');
+    if (ticketsRes && ticketsRes.success) {
+      _cachedTickets = ticketsRes.data || [];
+    }
+    window.apRenderSidebarTickets(_cachedTickets);
+
+    const closedTickets = _cachedTickets.filter(t => (t.status || '').toLowerCase() === 'closed');
+
+    content.innerHTML = `
+      <div class="app-ws-container">
+        <div class="ap-section-hdr" style="margin-bottom:16px;">
+          <div>
+            <h2 style="font-size:21px; font-weight:800; color:var(--ap-text);">Closed Ticket History (${closedTickets.length})</h2>
+            <p style="font-size:13px; color:var(--ap-muted); margin-top:2px;">Owner-only archive of all closed tickets &amp; chat transcripts. Buyers cannot view or clear history.</p>
+          </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            ${closedTickets.length > 0 ? `
+              <button type="button" class="ap-btn ap-btn-danger ap-btn-sm" onclick="apClearTicketHistory()">Clear All History (${closedTickets.length})</button>
+            ` : ''}
+            <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apTicketHistoryPage(_activeTicketId)">↻ Refresh</button>
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:minmax(280px, 350px) 1fr; gap:16px; align-items:start;">
+          <div class="ap-card" style="padding:0; overflow:hidden;">
+            ${closedTickets.length > 0 ? `
+              <div style="padding:10px 14px; border-bottom:1px solid rgba(239,35,60,0.25); background:rgba(239,35,60,0.08); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                <label style="display:inline-flex; align-items:center; gap:6px; font-size:11.5px; color:#f8fafc; cursor:pointer; font-weight:600;">
+                  <input type="checkbox" id="ap-hist-select-all" onchange="apToggleAllHistCheckboxes(this.checked)" style="accent-color:#ef233c; width:14px; height:14px;"/>
+                  Select All
+                </label>
+                <div style="display:flex; gap:6px;">
+                  <button type="button" id="ap-btn-clear-selected-hist" class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:4px 9px; font-size:11px; color:#fca5a5; border-color:rgba(239,35,60,0.4);" onclick="apClearSelectedHistory()">
+                    Clear Selected (0)
+                  </button>
+                  <button type="button" class="ap-btn ap-btn-danger ap-btn-sm" style="padding:4px 9px; font-size:11px;" onclick="apClearTicketHistory()">
+                    Clear All
+                  </button>
+                </div>
+              </div>
+            ` : ''}
+            <div id="ap-ticket-list" style="max-height:600px; overflow-y:auto;">
+              ${closedTickets.length === 0 ? `
+                <div style="padding:40px 20px; text-align:center; color:var(--ap-muted); font-size:13px;">
+                  No closed tickets in history yet.<br/>When you close a ticket, its transcript appears here.
+                </div>
+              ` : closedTickets.map(t => `
+                <div class="ap-ticket-row" data-tid="${t.id}" onclick="apOpenTicketChat(${t.id})"
+                     style="padding:13px 15px; border-bottom:1px solid rgba(255,255,255,0.06); cursor:pointer; transition:background 0.15s; background:${Number(_activeTicketId) === Number(t.id) ? 'rgba(239,35,60,0.16)' : 'transparent'};">
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:4px;">
+                    <div style="display:flex; align-items:center; gap:6px;">
+                      <input type="checkbox" class="ap-hist-cb" value="${t.id}" onclick="event.stopPropagation(); apUpdateHistSelCount();" style="accent-color:#ef233c; width:14px; height:14px; cursor:pointer;"/>
+                      <span class="ap-mono" style="font-size:12.5px; font-weight:800; color:#ff4d6d;">${apEsc(t.ticket_number)}</span>
+                      ${typeBadge(t.ticket_type)}
+                    </div>
+                    <div style="display:flex; align-items:center; gap:6px;">
+                      ${statusBadge(t.status)}
+                      <button type="button" title="Clear this ticket from history"
+                              onclick="event.stopPropagation(); apDeleteTicket(${t.id}, '${apAttr(t.ticket_number)}')"
+                              style="background:rgba(239,35,60,0.16); border:1px solid rgba(239,35,60,0.4); color:#fca5a5; border-radius:6px; padding:2px 7px; font-size:11px; font-weight:700; cursor:pointer;">Clear</button>
+                    </div>
+                  </div>
+                  <div style="font-size:13px; font-weight:700; color:#fff; margin-bottom:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                    ${apEsc(t.subject)}
+                  </div>
+                  <div style="display:flex; align-items:center; justify-content:space-between; font-size:11.5px; color:var(--ap-muted);">
+                    <span>Buyer: <strong style="color:#f8fafc;">${apEsc(t.username)}</strong></span>
+                    <span>${t.message_count || 1} msg</span>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="ap-card" id="ap-ticket-chat-panel" style="padding:0; min-height:560px; display:flex; flex-direction:column; overflow:hidden;">
+            <div style="padding:60px 24px; text-align:center; color:var(--ap-muted); margin:auto;">
+              <div style="font-size:15px; font-weight:700; color:#fff; margin-bottom:6px;">Select a Closed Ticket to View Transcript</div>
+              <div style="font-size:13px;">Full chat logs, QR screenshots, and voice notes are preserved until you clear them.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const targetId = openTicketId || (closedTickets.some(x => Number(x.id) === Number(_activeTicketId)) ? _activeTicketId : (closedTickets[0] && closedTickets[0].id));
+    if (targetId && closedTickets.some(x => Number(x.id) === Number(targetId))) {
+      await window.apOpenTicketChat(targetId);
+    } else {
+      _activeTicketId = null;
+    }
   };
 
   window.apOpenImageLightbox = function (src, title) {
@@ -332,299 +745,6 @@
     }
   };
 
-  window.apTicketsPage = async function (openTicketId, keepTab) {
-    stopTicketPoll();
-    cleanupRecorder();
-    _pendingAttachment = null;
-    const content = document.getElementById('ap-content');
-    if (!content) return;
-    content.innerHTML = `<div class="ap-loading"><div class="ap-spinner"></div></div>`;
-
-    const [plansRes, ticketsRes] = await Promise.all([
-      apFetch('/plans'),
-      apFetch('/tickets'),
-    ]);
-
-    _cachedPlans = plansRes?.plans || [];
-    _cachedSub = plansRes?.subscription || (window.AP_USER && AP_USER.subscription) || {};
-    _cachedTickets = ticketsRes?.data || [];
-
-    const isOwner = (window.AP_USER && AP_USER.role === 'superadmin');
-    const sub = _cachedSub;
-    const badge = document.getElementById('ap-tickets-badge');
-    if (badge) {
-      const oc = ticketsRes?.open_count || 0;
-      badge.textContent = String(oc);
-      badge.style.display = oc > 0 ? 'inline-block' : 'none';
-    }
-
-    const activeTickets = _cachedTickets.filter(t => (t.status || 'open').toLowerCase() !== 'closed');
-    const closedTickets = _cachedTickets.filter(t => (t.status || '').toLowerCase() === 'closed');
-    if (!keepTab) {
-      if (openTicketId) {
-        const found = _cachedTickets.find(t => t.id === openTicketId);
-        if (found && (found.status || '').toLowerCase() === 'closed') {
-          _ticketListTab = 'history';
-        } else {
-          _ticketListTab = 'active';
-        }
-      } else if (_ticketListTab === 'active' && activeTickets.length === 0 && closedTickets.length > 0) {
-        _ticketListTab = 'active';
-      }
-    }
-    const visibleTickets = _ticketListTab === 'history' ? closedTickets : activeTickets;
-
-    const expLabel = sub.is_superadmin
-      ? 'Lifetime (Owner)'
-      : sub.is_expired
-        ? `<span style="color:#ff4d6d;font-weight:800;">EXPIRED (${apEsc(sub.plan_expires_at || '')})</span>`
-        : sub.plan_expires_at
-          ? `${sub.days_remaining}d left <span style="color:var(--ap-muted);font-size:11px;">(${apEsc(sub.plan_expires_at)})</span>`
-          : (sub.plan_key === 'free' ? 'Free Tier (No Expiry)' : 'Lifetime');
-
-    const sellerLabel = sub.seller_api_active
-      ? `<span class="ap-badge ap-badge-green">ACTIVE</span>${sub.seller_api_days_remaining ? ` <span style="font-size:11px;color:var(--ap-muted);">${sub.seller_api_days_remaining}d left</span>` : ''}`
-      : `<span class="ap-badge ap-badge-red">LOCKED</span>`;
-
-    content.innerHTML = `
-      <div class="app-ws-container">
-        <!-- Top Header -->
-        <div class="ap-section-hdr" style="margin-bottom:20px;">
-          <div>
-            <h2 style="font-size:22px; font-weight:800; color:var(--ap-text);">
-              ${isOwner ? 'Billing Tickets &amp; Support Center' : 'Billing, Plans &amp; Ticket Center'}
-            </h2>
-            <p style="font-size:13.5px; color:var(--ap-muted); margin-top:3px;">
-              ${isOwner
-                ? 'Manage purchase &amp; support tickets, send QR / files / voice notes, approve plans, close to history, or delete permanently.'
-                : 'Choose a Free Support Ticket or Buy Plan Ticket. Chat live with the Owner with screenshots, files, or optional voice notes.'}
-            </p>
-          </div>
-          <div style="display:flex; gap:10px; flex-wrap:wrap;">
-            ${!isOwner ? `
-              <button type="button" class="ap-btn ap-btn-primary" onclick="apOpenCreateTicketModal('Developer')">
-                + Buy Plan Ticket
-              </button>
-              <button type="button" class="ap-btn ap-btn-ghost" onclick="apOpenCreateTicketModal('')">
-                + Free Support Ticket
-              </button>
-            ` : ''}
-            ${closedTickets.length > 0 ? `
-              <button type="button" class="ap-btn ap-btn-danger" onclick="apClearTicketHistory()">
-                Clear All History (${closedTickets.length})
-              </button>
-            ` : ''}
-          </div>
-        </div>
-
-        <!-- Current Subscription & Usage Summary -->
-        <div class="ap-grid ap-grid-4" style="margin-bottom:22px;">
-          <div class="ap-card" style="padding:18px 20px;">
-            <div class="ap-stat-lbl">Current Plan</div>
-            <div class="ap-stat-val" style="font-size:20px; color:${sub.is_expired ? '#ff4d6d' : '#fff'};">${apEsc(sub.plan || 'Free')}</div>
-            <div style="font-size:12px; color:var(--ap-muted); margin-top:4px;">${expLabel}</div>
-          </div>
-          <div class="ap-card" style="padding:18px 20px;">
-            <div class="ap-stat-lbl">Applications Limit</div>
-            <div class="ap-stat-val" style="font-size:20px;">${limitText(sub.apps_used || 0, sub.max_apps ?? 1)}</div>
-            <div style="font-size:12px; color:var(--ap-muted); margin-top:4px;">${sub.is_expired ? 'All apps paused on expiry' : 'Active workspace quota'}</div>
-          </div>
-          <div class="ap-card" style="padding:18px 20px;">
-            <div class="ap-stat-lbl">Users &amp; License Keys</div>
-            <div class="ap-stat-val" style="font-size:18px;">${limitText(sub.users_used || 0, sub.max_users ?? 10)} <span style="font-size:12px;color:var(--ap-muted);">users</span></div>
-            <div style="font-size:12px; color:var(--ap-muted); margin-top:4px;">${limitText(sub.keys_used || 0, sub.max_keys ?? 10)} license keys</div>
-          </div>
-          <div class="ap-card" style="padding:18px 20px;">
-            <div class="ap-stat-lbl">Seller API · Bot · Webhooks</div>
-            <div style="margin-top:8px;">${sellerLabel}</div>
-            <div style="font-size:11.5px; color:var(--ap-muted); margin-top:6px;">
-              ${sub.seller_api_active ? 'Seller API, Discord Bot &amp; Webhooks ready' : 'Requires Seller Plan (₹399/mo · ₹1,500/yr)'}
-            </div>
-          </div>
-        </div>
-
-        ${!isOwner ? `
-          <!-- Dual Quick Ticket Cards (Free Support vs Buy Plan) -->
-          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:16px; margin-bottom:22px;">
-            <div class="ap-card" style="padding:18px 20px; border:1px solid rgba(59,130,246,0.3); display:flex; align-items:center; justify-content:space-between; gap:14px;">
-              <div>
-                <div style="font-size:14.5px; font-weight:800; color:#fff;">Free Tier Support Ticket</div>
-                <div style="font-size:12px; color:var(--ap-muted); margin-top:3px;">Need help with setup, SDKs, or your Free Tier account?</div>
-              </div>
-              <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apOpenCreateTicketModal('')">Open Support</button>
-            </div>
-            <div class="ap-card" style="padding:18px 20px; border:1px solid rgba(239,35,60,0.45); display:flex; align-items:center; justify-content:space-between; gap:14px;">
-              <div>
-                <div style="font-size:14.5px; font-weight:800; color:#fff;">Buy Plan / Seller API Ticket</div>
-                <div style="font-size:12px; color:var(--ap-muted); margin-top:3px;">Request payment QR, send screenshot, and activate instantly.</div>
-              </div>
-              <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apOpenCreateTicketModal('Seller')">Buy Plan</button>
-            </div>
-          </div>
-
-          <!-- Official Plans Grid -->
-          <div style="margin-bottom:26px;">
-            <h3 style="font-size:16px; font-weight:800; color:var(--ap-text); margin-bottom:14px;">Subscription Plans</h3>
-            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:18px;">
-              ${_cachedPlans.map(p => {
-                const isCurrent = (sub.plan_key === (p.id || '').toLowerCase()) && !sub.is_expired;
-                const highlight = p.id === 'Developer' || p.id === 'Seller';
-                return `
-                  <div class="ap-card" style="padding:22px; display:flex; flex-direction:column; justify-content:space-between; border:1px solid ${p.id === 'Seller' ? 'rgba(239,35,60,0.52)' : 'var(--ap-border)'};">
-                    <div>
-                      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                        <span style="font-size:18px; font-weight:800; color:#fff;">${apEsc(p.name)}</span>
-                        <span class="ap-badge ${p.id === 'Free' ? 'ap-badge-amber' : (p.id === 'Developer' ? 'ap-badge-blue' : 'ap-badge-red')}">${apEsc(p.badge || p.id)}</span>
-                      </div>
-                      <div style="font-size:22px; font-weight:800; color:#ff4d6d; font-family:var(--ap-mono);">${apEsc(p.price_label)}</div>
-                      ${p.price_yearly_label && p.id !== 'Free' ? `<div style="font-size:13px; font-weight:700; color:#cbd5e1; margin-top:3px; margin-bottom:14px; font-family:var(--ap-mono);">or ${apEsc(p.price_yearly_label)}</div>` : `<div style="margin-bottom:14px;"></div>`}
-                      <ul style="list-style:none; padding:0; margin:0 0 18px; display:flex; flex-direction:column; gap:8px;">
-                        ${(p.features || []).map(f => {
-                          const isNo = f.toLowerCase().startsWith('no ');
-                          return `
-                            <li style="font-size:13px; color:${isNo ? '#94a3b8' : '#cbd5e1'}; display:flex; align-items:center; gap:8px;">
-                              <span style="color:${isNo ? '#f87171' : '#22c55e'}; font-weight:800;">${isNo ? '✕' : '✓'}</span>
-                              <span>${apEsc(f)}</span>
-                            </li>
-                          `;
-                        }).join('')}
-                      </ul>
-                    </div>
-                    ${p.id === 'Free' ? `
-                      <button type="button" class="ap-btn ap-btn-ghost" style="width:100%; justify-content:center;" disabled>
-                        ${isCurrent ? 'Current Plan' : 'Default Free Tier'}
-                      </button>
-                    ` : `
-                      <button type="button" class="ap-btn ${highlight ? 'ap-btn-primary' : 'ap-btn-ghost'}" style="width:100%; justify-content:center;" onclick="apOpenCreateTicketModal('${apAttr(p.id)}')">
-                        ${isCurrent ? 'Renew / Extend ' + apEsc(p.name) : 'Buy ' + apEsc(p.name) + ' (Open Ticket)'}
-                      </button>
-                    `}
-                  </div>
-                `;
-              }).join('')}
-            </div>
-
-            <!-- KeyAuth-Style Full Feature Comparison Matrix -->
-            <div class="ap-card" style="margin-top:20px; padding:0; overflow:hidden;">
-              <div style="padding:15px 20px; border-bottom:1px solid var(--ap-border); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
-                <div>
-                  <div style="font-size:15px; font-weight:800; color:#fff;">Complete Feature Comparison</div>
-                  <div style="font-size:12px; color:var(--ap-muted);">Official ELITE AUTH plan matrix — exact quotas &amp; module permissions</div>
-                </div>
-              </div>
-              <div style="overflow-x:auto;">
-                <table class="ap-table" style="min-width:640px;">
-                  <thead>
-                    <tr>
-                      <th style="width:42%;">Features</th>
-                      <th style="text-align:center;">Free Trial<div style="font-size:11px;font-weight:600;color:var(--ap-muted);">Free</div></th>
-                      <th style="text-align:center;">Developer<div style="font-size:11px;font-weight:600;color:#ff6b81;">₹150/30d · ₹1,000/1yr</div></th>
-                      <th style="text-align:center;">Seller<div style="font-size:11px;font-weight:600;color:#4ade80;">₹399/30d · ₹1,500/1yr</div></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${renderComparisonRowsHtml()}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        ` : ''}
-
-        <!-- Tickets & Live Chat Split View -->
-        <div style="display:grid; grid-template-columns:minmax(290px, 360px) 1fr; gap:18px; align-items:start;" id="ap-tickets-layout">
-          <!-- Ticket List with Active vs Ticket History Tabs -->
-          <div class="ap-card" style="padding:0; overflow:hidden;">
-            <div style="padding:12px 14px; border-bottom:1px solid var(--ap-border); display:flex; align-items:center; justify-content:space-between; gap:8px;">
-              <div style="display:flex; gap:6px; flex:1;">
-                <button type="button" onclick="apSwitchTicketListTab('active')"
-                        style="flex:1; padding:7px 10px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; border:1px solid ${_ticketListTab === 'active' ? 'rgba(239,35,60,0.6)' : 'rgba(255,255,255,0.1)'}; background:${_ticketListTab === 'active' ? 'rgba(239,35,60,0.22)' : 'rgba(255,255,255,0.03)'}; color:#fff;">
-                  Active (${activeTickets.length})
-                </button>
-                <button type="button" onclick="apSwitchTicketListTab('history')"
-                        style="flex:1; padding:7px 10px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; border:1px solid ${_ticketListTab === 'history' ? 'rgba(239,35,60,0.6)' : 'rgba(255,255,255,0.1)'}; background:${_ticketListTab === 'history' ? 'rgba(239,35,60,0.22)' : 'rgba(255,255,255,0.03)'}; color:#fff;">
-                  History (${closedTickets.length})
-                </button>
-              </div>
-              <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apTicketsPage(_activeTicketId, true)" title="Refresh">↻</button>
-            </div>
-            ${_ticketListTab === 'history' && closedTickets.length > 0 ? `
-              <div style="padding:9px 14px; border-bottom:1px solid rgba(239,35,60,0.25); background:rgba(239,35,60,0.08); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-                <label style="display:inline-flex; align-items:center; gap:6px; font-size:11.5px; color:#f8fafc; cursor:pointer; font-weight:600;">
-                  <input type="checkbox" id="ap-hist-select-all" onchange="apToggleAllHistCheckboxes(this.checked)" style="accent-color:#ef233c; width:14px; height:14px;"/>
-                  Select
-                </label>
-                <div style="display:flex; gap:6px; align-items:center;">
-                  <button type="button" id="ap-btn-clear-selected-hist" class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:4px 9px; font-size:11px; color:#fca5a5; border-color:rgba(239,35,60,0.4);" onclick="apClearSelectedHistory()">
-                    Clear Selected (0)
-                  </button>
-                  <button type="button" class="ap-btn ap-btn-danger ap-btn-sm" style="padding:4px 9px; font-size:11px;" onclick="apClearTicketHistory()">
-                    Clear All
-                  </button>
-                </div>
-              </div>
-            ` : ''}
-            <div id="ap-ticket-list" style="max-height:560px; overflow-y:auto;">
-              ${visibleTickets.length === 0 ? `
-                <div style="padding:36px 20px; text-align:center; color:var(--ap-muted); font-size:13px;">
-                  ${_ticketListTab === 'history'
-                    ? 'No closed ticket transcripts in history.'
-                    : 'No active tickets.<br/>Open a <strong>Buy Plan</strong> or <strong>Support</strong> ticket above.'}
-                </div>
-              ` : visibleTickets.map(t => `
-                <div class="ap-ticket-row" data-tid="${t.id}" onclick="apOpenTicketChat(${t.id})"
-                     style="padding:14px 16px; border-bottom:1px solid rgba(255,255,255,0.06); cursor:pointer; transition:background 0.15s; background:${_activeTicketId === t.id ? 'rgba(239,35,60,0.14)' : 'transparent'};">
-                  <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:5px;">
-                    <div style="display:flex; align-items:center; gap:6px;">
-                      ${_ticketListTab === 'history' ? `
-                        <input type="checkbox" class="ap-hist-cb" value="${t.id}" onclick="event.stopPropagation(); apUpdateHistSelCount();" style="accent-color:#ef233c; width:14px; height:14px; cursor:pointer;"/>
-                      ` : ''}
-                      <span class="ap-mono" style="font-size:12.5px; font-weight:800; color:#ff4d6d;">${apEsc(t.ticket_number)}</span>
-                      ${typeBadge(t.ticket_type)}
-                    </div>
-                    <div style="display:flex; align-items:center; gap:6px;">
-                      ${statusBadge(t.status)}
-                      ${_ticketListTab === 'history' ? `
-                        <button type="button" title="Clear this ticket from history"
-                                onclick="event.stopPropagation(); apDeleteTicket(${t.id}, '${apAttr(t.ticket_number)}')"
-                                style="background:rgba(239,35,60,0.16); border:1px solid rgba(239,35,60,0.4); color:#fca5a5; border-radius:6px; padding:2px 7px; font-size:11px; font-weight:700; cursor:pointer;">Clear</button>
-                      ` : ''}
-                    </div>
-                  </div>
-                  <div style="font-size:13.5px; font-weight:700; color:#fff; margin-bottom:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                    ${apEsc(t.subject)}
-                  </div>
-                  <div style="display:flex; align-items:center; justify-content:space-between; font-size:11.5px; color:var(--ap-muted);">
-                    <span>${isOwner ? 'User: <strong style="color:#f8fafc;">' + apEsc(t.username) + '</strong>' : (t.requested_plan ? apEsc(t.requested_plan) + ' · ' + (t.requested_days <= 0 ? 'Lifetime' : t.requested_days + 'd') : 'Support')}</span>
-                    <span>${t.message_count || 1} msg</span>
-                  </div>
-                </div>
-              `).join('')}
-            </div>
-          </div>
-
-          <!-- Live Chat Area -->
-          <div class="ap-card" id="ap-ticket-chat-panel" style="padding:0; min-height:540px; display:flex; flex-direction:column; overflow:hidden;">
-            <div style="padding:60px 24px; text-align:center; color:var(--ap-muted); margin:auto;">
-              <div style="font-size:15px; font-weight:700; color:#fff; margin-bottom:6px;">
-                ${_ticketListTab === 'history' ? 'Select a Closed Ticket to View Transcript' : 'Select a Ticket to Open Live Chat'}
-              </div>
-              <div style="font-size:13px;">Choose any ticket from the left list or create a new ticket.</div>
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-
-    // Auto-open requested ticket or first visible ticket
-    const targetId = openTicketId || (visibleTickets.some(x => x.id === _activeTicketId) ? _activeTicketId : (visibleTickets[0] && visibleTickets[0].id));
-    if (targetId && visibleTickets.some(x => x.id === targetId)) {
-      await window.apOpenTicketChat(targetId);
-    } else {
-      _activeTicketId = null;
-    }
-  };
-
   window.apOpenTicketChat = async function (ticketId, silent) {
     _activeTicketId = ticketId;
     document.querySelectorAll('.ap-ticket-row').forEach(el => {
@@ -674,19 +794,15 @@
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
           ${isOwner ? `
             ${t.status !== 'closed' ? `
-              <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apSetTicketStatus(${t.id}, 'closed')">Close Ticket</button>
+              <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" style="background:rgba(239,35,60,0.22); border:1px solid rgba(239,35,60,0.65); color:#fecdd3;" onclick="apSetTicketStatus(${t.id}, 'closed')">✕ Close Ticket</button>
             ` : `
-              <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apSetTicketStatus(${t.id}, 'open')">Reopen</button>
+              <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apSetTicketStatus(${t.id}, 'open')">Reopen Ticket</button>
             `}
             <button type="button" class="ap-btn ap-btn-danger ap-btn-sm" onclick="apDeleteTicket(${t.id}, '${apAttr(t.ticket_number)}')">Delete Ticket</button>
           ` : `
-            ${t.status === 'closed' ? `
-              <button type="button" class="ap-btn ap-btn-danger ap-btn-sm" onclick="apDeleteTicket(${t.id}, '${apAttr(t.ticket_number)}')">Clear from History</button>
-            ` : `
-              <span style="font-size:11px; color:var(--ap-muted); padding:4px 9px; border-radius:6px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08);">
-                Only Owner can close tickets
-              </span>
-            `}
+            <span style="font-size:11px; color:var(--ap-muted); padding:4px 9px; border-radius:6px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08);">
+              Only Owner can close tickets
+            </span>
           `}
         </div>
       </div>
@@ -834,8 +950,13 @@
   window.apSetTicketStatus = async function (ticketId, status) {
     const res = await apFetch(`/tickets/${ticketId}/status`, 'POST', { status });
     if (res && res.success) {
-      apToast(status === 'closed' ? 'Ticket closed & archived to Ticket History.' : `Ticket marked ${status}`, 'success');
-      await window.apTicketsPage(status === 'closed' ? null : ticketId);
+      apToast(status === 'closed' ? 'Ticket closed & moved to History!' : `Ticket reopened!`, 'success');
+      _activeTicketId = status === 'closed' ? null : ticketId;
+      if (window.apCurrentPage === 'ticket-history') {
+        await window.apTicketHistoryPage(null);
+      } else {
+        await window.apTicketsPage(status === 'closed' ? null : ticketId);
+      }
     } else {
       apToast((res && res.message) || 'Failed to update status', 'error');
     }
@@ -854,7 +975,11 @@
     if (res && res.success) {
       apToast('Ticket permanently deleted.', 'success');
       _activeTicketId = null;
-      await window.apTicketsPage(null, true);
+      if (window.apCurrentPage === 'ticket-history') {
+        await window.apTicketHistoryPage(null);
+      } else {
+        await window.apTicketsPage(null);
+      }
     } else {
       apToast((res && res.message) || 'Delete failed', 'error');
     }
@@ -894,7 +1019,7 @@
     if (res && res.success) {
       apToast(res.message || 'Selected ticket history cleared!', 'success');
       if (ids.includes(Number(_activeTicketId))) _activeTicketId = null;
-      await window.apTicketsPage(null, true);
+      await window.apTicketHistoryPage(null);
     } else {
       apToast((res && res.message) || 'Failed to clear selected history', 'error');
     }
@@ -913,7 +1038,7 @@
     if (res && res.success) {
       apToast(res.message || 'Ticket history cleared!', 'success');
       _activeTicketId = null;
-      await window.apTicketsPage(null, true);
+      await window.apTicketHistoryPage(null);
     } else {
       apToast((res && res.message) || 'Failed to clear history', 'error');
     }
@@ -1384,8 +1509,9 @@
     if (res && res.success) {
       document.getElementById('ap-create-ticket-modal')?.remove();
       apToast(res.message || 'Ticket created!', 'success');
-      _ticketListTab = 'active';
-      await window.apTicketsPage(res.data && res.data.id);
+      const newTid = res.data && res.data.id;
+      window.apCurrentPage = 'tickets';
+      await window.apOpenSidebarTicket(newTid);
     } else {
       apToast((res && res.message) || 'Could not create ticket', 'error');
     }

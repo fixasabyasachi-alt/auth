@@ -1,8 +1,8 @@
 /* React Bits <LiquidChrome /> WebGL2 Component (Vanilla JS Port — Full Interactive Red Chrome) */
 (function () {
-  const PIXEL_BUDGET = 2.4e6;
-  const SIM_CELL = 4;
-  const SIM_STEP = 1 / 120;
+  const PIXEL_BUDGET = 0.55e6;
+  const SIM_CELL = 6;
+  const SIM_STEP = 1 / 45;
 
   const VERTEX = `#version 300 es
 const vec2 corners[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));

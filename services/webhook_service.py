@@ -143,10 +143,53 @@ def _deliver(webhooks: list[dict], payload: dict) -> None:
                 pass
 
 
+def _deliver_telegram(application_id: int, event: str, app_name: str, username: str, hwid: str, ip: str, extra: str) -> None:
+    try:
+        app_row = db.get_application(int(application_id))
+        if not app_row:
+            return
+        owner_uid = int(app_row["owner_user_id"])
+        sub = db.evaluate_user_subscription(owner_uid, auto_pause=False)
+        if sub.get("is_expired") or not sub.get("telegram_bot_active"):
+            return
+        conf = db.get_telegram_bot_config(owner_uid)
+        if not int(conf.get("is_enabled") or 0):
+            return
+        tok = (conf.get("bot_token") or "").strip()
+        chat_id = (conf.get("chat_id") or "").strip()
+        if not tok or not chat_id:
+            return
+        if event == "login" and not int(conf.get("notify_login", 1)):
+            return
+        if event in ("register", "keyuse") and not int(conf.get("notify_register", 1)):
+            return
+        if event in ("ban", "unban") and not int(conf.get("notify_ban", 1)):
+            return
+        title = EVENT_TITLES.get(event, event.title())
+        lines = [
+            f"🔔 ELITE AUTH — {title}",
+            f"App: {app_name or app_row.get('name', 'App')}",
+            f"User: {username or 'Unknown'}",
+        ]
+        if ip:
+            lines.append(f"IP: {ip}")
+        if hwid:
+            lines.append(f"HWID: {hwid[:36]}")
+        if extra:
+            lines.append(f"Note: {extra}")
+        requests.post(
+            f"https://api.telegram.org/bot{tok}/sendMessage",
+            json={"chat_id": chat_id, "text": "\n".join(lines)},
+            timeout=6,
+        )
+    except Exception:
+        pass
+
+
 def dispatch(application_id: int, event: str, *, app_name: str = "", username: str = "",
              hwid: str = "", expiry: str = "", ip: str = "", user_agent: str = "",
              extra: str = "") -> None:
-    """Queue a webhook event. Never blocks the auth request."""
+    """Queue a webhook & Telegram alert event. Never blocks the auth request."""
     if not ip or not user_agent:
         try:
             from flask import request, has_request_context
@@ -157,6 +200,12 @@ def dispatch(application_id: int, event: str, *, app_name: str = "", username: s
                 user_agent = user_agent or request.headers.get("User-Agent", "")
         except Exception:  # noqa: BLE001
             pass
+    # Async Telegram Bot alert if Seller/Owner has it enabled
+    threading.Thread(
+        target=_deliver_telegram,
+        args=(application_id, event, app_name, username, hwid, ip, extra),
+        daemon=True,
+    ).start()
     try:
         hooks = [
             wh for wh in db.list_active_webhooks_for_app(int(application_id))

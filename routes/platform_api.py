@@ -1461,8 +1461,11 @@ def get_support_ticket_detail(ticket_id):
     t = db.get_ticket(ticket_id)
     if not t:
         return jsonify({"success": False, "message": "Ticket not found"}), 404
-    if role != "superadmin" and int(t["user_id"]) != int(owner_id):
-        return jsonify({"success": False, "message": "Access denied"}), 403
+    if role != "superadmin":
+        if int(t["user_id"]) != int(owner_id):
+            return jsonify({"success": False, "message": "Access denied"}), 403
+        if (t.get("status") or "").lower() == "closed":
+            return jsonify({"success": False, "message": "Ticket closed by Owner"}), 404
     return jsonify({"success": True, "data": t})
 
 
@@ -1591,16 +1594,8 @@ def set_ticket_status(ticket_id):
 @platform_bp.route("/tickets/<int:ticket_id>", methods=["DELETE"])
 @api_login_required
 def delete_support_ticket(ticket_id):
-    role = _platform_role()
-    owner_id = _platform_user_id()
-    t = db.get_ticket(ticket_id)
-    if not t:
-        return jsonify({"success": False, "message": "Ticket not found"}), 404
-    if role != "superadmin":
-        if int(t["user_id"]) != int(owner_id):
-            return jsonify({"success": False, "message": "Access denied"}), 403
-        if (t.get("status") or "").lower() != "closed":
-            return jsonify({"success": False, "message": "Only the Owner can close or delete active tickets."}), 403
+    if _platform_role() != "superadmin":
+        return jsonify({"success": False, "message": "Only the Owner can delete tickets."}), 403
     if not db.delete_ticket(ticket_id):
         return jsonify({"success": False, "message": "Ticket not found"}), 404
     try:
@@ -1614,16 +1609,13 @@ def delete_support_ticket(ticket_id):
 @platform_bp.route("/tickets/clear-history", methods=["POST"])
 @api_login_required
 def clear_ticket_history():
-    role = _platform_role()
-    owner_id = _platform_user_id()
+    if _platform_role() != "superadmin":
+        return jsonify({"success": False, "message": "Only the Owner can view or clear ticket history."}), 403
     body = request.get_json(silent=True) or {}
     ticket_ids = body.get("ticket_ids")
     if ticket_ids is not None and not isinstance(ticket_ids, list):
         return jsonify({"success": False, "message": "ticket_ids must be a list"}), 400
-    removed = db.clear_closed_tickets(
-        ticket_ids=ticket_ids,
-        owner_user_id=None if role == "superadmin" else owner_id,
-    )
+    removed = db.clear_closed_tickets(ticket_ids=ticket_ids)
     try:
         from services import mongo_persistence
         mongo_persistence.trigger_sync_async()

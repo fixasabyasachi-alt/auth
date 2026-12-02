@@ -241,7 +241,9 @@ const AP_PAGES = {
   'platform-users': { title: 'Create Account & Sub-Users',  bc: 'Create Account' },
   settings:         { title: 'Account Settings', bc: 'Settings' },
   team:             { title: 'Team Access',     bc: 'Team Access' },
-  tickets:          { title: 'Plans & Tickets', bc: 'Plans & Tickets' }
+  plans:            { title: 'Subscription Plans', bc: 'Plans' },
+  tickets:          { title: 'Support & Billing Tickets', bc: 'Tickets' },
+  'ticket-history': { title: 'Closed Ticket History', bc: 'History' }
 };
 let apCurrentPage = 'dashboard';
 
@@ -297,7 +299,9 @@ async function apRenderPage(page) {
       case 'platform-users': await apPlatformUsers(); break;
       case 'settings':       apSettings(); break;
       case 'team':           await apTeam(); break;
+      case 'plans':          await apPlansPage(); break;
       case 'tickets':        await apTicketsPage(); break;
+      case 'ticket-history': await apTicketHistoryPage(); break;
       default: c.innerHTML = `<div class="ap-empty">Page not found</div>`;
     }
   } catch (err) {
@@ -843,20 +847,26 @@ async function apApps() {
     apEnsureAppModal();
   }
 
-  // Fast optimistic path: Render immediately if data is already in memory
+  // Fast zero-spinner path: render immediately from server-injected INITIAL_APPS (even when 0 apps!)
+  let renderedInitial = false;
+  if (Array.isArray(window.INITIAL_APPS)) {
+    if (!apAppsList || apAppsList.length === 0) apAppsList = window.INITIAL_APPS;
+    _renderAppsGrid(apAppsList);
+    renderedInitial = true;
+    window.INITIAL_APPS = null; // consume once so future refreshes fetch live
+    return;
+  }
   if (Array.isArray(apAppsList) && apAppsList.length > 0) {
     _renderAppsGrid(apAppsList);
-  } else if (window.INITIAL_APPS && Array.isArray(window.INITIAL_APPS) && window.INITIAL_APPS.length > 0) {
-    apAppsList = window.INITIAL_APPS;
-    _renderAppsGrid(apAppsList);
+    renderedInitial = true;
   }
 
-  // Background fetch
+  // Background refresh
   const res = await apFetch('/applications');
   if (res && res.data) {
     apAppsList = res.data;
     _renderAppsGrid(apAppsList);
-  } else if (!apAppsList || apAppsList.length === 0) {
+  } else if (!renderedInitial) {
     _renderAppsGrid([]);
   }
 }
@@ -5546,9 +5556,11 @@ async function apBootstrap() {
       document.getElementById('ap-nav-pUsers')?.style.removeProperty('display');
       document.getElementById('ap-nav-discord-bot')?.style.removeProperty('display');
       document.getElementById('ap-nav-telegram-bot')?.style.removeProperty('display');
+      document.getElementById('ap-nav-ticket-history')?.style.removeProperty('display');
     } else {
       document.getElementById('ap-nav-create-account')?.style.setProperty('display', 'none', 'important');
       document.getElementById('ap-nav-pUsers')?.style.setProperty('display', 'none', 'important');
+      document.getElementById('ap-nav-ticket-history')?.style.setProperty('display', 'none', 'important');
       if (AP_USER?.subscription?.discord_bot_active) {
         document.getElementById('ap-nav-discord-bot')?.style.removeProperty('display');
       } else {
@@ -5559,6 +5571,11 @@ async function apBootstrap() {
       } else {
         document.getElementById('ap-nav-telegram-bot')?.style.setProperty('display', 'none', 'important');
       }
+    }
+
+    // Render live sidebar ticket channels (# Ticket #1, #2...) immediately at 0ms
+    if (typeof window.apRenderSidebarTickets === 'function') {
+      window.apRenderSidebarTickets(window.INITIAL_TICKETS || []);
     }
 
     // Populate active app selector list instantly when server-rendered INITIAL_APPS is present
@@ -5595,7 +5612,7 @@ async function apBootstrap() {
         const hashMatch = hash.match(/^#\/([a-zA-Z0-9_-]+)/);
         const pageFromUrl = (pathMatch && pathMatch[1] !== 'app') ? pathMatch[1] : (hashMatch ? hashMatch[1] : null);
         const savedPage = pageFromUrl || (sessionStorage.getItem('ap-current-page') || 'applications');
-        const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'tickets'];
+        const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'plans', 'tickets', 'ticket-history'];
         const targetPage = validPages.includes(savedPage) ? savedPage : 'applications';
 
         const navItem = document.querySelector(`.ap-nav-item[data-page="${targetPage}"]`);
@@ -5627,7 +5644,7 @@ function apHandleRouteNavigation() {
     const pathMatch = path.match(/\/dashboard\/([a-zA-Z0-9_-]+)/);
     const hashMatch = hash.match(/^#\/([a-zA-Z0-9_-]+)/);
     const targetPage = (pathMatch && pathMatch[1] !== 'app') ? pathMatch[1] : (hashMatch ? hashMatch[1] : 'applications');
-    const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'tickets'];
+    const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'plans', 'tickets', 'ticket-history'];
     const resolvedPage = validPages.includes(targetPage) ? targetPage : 'applications';
     if (apActiveApp) {
       document.getElementById('ap-sb-app-workspace')?.style.setProperty('display', 'none');
@@ -5642,7 +5659,11 @@ function apHandleRouteNavigation() {
 window.addEventListener('popstate', apHandleRouteNavigation);
 window.addEventListener('hashchange', apHandleRouteNavigation);
 
-document.addEventListener('DOMContentLoaded', apBootstrap);
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', apBootstrap);
+} else {
+  apBootstrap();
+}
 
 // ── Integration / Syndex.cs ────────────────────────────────────────────────
 

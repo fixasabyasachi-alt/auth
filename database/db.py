@@ -2132,8 +2132,8 @@ def list_tickets(user_id: int, role: str) -> list[dict]:
                           (SELECT COALESCE(NULLIF(m.message,''), CASE WHEN m.attachment_type='audio' THEN '[Voice Note]' WHEN m.attachment_type='image' THEN '[Image]' WHEN m.attachment_type!='' THEN '[File]' ELSE '' END)
                            FROM ticket_messages m WHERE m.ticket_id=t.id ORDER BY m.id DESC LIMIT 1) AS last_message
                    FROM support_tickets t
-                   WHERE t.user_id=?
-                   ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, t.id DESC""",
+                   WHERE t.user_id=? AND t.status != 'closed'
+                   ORDER BY t.id DESC""",
                 (int(user_id),),
             ).fetchall()
         return [dict(r) for r in rows]
