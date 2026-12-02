@@ -92,13 +92,7 @@ def build_payload(event: str, *, app_name: str, username: str, hwid: str,
                   expiry: str = "", ip: str = "", user_agent: str = "",
                   extra: Optional[str] = None, app_counts: Optional[dict] = None) -> dict:
     title = EVENT_TITLES.get(event, f"A User {event.title()}")
-    os_name = _detect_os(user_agent)
-    browser = _detect_browser(user_agent)
     footer_bits = ["ELITE AUTH • Panel Log"]
-    if ip:
-        footer_bits.append(f"IP {ip}")
-    if user_agent:
-        footer_bits.append(f"{os_name} / {browser}")
 
     fields = [
         {"name": "🌿 APP NAME", "value": f"**{app_name or 'Unknown App'}**", "inline": False},
@@ -107,16 +101,9 @@ def build_payload(event: str, *, app_name: str, username: str, hwid: str,
         {"name": "💫 Expiry date", "value": expiry_text(expiry), "inline": False},
     ]
     if isinstance(app_counts, dict):
-        tu = int(app_counts.get("total_users", 0))
-        au = int(app_counts.get("active_users", 0))
         tk = int(app_counts.get("total_keys", 0))
         uk = int(app_counts.get("used_keys", 0))
         ak = int(app_counts.get("available_keys", 0))
-        fields.append({
-            "name": "👥 Registered Users",
-            "value": f"**{tu}** (`{au}` active)",
-            "inline": True,
-        })
         fields.append({
             "name": "🔑 License Keys",
             "value": f"**{tk}** (`{uk}` used · `{ak}` available)",
@@ -187,12 +174,9 @@ def _deliver_telegram(application_id: int, event: str, app_name: str, username: 
             f"App: {app_name or app_row.get('name', 'App')}",
             f"User: {username or 'Unknown'}",
         ]
-        if ip:
-            lines.append(f"IP: {ip}")
         if hwid:
             lines.append(f"HWID: {hwid[:36]}")
         if isinstance(app_counts, dict):
-            lines.append(f"👥 Registered Users: {app_counts.get('total_users', 0)} ({app_counts.get('active_users', 0)} active)")
             lines.append(
                 f"🔑 License Keys: {app_counts.get('total_keys', 0)} "
                 f"({app_counts.get('used_keys', 0)} used / {app_counts.get('available_keys', 0)} available)"
