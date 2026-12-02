@@ -2102,29 +2102,134 @@ def log_anti_crack_event(
 
 def list_anti_crack_logs(owner_user_id: int, role: str, application_id: Optional[int] = None, limit: int = 100) -> list[dict]:
     with get_conn() as conn:
+        base_select = """
+            SELECT l.*,
+                   COALESCE(a.name, 'App') AS app_name,
+                   COALESCE(u.username, 'Unknown') AS owner_username,
+                   COALESCE(u.plan, 'Free') AS owner_plan
+            FROM anti_crack_logs l
+            LEFT JOIN applications a ON a.id = l.application_id
+            LEFT JOIN platform_users u ON u.id = l.owner_user_id
+        """
         if role == "superadmin":
             if application_id:
                 rows = conn.execute(
-                    "SELECT l.*, COALESCE(a.name,'App') AS app_name FROM anti_crack_logs l LEFT JOIN applications a ON a.id=l.application_id WHERE l.application_id=? ORDER BY l.id DESC LIMIT ?",
+                    base_select + " WHERE l.application_id=? ORDER BY l.id DESC LIMIT ?",
                     (int(application_id), int(limit)),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT l.*, COALESCE(a.name,'App') AS app_name FROM anti_crack_logs l LEFT JOIN applications a ON a.id=l.application_id ORDER BY l.id DESC LIMIT ?",
+                    base_select + " ORDER BY l.id DESC LIMIT ?",
                     (int(limit),),
                 ).fetchall()
         else:
             if application_id:
                 rows = conn.execute(
-                    "SELECT l.*, COALESCE(a.name,'App') AS app_name FROM anti_crack_logs l LEFT JOIN applications a ON a.id=l.application_id WHERE l.owner_user_id=? AND l.application_id=? ORDER BY l.id DESC LIMIT ?",
+                    base_select + " WHERE l.owner_user_id=? AND l.application_id=? ORDER BY l.id DESC LIMIT ?",
                     (int(owner_user_id), int(application_id), int(limit)),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT l.*, COALESCE(a.name,'App') AS app_name FROM anti_crack_logs l LEFT JOIN applications a ON a.id=l.application_id WHERE l.owner_user_id=? ORDER BY l.id DESC LIMIT ?",
+                    base_select + " WHERE l.owner_user_id=? ORDER BY l.id DESC LIMIT ?",
                     (int(owner_user_id), int(limit)),
                 ).fetchall()
         return [dict(r) for r in rows]
+
+
+def unban_anti_crack_entry(log_id: int) -> dict:
+    """Owner-only full unban: clears HWID/IP/Username access blacklists, restores account & license key."""
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM anti_crack_logs WHERE id=?", (int(log_id),)).fetchone()
+        if not row:
+            return {"ok": False, "message": "Anti-crack record not found"}
+        rec = dict(row)
+        app_id = int(rec.get("application_id") or 0)
+        owner_uid = int(rec.get("owner_user_id") or 0)
+        uname = (rec.get("username") or "").strip()
+        lkey = (rec.get("license_key") or "").strip()
+        hwid = (rec.get("hwid") or "").strip()
+        ip = (rec.get("ip") or "").strip()
+
+        rules_removed = 0
+        for ttype, tval in (("hwid", hwid), ("ip", ip), ("username", uname)):
+            if tval and tval.lower() not in ("none", "unknown", "default_hwid"):
+                cur = conn.execute(
+                    "DELETE FROM app_access_rules WHERE application_id=? AND rule_mode='blacklist' AND target_type=? AND lower(target_value)=lower(?)",
+                    (app_id, ttype, tval),
+                )
+                rules_removed += int(cur.rowcount or 0)
+
+        creds_restored = 0
+        if uname:
+            cur = conn.execute(
+                "UPDATE auth_credentials SET active=1, banned=NULL WHERE application_id=? AND lower(username)=lower(?)",
+                (app_id, uname),
+            )
+            creds_restored += int(cur.rowcount or 0)
+        if hwid and hwid.lower() not in ("none", "unknown", "default_hwid"):
+            cur = conn.execute(
+                "UPDATE auth_credentials SET active=1, banned=NULL WHERE application_id=? AND lower(hwid)=lower(?)",
+                (app_id, hwid),
+            )
+            creds_restored += int(cur.rowcount or 0)
+
+        keys_restored = 0
+        if lkey:
+            krow = conn.execute(
+                "SELECT id, assigned_to FROM license_keys WHERE owner_user_id=? AND key_value=?",
+                (owner_uid, lkey),
+            ).fetchone()
+            if krow:
+                orig_assigned = str(krow["assigned_to"] or "")
+                if orig_assigned.startswith("BLACKLISTED:"):
+                    restored_user = orig_assigned[len("BLACKLISTED:"):].strip()
+                    if not restored_user or restored_user.upper() == "CRACKER":
+                        conn.execute(
+                            "UPDATE license_keys SET used=0, assigned_to='', notes='Unbanned by Owner' WHERE id=?",
+                            (krow["id"],),
+                        )
+                    else:
+                        conn.execute(
+                            "UPDATE license_keys SET assigned_to=?, notes='Unbanned by Owner' WHERE id=?",
+                            (restored_user, krow["id"]),
+                        )
+                    keys_restored += 1
+        if uname:
+            krows = conn.execute(
+                "SELECT id, assigned_to FROM license_keys WHERE owner_user_id=? AND lower(assigned_to)=lower(?)",
+                (owner_uid, f"BLACKLISTED:{uname}"),
+            ).fetchall()
+            for kr in krows:
+                conn.execute(
+                    "UPDATE license_keys SET assigned_to=?, notes='Unbanned by Owner' WHERE id=?",
+                    (uname, kr["id"]),
+                )
+                keys_restored += 1
+
+        conn.execute(
+            "UPDATE anti_crack_logs SET action_taken='UNBANNED BY OWNER' WHERE id=?",
+            (int(log_id),),
+        )
+    notify_db_write()
+    return {
+        "ok": True,
+        "rules_removed": rules_removed,
+        "creds_restored": creds_restored,
+        "keys_restored": keys_restored,
+        "message": f"Unbanned successfully (cleared {rules_removed} blacklist rule(s), restored {creds_restored} account(s) & {keys_restored} key(s)).",
+    }
+
+
+def get_auth_credential_by_id(cred_id: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM auth_credentials WHERE id=?", (int(cred_id),)).fetchone()
+        return dict(row) if row else None
+
+
+def get_access_rule_by_id(rule_id: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM app_access_rules WHERE id=?", (int(rule_id),)).fetchone()
+        return dict(row) if row else None
 
 
 def clear_anti_crack_logs(owner_user_id: int, role: str) -> int:

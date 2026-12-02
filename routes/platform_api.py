@@ -538,6 +538,12 @@ def list_credentials():
     role = _platform_role()
     app_id = request.args.get("application_id", type=int)
     creds = db.list_auth_credentials(owner_id, role, application_id=app_id)
+    for c in creds:
+        ban_txt = str(c.get("banned") or "")
+        is_sec = "anti-crack" in ban_txt.lower()
+        c["is_security_blacklisted"] = is_sec
+        if is_sec and role != "superadmin":
+            c["banned"] = "Security Blacklist (Owner Protected)"
     return jsonify({"success": True, "data": creds})
 
 
@@ -583,6 +589,9 @@ def create_credential():
 def toggle_credential(cred_id):
     owner_id = _platform_user_id()
     role = _platform_role()
+    existing = db.get_auth_credential_by_id(cred_id)
+    if existing and role != "superadmin" and "anti-crack" in str(existing.get("banned") or "").lower():
+        return jsonify({"success": False, "message": "This account is permanently blacklisted by System Security. Only the Main Owner can unban it."}), 403
     if db.toggle_auth_credential(cred_id, owner_id, role):
         return jsonify({"success": True})
     return jsonify({"success": False, "message": "Not found"}), 404
@@ -609,6 +618,9 @@ def ban_credential(cred_id):
     role = _platform_role()
     body = request.json or {}
     reason = (body.get("reason") or "").strip()
+    existing = db.get_auth_credential_by_id(cred_id)
+    if existing and role != "superadmin" and "anti-crack" in str(existing.get("banned") or "").lower():
+        return jsonify({"success": False, "message": "This account is permanently blacklisted by System Security. Only the Main Owner can unban it."}), 403
     with db.get_conn() as conn:
         row = conn.execute(
             "SELECT application_id, username, hwid, expires_at FROM auth_credentials WHERE id=?",
@@ -630,6 +642,10 @@ def ban_credential(cred_id):
 @platform_bp.route("/credentials/<int:cred_id>/reset-hwid", methods=["POST"])
 @api_login_required
 def reset_credential_hwid(cred_id):
+    role = _platform_role()
+    existing = db.get_auth_credential_by_id(cred_id)
+    if existing and role != "superadmin" and "anti-crack" in str(existing.get("banned") or "").lower():
+        return jsonify({"success": False, "message": "Cannot reset HWID on a Security Blacklisted account. Only the Main Owner can unban it."}), 403
     db.update_credential_hwid(cred_id, "none")
     return jsonify({"success": True, "message": "HWID reset to none"})
 
@@ -722,6 +738,16 @@ def list_keys():
     if session.get("is_team_member"):
         app_id = session.get("assigned_app_id")
     keys = db.list_license_keys(owner_user_id=owner_id, role=role, application_id=app_id)
+    for k in keys:
+        assigned = str(k.get("assigned_to") or "")
+        notes = str(k.get("notes") or "")
+        is_blk = assigned.startswith("BLACKLISTED:") or ("anti-crack" in notes.lower())
+        k["is_blacklisted"] = is_blk
+        if is_blk and role != "superadmin":
+            orig = assigned[len("BLACKLISTED:"):].strip() if assigned.startswith("BLACKLISTED:") else assigned
+            k["assigned_to"] = (f"{orig} (Blacklisted)" if orig and orig.upper() != "CRACKER" else "BLACKLISTED")
+            if "anti-crack" in notes.lower():
+                k["notes"] = "Security Blacklist (Owner Protected)"
     return jsonify({"success": True, "data": keys, "license_keys": keys})
 
 
@@ -1695,7 +1721,14 @@ def list_security_rules_api():
             "message": "Blacklists & Whitelists require Developer Plan (₹150/30d) or Seller Plan (₹399/30d).",
         })
     app_id = request.args.get("application_id", type=int)
-    return jsonify({"success": True, "rules_locked": False, "data": db.list_access_rules(owner_id, role, app_id)})
+    rules = db.list_access_rules(owner_id, role, app_id)
+    for r in rules:
+        rsn = str(r.get("reason") or "")
+        is_sys = "anti-crack" in rsn.lower()
+        r["is_system_protected"] = is_sys
+        if is_sys and role != "superadmin":
+            r["reason"] = "Security Blacklist (Owner Protected)"
+    return jsonify({"success": True, "rules_locked": False, "data": rules})
 
 
 @platform_bp.route("/security-rules", methods=["POST"])
@@ -1733,6 +1766,9 @@ def create_security_rule_api():
 def delete_security_rule_api(rule_id):
     owner_id = _platform_user_id()
     role = _platform_role()
+    existing = db.get_access_rule_by_id(rule_id)
+    if existing and role != "superadmin" and "anti-crack" in str(existing.get("reason") or "").lower():
+        return jsonify({"success": False, "message": "System Security blacklist rules can only be removed by the Main Owner."}), 403
     if db.delete_access_rule(rule_id, owner_id, role):
         return jsonify({"success": True, "message": "Rule removed"})
     return jsonify({"success": False, "message": "Rule not found"}), 404
@@ -1827,7 +1863,7 @@ def test_telegram_bot_api():
         return jsonify({"success": False, "message": str(e)}), 502
 
 
-# ── Anti-Crack Shield Config & Threat Logs ───────────────────────────────────
+# ── Anti-Crack Shield Config, Unban & Threat Logs (OWNER ONLY) ──────────────
 
 @platform_bp.route("/anti-crack", methods=["GET"])
 @api_login_required
@@ -1835,6 +1871,8 @@ def get_anti_crack_overview():
     from services import anti_crack
     owner_id = _platform_user_id()
     role = _platform_role()
+    if role != "superadmin":
+        return jsonify({"success": False, "message": "Access denied: Owner privileges required."}), 403
     apps = db.list_applications(owner_id, role)
     app_configs = []
     for a in apps:
@@ -1843,19 +1881,37 @@ def get_anti_crack_overview():
             "id": a["id"],
             "name": a["name"],
             "app_id": a.get("app_id", ""),
+            "owner_username": a.get("owner_username") or "Owner",
             "anti_crack_enabled": cfg["enabled"],
             "anti_crack_auto_ban": cfg["auto_ban"],
             "anti_crack_custom_tools": cfg["custom_tools"],
             "total_signatures": len(cfg["signatures"]),
         })
-    logs = db.list_anti_crack_logs(owner_id, role, limit=100)
+    logs = db.list_anti_crack_logs(owner_id, role, limit=200)
     return jsonify({
         "success": True,
         "apps": app_configs,
+        "global_custom_tools": db.get_setting("global_anti_crack_custom_tools", ""),
         "categories": anti_crack.DEFAULT_SIGNATURE_CATEGORIES,
         "total_default_signatures": len(anti_crack.DEFAULT_CRACKER_SIGNATURES),
         "logs": logs,
     })
+
+
+@platform_bp.route("/anti-crack/global-tools", methods=["POST"])
+@api_login_required
+def save_global_anti_crack_tools():
+    if _platform_role() != "superadmin":
+        return jsonify({"success": False, "message": "Access denied: Owner privileges required."}), 403
+    body = request.json or {}
+    custom_tools = (body.get("global_custom_tools") or "").strip()
+    db.set_setting("global_anti_crack_custom_tools", custom_tools)
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    return jsonify({"success": True, "message": "Global custom cracker signatures updated for ALL applications!"})
 
 
 @platform_bp.route("/anti-crack/config", methods=["POST"])
@@ -1863,6 +1919,8 @@ def get_anti_crack_overview():
 def save_anti_crack_config():
     owner_id = _platform_user_id()
     role = _platform_role()
+    if role != "superadmin":
+        return jsonify({"success": False, "message": "Access denied: Owner privileges required."}), 403
     body = request.json or {}
     app_id = int(body.get("application_id") or 0)
     if not app_id or not db.user_has_app_access(owner_id, role, app_id):
@@ -1879,11 +1937,33 @@ def save_anti_crack_config():
     return jsonify({"success": True, "message": "Anti-Crack Shield settings saved!"})
 
 
+@platform_bp.route("/anti-crack/unban", methods=["POST"])
+@api_login_required
+def unban_anti_crack_api():
+    if _platform_role() != "superadmin":
+        return jsonify({"success": False, "message": "Only the Main Owner can unban Anti-Crack blacklisted PCs and keys."}), 403
+    body = request.json or {}
+    log_id = int(body.get("log_id") or 0)
+    if not log_id:
+        return jsonify({"success": False, "message": "log_id is required"}), 400
+    res = db.unban_anti_crack_entry(log_id)
+    if not res.get("ok"):
+        return jsonify({"success": False, "message": res.get("message") or "Record not found"}), 404
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    return jsonify({"success": True, **res})
+
+
 @platform_bp.route("/anti-crack/logs/clear", methods=["POST"])
 @api_login_required
 def clear_anti_crack_logs_api():
     owner_id = _platform_user_id()
     role = _platform_role()
+    if role != "superadmin":
+        return jsonify({"success": False, "message": "Access denied: Owner privileges required."}), 403
     removed = db.clear_anti_crack_logs(owner_id, role)
     try:
         from services import mongo_persistence

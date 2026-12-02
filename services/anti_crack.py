@@ -71,12 +71,15 @@ def get_app_anti_crack_config(app_row: dict) -> dict:
     enabled = bool(int(app_row.get("anti_crack_enabled") if app_row.get("anti_crack_enabled") is not None else 1))
     auto_ban = bool(int(app_row.get("anti_crack_auto_ban") if app_row.get("anti_crack_auto_ban") is not None else 1))
     custom_raw = (app_row.get("anti_crack_custom_tools") or "").strip()
+    global_raw = (db.get_setting("global_anti_crack_custom_tools", "") or "").strip()
     custom_list = parse_custom_signatures(custom_raw)
-    merged = sorted(set(DEFAULT_CRACKER_SIGNATURES) | set(custom_list))
+    global_list = parse_custom_signatures(global_raw)
+    merged = sorted(set(DEFAULT_CRACKER_SIGNATURES) | set(global_list) | set(custom_list))
     return {
         "enabled": enabled,
         "auto_ban": auto_ban,
         "custom_tools": custom_raw,
+        "global_custom_tools": global_raw,
         "custom_list": custom_list,
         "signatures": merged,
         "window_keywords": DEFAULT_WINDOW_KEYWORDS,

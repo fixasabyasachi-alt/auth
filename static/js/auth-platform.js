@@ -1,11 +1,15 @@
 /** SynDex Auth Platform — Dashboard JS (Wisbyte-style) */
 
-let AP_USER = null;
+var AP_USER = window.INITIAL_USER || null;
+window.AP_USER = AP_USER;
 let apActiveAppId = localStorage.getItem('ap-active-app-id') || null;
 let apAppsList = [];
 let apAppSearchQuery = '';
 let apActiveIntegrationTab = 'csharp';
 const AP = '/api/auth-platform';
+const _apGetCache = new Map();
+const _AP_CACHE_TTL_MS = 12000;
+window.apClearApiCache = function () { _apGetCache.clear(); };
 
 function apGetServerUrl() {
   if (typeof window !== 'undefined' && window.location && window.location.origin) {
@@ -36,12 +40,26 @@ async function apFetch(path, method = 'GET', body = null) {
         opts.body = typeof body === 'string' ? body : JSON.stringify(body);
       }
     }
+    const reqMethod = (opts.method || 'GET').toUpperCase();
+    const isCacheableGet = reqMethod === 'GET' && !path.startsWith('/tickets/') && !path.includes('nocache');
+    if (isCacheableGet) {
+      const hit = _apGetCache.get(path);
+      if (hit && (Date.now() - hit.ts) < _AP_CACHE_TTL_MS) {
+        return hit.data;
+      }
+    } else if (reqMethod !== 'GET') {
+      _apGetCache.clear();
+    }
     if (!opts.signal && typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
       opts.signal = AbortSignal.timeout(18000);
     }
     const r = await fetch(AP + path, opts);
     if (r.status === 401) { window.location.href = '/login'; return { success: false }; }
-    return await r.json().catch(() => ({ success: false, message: 'Parse error' }));
+    const parsed = await r.json().catch(() => ({ success: false, message: 'Parse error' }));
+    if (isCacheableGet && parsed && parsed.success) {
+      _apGetCache.set(path, { ts: Date.now(), data: parsed });
+    }
+    return parsed;
   } catch (e) {
     console.error('apFetch error:', e);
     return { success: false, message: e.message };
@@ -295,7 +313,13 @@ async function apRenderPage(page) {
       case 'telegram-bot':   await apTelegramBotPage(); break;
       case 'variables':      await apVariablesPage(); break;
       case 'security-rules': await apSecurityRulesPage(); break;
-      case 'anti-crack':     await apAntiCrackPage(); break;
+      case 'anti-crack':
+        if (AP_USER?.role !== 'superadmin') {
+          apNav('applications', document.querySelector('.ap-nav-item[data-page="applications"]'));
+          return;
+        }
+        await apAntiCrackPage();
+        break;
       case 'ap-integration': apIntegration(); break;
       case 'create-account':
       case 'platform-users': await apPlatformUsers(); break;
@@ -1313,16 +1337,22 @@ async function apRenderAppUsers(app) {
                 </td>
                 <td style="padding:16px 18px; font-size:13px; color:var(--ap-text);">${apEsc(u.expires_at || 'Never')}</td>
                 <td style="padding:16px 18px;">
-                  ${u.banned ? '<span class="ap-badge ap-badge-red" style="padding:4px 10px; font-size:11px;">Banned</span>' : (u.active ? '<span class="ap-badge ap-badge-green" style="padding:4px 10px; font-size:11px;">Active</span>' : '<span class="ap-badge ap-badge-gray" style="padding:4px 10px; font-size:11px;">Paused</span>')}
+                  ${u.is_security_blacklisted
+                    ? '<span class="ap-badge ap-badge-red" style="padding:4px 10px; font-size:11px; font-weight:800;">BLACKLISTED</span>'
+                    : (u.banned ? '<span class="ap-badge ap-badge-red" style="padding:4px 10px; font-size:11px;">Banned</span>' : (u.active ? '<span class="ap-badge ap-badge-green" style="padding:4px 10px; font-size:11px;">Active</span>' : '<span class="ap-badge ap-badge-gray" style="padding:4px 10px; font-size:11px;">Paused</span>'))}
                 </td>
                 <td style="padding:16px 18px; text-align:right;">
                   <button class="ap-btn ap-btn-outline ap-btn-sm" style="font-size:12px; padding:4px 10px; margin-right:6px; color:#ff4d6d; border-color:rgba(239,68,68,0.4);" onclick="apOpenExtendUserModal(${u.id}, '${apAttr(u.username)}')">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
                     Extend
                   </button>
-                  <button class="ap-btn ap-btn-ghost ap-btn-sm" style="font-size:12px; padding:4px 10px;" onclick="apToggleCredBan(${u.id}, ${Boolean(u.banned)})">
-                    ${u.banned ? 'Unban' : 'Ban'}
-                  </button>
+                  ${(u.is_security_blacklisted && AP_USER?.role !== 'superadmin') ? `
+                    <span class="ap-badge ap-badge-gray" style="padding:4px 9px; font-size:11px; margin-right:4px;" title="Only the Main Owner can unban a Security Blacklisted user">🔒 Owner Only</span>
+                  ` : `
+                    <button class="ap-btn ap-btn-ghost ap-btn-sm" style="font-size:12px; padding:4px 10px;" onclick="apToggleCredBan(${u.id}, ${Boolean(u.banned)})">
+                      ${u.banned ? 'Unban' : 'Ban'}
+                    </button>
+                  `}
                   <button class="ap-btn ap-btn-danger ap-btn-sm" style="margin-left:6px; font-size:12px; padding:4px 10px;" onclick="apDeleteAppUser(${u.id})">
                     Delete
                   </button>
@@ -1593,9 +1623,11 @@ async function apRenderAppLicenses(app) {
                 </td>
                 <td style="padding:16px 18px; font-size:13px; font-weight:600;">${k.days} Days</td>
                 <td style="padding:16px 18px;">
-                  ${k.used 
-                    ? '<span class="ap-badge ap-badge-gray" style="padding:4px 10px; font-size:11px;">Used</span>' 
-                    : '<span class="ap-badge ap-badge-green" style="padding:4px 10px; font-size:11px;">Available</span>'}
+                  ${(k.is_blacklisted || String(k.assigned_to || '').startsWith('BLACKLISTED:'))
+                    ? '<span class="ap-badge ap-badge-red" style="padding:4px 10px; font-size:11px; font-weight:800;">BLACKLISTED</span>'
+                    : (k.used
+                      ? '<span class="ap-badge ap-badge-gray" style="padding:4px 10px; font-size:11px;">Used</span>'
+                      : '<span class="ap-badge ap-badge-green" style="padding:4px 10px; font-size:11px;">Available</span>')}
                 </td>
                 <td style="padding:16px 18px; font-size:13px; color:#cbd5e1;">${apEsc(k.assigned_to || '—')}</td>
                 <td style="padding:16px 18px; font-size:12px; color:var(--ap-muted2);">${apEsc(k.created_at || '—')}</td>
@@ -3767,7 +3799,7 @@ async function apSubmitApp() {
   if (res.success) {
     apToast(id ? 'App updated' : 'App created','success');
     apCloseModal('ap-app-modal');
-    if (AP_USER) { const me = await apFetch('/me'.replace('/api/auth-platform','')); if (me.success) AP_USER = me.user; }
+    if (AP_USER) { const me = await apFetch('/me'.replace('/api/auth-platform','')); if (me.success) { AP_USER = me.user; window.AP_USER = AP_USER; } }
     apRefreshCredits();
     await apPopulateAppSelector();
     if (apCurrentPage === 'dashboard') {
@@ -3803,7 +3835,7 @@ async function apDelApp(id) {
 async function apRefreshCredits() {
   const res = await fetch('/api/auth-platform/me');
   const data = await res.json().catch(()=>({}));
-  if (data.success) { AP_USER = data.user; document.getElementById('ap-credits-val').textContent = data.user.credits; }
+  if (data.success) { AP_USER = data.user; window.AP_USER = AP_USER; document.getElementById('ap-credits-val').textContent = data.user.credits; }
 }
 
 // ── Auth Credentials (AuthCloud Users Layout) ──────────────────────────────
@@ -3936,11 +3968,13 @@ async function apCreds() {
                     </div>
                   </td>
                   <td>
-                    ${c.banned
-                      ? `<span class="ac-badge-banned">Banned</span>`
-                      : c.active
-                        ? `<span class="ac-badge-active">Active</span>`
-                        : `<span class="ac-badge-paused">Paused</span>`}
+                    ${c.is_security_blacklisted
+                      ? `<span class="ac-badge-banned" style="font-weight:800;">BLACKLISTED</span>`
+                      : (c.banned
+                        ? `<span class="ac-badge-banned">Banned</span>`
+                        : c.active
+                          ? `<span class="ac-badge-active">Active</span>`
+                          : `<span class="ac-badge-paused">Paused</span>`)}
                   </td>
                   <td>
                     ${(!c.hwid || c.hwid === 'none')
@@ -4322,9 +4356,11 @@ async function apKeys() {
                     </div>
                   </td>
                   <td>
-                    ${k.used
-                      ? `<span class="ac-badge-paused">Redeemed</span>`
-                      : `<span class="ac-badge-active">Available</span>`}
+                    ${(k.is_blacklisted || String(k.assigned_to || '').startsWith('BLACKLISTED:'))
+                      ? `<span class="ac-badge-banned" style="font-weight:800;">BLACKLISTED</span>`
+                      : (k.used
+                        ? `<span class="ac-badge-paused">Redeemed</span>`
+                        : `<span class="ac-badge-active">Available</span>`)}
                   </td>
                   <td>
                     <span class="ap-badge ${k.key_type==='lifetime'?'ap-badge-gold':k.key_type==='premium'?'ap-badge-red':'ap-badge-gray'}" style="text-transform:capitalize">
@@ -5514,6 +5550,7 @@ async function apBootstrap() {
   try {
     if (window.INITIAL_USER && typeof window.INITIAL_USER === 'object') {
       AP_USER = window.INITIAL_USER;
+      window.AP_USER = AP_USER;
     } else {
       const res = await fetch('/api/auth/me');
       const data = await res.json().catch(() => ({}));
@@ -5526,8 +5563,10 @@ async function apBootstrap() {
           return;
         }
         AP_USER = data2.user;
+        window.AP_USER = AP_USER;
       } else {
         AP_USER = data.user;
+        window.AP_USER = AP_USER;
       }
     }
 
@@ -5559,10 +5598,12 @@ async function apBootstrap() {
       document.getElementById('ap-nav-discord-bot')?.style.removeProperty('display');
       document.getElementById('ap-nav-telegram-bot')?.style.removeProperty('display');
       document.getElementById('ap-nav-ticket-history')?.style.removeProperty('display');
+      document.getElementById('ap-nav-anti-crack')?.style.removeProperty('display');
     } else {
       document.getElementById('ap-nav-create-account')?.style.setProperty('display', 'none', 'important');
       document.getElementById('ap-nav-pUsers')?.style.setProperty('display', 'none', 'important');
       document.getElementById('ap-nav-ticket-history')?.style.setProperty('display', 'none', 'important');
+      document.getElementById('ap-nav-anti-crack')?.style.setProperty('display', 'none', 'important');
       if (AP_USER?.subscription?.discord_bot_active) {
         document.getElementById('ap-nav-discord-bot')?.style.removeProperty('display');
       } else {
@@ -5661,10 +5702,10 @@ function apHandleRouteNavigation() {
 window.addEventListener('popstate', apHandleRouteNavigation);
 window.addEventListener('hashchange', apHandleRouteNavigation);
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', apBootstrap);
-} else {
+if (document.readyState === 'complete') {
   apBootstrap();
+} else {
+  document.addEventListener('DOMContentLoaded', apBootstrap, { once: true });
 }
 
 // ── Integration / Syndex.cs ────────────────────────────────────────────────
