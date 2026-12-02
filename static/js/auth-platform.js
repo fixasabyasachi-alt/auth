@@ -800,7 +800,7 @@ async function apApps() {
           <div class="ap-card">
             <div class="ap-stat-lbl">License Keys</div>
             <div class="ap-stat-val" style="color:var(--ap-amber)">${totalAllKeys}</div>
-            <div style="font-size:11px;color:var(--ap-muted);margin-top:4px;">Total Keys (${totalKeys} License · ${totalUsers} Users)</div>
+            <div style="font-size:11px;color:var(--ap-muted);margin-top:4px;">Total Keys</div>
           </div>
           <div class="ap-card"><div class="ap-stat-lbl">Server Status</div><div class="ap-stat-val" style="color:var(--ap-blue);font-size:18px;">● ONLINE</div></div>
         </div>
