@@ -1487,6 +1487,190 @@
     }
   };
 
+  window.apAntiCrackPage = async function () {
+    const c = document.getElementById('ap-content');
+    if (!c) return;
+    const res = await apFetch('/anti-crack');
+    if (!res || !res.success) {
+      c.innerHTML = `<div class="ap-card" style="padding:24px;color:#fca5a5;">${apEsc((res && res.message) || 'Failed to load Anti-Crack Shield.')}</div>`;
+      return;
+    }
+
+    const apps = Array.isArray(res.apps) ? res.apps : [];
+    const cats = res.categories || {};
+    const totalDefault = res.total_default_signatures || 0;
+    const logs = Array.isArray(res.logs) ? res.logs : [];
+
+    const appCardsHtml = apps.length
+      ? apps.map(a => `
+        <div class="ap-card" style="padding:20px; border:1px solid rgba(239,35,60,0.22); margin-bottom:16px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+            <div>
+              <div style="font-size:15px; font-weight:800; color:#fff;">${apEsc(a.name)}</div>
+              <div style="font-size:11px; color:#94a3b8; margin-top:2px;">App ID: <code>${apEsc(a.app_id || a.id)}</code> · Active Signatures: <strong style="color:#4ade80;">${a.total_signatures || totalDefault}</strong></div>
+            </div>
+            <span class="ap-badge ${a.anti_crack_enabled ? 'ap-badge-green' : 'ap-badge-gray'}">
+              ${a.anti_crack_enabled ? 'SHIELD ACTIVE' : 'SHIELD PAUSED'}
+            </span>
+          </div>
+
+          <div style="display:flex; gap:20px; flex-wrap:wrap; margin-bottom:14px;">
+            <label style="display:flex; align-items:center; gap:8px; font-size:13px; color:#e2e8f0; cursor:pointer;">
+              <input type="checkbox" id="ap-ac-en-${a.id}" ${a.anti_crack_enabled ? 'checked' : ''} style="accent-color:#ef233c;width:16px;height:16px;"/>
+              <span>Block App on Cracker Tool Detection (IDA, x64dbg, Cheat Engine, Sniffers)</span>
+            </label>
+            <label style="display:flex; align-items:center; gap:8px; font-size:13px; color:#e2e8f0; cursor:pointer;">
+              <input type="checkbox" id="ap-ac-ban-${a.id}" ${a.anti_crack_auto_ban ? 'checked' : ''} style="accent-color:#ef233c;width:16px;height:16px;"/>
+              <span>Auto-Blacklist License Key, HWID, IP &amp; User Account on Detection</span>
+            </label>
+          </div>
+
+          <div style="margin-bottom:14px;">
+            <label style="display:block; font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:6px;">
+              Custom Cracker Tool Names (Optional — comma or newline separated, e.g. <code>my_dumper.exe, custom_sniffer</code>)
+            </label>
+            <textarea id="ap-ac-custom-${a.id}" class="ap-input" rows="2" placeholder="Add any private/custom cracker process names here — synced automatically to C++, C# & Python loaders on init()...">${apEsc(a.anti_crack_custom_tools || '')}</textarea>
+          </div>
+
+          <div style="display:flex; justify-content:flex-end;">
+            <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apSaveAntiCrackConfig(${a.id})">Save Shield Settings</button>
+          </div>
+        </div>
+      `).join('')
+      : `<div class="ap-card" style="padding:22px; color:#94a3b8;">No applications created yet. Create an application first to configure Anti-Crack Shield.</div>`;
+
+    const catCardsHtml = Object.entries(cats).map(([catName, sigs]) => `
+      <div style="background:rgba(15,23,42,0.55); border:1px solid rgba(255,255,255,0.08); border-radius:12px; padding:14px;">
+        <div style="font-size:12.5px; font-weight:800; color:#fda4af; margin-bottom:8px; display:flex; justify-content:space-between;">
+          <span>${apEsc(catName)}</span>
+          <span style="color:#94a3b8; font-weight:600;">${Array.isArray(sigs) ? sigs.length : 0}</span>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:6px;">
+          ${(Array.isArray(sigs) ? sigs : []).map(s => `<span style="font-size:11px; padding:2px 8px; border-radius:6px; background:rgba(239,35,60,0.12); border:1px solid rgba(239,35,60,0.24); color:#e2e8f0; font-family:monospace;">${apEsc(s)}</span>`).join('')}
+        </div>
+      </div>
+    `).join('');
+
+    const logsRowsHtml = logs.length
+      ? logs.map(l => `
+        <tr>
+          <td><strong style="color:#fff;">${apEsc(l.app_name || ('App #' + l.application_id))}</strong></td>
+          <td><span class="ap-badge ap-badge-red" style="font-family:monospace;">${apEsc(l.detected_tool || 'unknown')}</span></td>
+          <td style="font-size:12px; color:#cbd5e1;">${apEsc(l.detection_type || 'process')}</td>
+          <td style="font-size:12px; color:#e2e8f0;">
+            ${l.username ? `<div>User: <code>${apEsc(l.username)}</code></div>` : ''}
+            ${l.license_key ? `<div>Key: <code>${apEsc(l.license_key)}</code></div>` : ''}
+            ${!l.username && !l.license_key ? '<span style="color:#64748b;">Pre-login</span>' : ''}
+          </td>
+          <td style="font-size:11.5px; font-family:monospace; color:#94a3b8;">
+            ${l.hwid ? `<div>HWID: ${apEsc(l.hwid)}</div>` : ''}
+            ${(l.ip || l.ip_address) ? `<div>IP: ${apEsc(l.ip || l.ip_address)}</div>` : ''}
+          </td>
+          <td style="font-size:12px; color:#4ade80; font-weight:700;">${apEsc(l.action_taken || 'BLOCKED')}</td>
+          <td style="font-size:11.5px; color:#94a3b8; white-space:nowrap;">${apEsc(l.created_at || '')}</td>
+        </tr>
+      `).join('')
+      : `<tr><td colspan="7" style="text-align:center; padding:28px; color:#64748b;">No cracking attempts detected yet. All monitored loaders are clean.</td></tr>`;
+
+    c.innerHTML = `
+      <div style="max-width:1180px; margin:0 auto;">
+        <div class="ap-card" style="padding:22px; margin-bottom:20px; border:1px solid rgba(239,35,60,0.32); background:linear-gradient(135deg, rgba(239,35,60,0.12), rgba(15,23,42,0.8));">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:14px;">
+            <div>
+              <div style="display:flex; align-items:center; gap:10px;">
+                <span class="ap-badge ap-badge-red">REAL-TIME PROTECTION</span>
+                <span class="ap-badge ap-badge-green">${totalDefault}+ SIGNATURES BUILT-IN</span>
+              </div>
+              <h2 style="margin:8px 0 4px 0; font-size:20px; font-weight:800; color:#fff;">Anti-Crack &amp; Auto-Blacklist Shield</h2>
+              <p style="margin:0; font-size:13px; color:#cbd5e1; max-width:780px; line-height:1.55;">
+                Every ELITE AUTH C++, C#, and Python SDK scans running processes, debugger APIs, window titles, and the Windows <code>hosts</code> file on startup and continuously every 4 seconds. If IDA Pro, x64dbg, Cheat Engine, HTTP Debugger, Wireshark, or any custom tool is found, the app immediately terminates and permanently blacklists the user's <strong>License Key, HWID, IP, and Account</strong>.
+              </p>
+            </div>
+            <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apNav('sdk', document.getElementById('ap-nav-sdk'))">Download Updated SDKs →</button>
+          </div>
+        </div>
+
+        <h3 style="font-size:14px; font-weight:800; color:#fff; margin:0 0 12px 0; letter-spacing:0.3px;">APPLICATION SHIELD SETTINGS</h3>
+        ${appCardsHtml}
+
+        <div class="ap-card" style="padding:20px; margin-top:20px; margin-bottom:20px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+            <div>
+              <h3 style="margin:0; font-size:15px; font-weight:800; color:#fff;">Cracker Detection &amp; Auto-Blacklist Logs (${logs.length})</h3>
+              <div style="font-size:12px; color:#94a3b8;">Every blocked cracking attempt and auto-blacklisted key/HWID is logged here and sent to your Discord Webhook &amp; Telegram Bot.</div>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apAntiCrackPage()">Refresh</button>
+              ${logs.length ? `<button type="button" class="ap-btn ap-btn-danger ap-btn-sm" onclick="apClearAntiCrackLogs()">Clear Logs</button>` : ''}
+            </div>
+          </div>
+          <div class="ap-table-wrap">
+            <table class="ap-table">
+              <thead>
+                <tr>
+                  <th>Application</th>
+                  <th>Detected Tool</th>
+                  <th>Vector</th>
+                  <th>User / License Key</th>
+                  <th>HWID / IP</th>
+                  <th>Action Taken</th>
+                  <th>Time</th>
+                </tr>
+              </thead>
+              <tbody>${logsRowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="ap-card" style="padding:20px;">
+          <div style="margin-bottom:12px;">
+            <h3 style="margin:0; font-size:15px; font-weight:800; color:#fff;">Built-In Cracker Tool Database (${totalDefault} Signatures)</h3>
+            <div style="font-size:12px; color:#94a3b8; margin-top:2px;">Automatically enforced across all protected loaders. Add any extra private tools per app above.</div>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px;">
+            ${catCardsHtml}
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  window.apSaveAntiCrackConfig = async function (appId) {
+    const enabled = Boolean(document.getElementById(`ap-ac-en-${appId}`)?.checked);
+    const autoBan = Boolean(document.getElementById(`ap-ac-ban-${appId}`)?.checked);
+    const customTools = document.getElementById(`ap-ac-custom-${appId}`)?.value || '';
+    const res = await apFetch('/anti-crack/config', 'POST', {
+      application_id: appId,
+      anti_crack_enabled: enabled,
+      anti_crack_auto_ban: autoBan,
+      anti_crack_custom_tools: customTools,
+    });
+    if (res && res.success) {
+      apToast(res.message || 'Anti-Crack settings saved!', 'success');
+      await window.apAntiCrackPage();
+    } else {
+      apToast((res && res.message) || 'Failed to save settings', 'error');
+    }
+  };
+
+  window.apClearAntiCrackLogs = async function () {
+    const ok = await apConfirm({
+      title: 'Clear Anti-Crack Logs',
+      message: 'Clear all recorded cracker detection logs? Existing blacklisted HWIDs, IPs, and revoked keys will remain permanently blocked.',
+      confirmText: 'Clear Logs',
+      cancelText: 'Cancel',
+      type: 'danger',
+    });
+    if (!ok) return;
+    const res = await apFetch('/anti-crack/logs/clear', 'POST', {});
+    if (res && res.success) {
+      apToast(res.message || 'Logs cleared!', 'success');
+      await window.apAntiCrackPage();
+    } else {
+      apToast((res && res.message) || 'Failed to clear logs', 'error');
+    }
+  };
+
   window.apSubmitCreateTicket = async function (e) {
     e.preventDefault();
     const ticket_type = document.getElementById('ap-tk-type')?.value || 'purchase';

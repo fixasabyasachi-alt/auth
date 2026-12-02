@@ -22,14 +22,34 @@ def _apply_base_url(content: str, base_url: str | None) -> str:
 
 SDK_TEMPLATES: dict[str, dict[str, str]] = {
     "python": {
-        "elite.py": r'''"""ELITE Auth SDK for Python."""
+        "elite.py": r'''"""ELITE Auth SDK for Python (with built-in Anti-Crack & Auto-Blacklist Shield)."""
 import requests
 import hashlib
 import platform
 import subprocess
 import sys
+import os
+import ctypes
+import threading
+import time
+import urllib.parse
 
 class api:
+    _DEFAULT_CRACKER_PROCS = [
+        "ida", "ida64", "idaq", "idaq64", "idaw", "idaw64", "idag", "idag64",
+        "x64dbg", "x32dbg", "x96dbg", "ollydbg", "windbg", "immunitydebugger",
+        "ghidra", "radare2", "r2", "cutter", "binaryninja", "edb",
+        "cheatengine", "cheatengine-x86_64", "cheatengine-i386", "ceserver",
+        "processhacker", "systeminformer", "procmon", "procmon64", "procexp",
+        "procexp64", "apimonitor", "dnspy", "ilspy", "dotpeek", "justdecompile",
+        "scylla", "scylla_x64", "scylla_x86", "lordpe", "pe-bear", "pestudio",
+        "die", "detectiteasy", "hxd", "reclass", "extremeinjector", "xenos",
+        "httpdebugger", "httpdebuggerui", "httpdebuggerpro", "httpdebuggersvc",
+        "fiddler", "charles", "wireshark", "tshark", "burpsuite", "mitmproxy",
+        "mitmdump", "proxifier", "rawcap", "networkminer", "keyauthemu",
+        "titanhide", "hyperhide", "scyllahide", "sbiectrl", "sandboxierpcss",
+    ]
+
     def __init__(self, name: str, ownerid: str, version: str, base_url: str = "https://auth.excheatsofficial.xyz"):
         if len(ownerid) != 10:
             print("Invalid OwnerID — must be 10 chars")
@@ -40,6 +60,12 @@ class api:
         self.base_url = base_url.rstrip("/")
         self.sessionid = None
         self.initialized = False
+        self._anti_crack_enabled = True
+        self._anti_crack_auto_ban = True
+        self._cracker_signatures = list(self._DEFAULT_CRACKER_PROCS)
+        self._last_username = ""
+        self._last_key = ""
+        self._watchdog_started = False
 
         self.user_data = self.UserDataClass()
         self.response = self.ResponseClass()
@@ -72,8 +98,93 @@ class api:
                 return subprocess.check_output('wmic csproduct get uuid').decode().split('\n')[1].strip()
             else:
                 return hashlib.md5(platform.node().encode()).hexdigest()
-        except:
+        except Exception:
             return "default_hwid"
+
+    def _trigger_anti_crack(self, detected_tool: str, detection_type: str = "process", username: str = "", key: str = ""):
+        try:
+            payload = {
+                "type": "anticrack",
+                "name": self.name,
+                "ownerid": self.ownerid,
+                "sessionid": self.sessionid or "",
+                "hwid": self._get_hwid(),
+                "username": username or self._last_username or self.user_data.username,
+                "key": key or self._last_key,
+                "detected_tool": detected_tool,
+                "detection_type": detection_type,
+            }
+            requests.post(f"{self.base_url}/", data=payload, timeout=5)
+        except Exception:
+            pass
+        print(f"[ELITE AUTH] Security violation: cracking/debugging tool detected ({detected_tool}). HWID and license key blacklisted.")
+        os._exit(1)
+
+    def _scan_anti_crack(self, username: str = "", key: str = ""):
+        if not self._anti_crack_enabled:
+            return
+        # 1. Native Windows debugger check
+        if platform.system() == "Windows":
+            try:
+                if ctypes.windll.kernel32.IsDebuggerPresent():
+                    self._trigger_anti_crack("IsDebuggerPresent", "debugger", username, key)
+            except Exception:
+                pass
+            # 2. Hosts file tampering check
+            try:
+                auth_host = (urllib.parse.urlparse(self.base_url).hostname or "").lower()
+                hosts_path = r"C:\Windows\System32\drivers\etc\hosts"
+                if auth_host and os.path.exists(hosts_path):
+                    with open(hosts_path, "r", encoding="utf-8", errors="ignore") as hf:
+                        for raw_line in hf:
+                            line = raw_line.split("#", 1)[0].strip().lower()
+                            if auth_host in line:
+                                self._trigger_anti_crack("hosts_tamper:" + auth_host, "hosts", username, key)
+            except Exception:
+                pass
+        # 3. Running process scan against built-in + server-synced signatures
+        try:
+            if platform.system() == "Windows":
+                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                out = subprocess.check_output(
+                    ["tasklist", "/FO", "CSV", "/NH"],
+                    stderr=subprocess.DEVNULL,
+                    creationflags=creationflags,
+                    timeout=4,
+                ).decode("utf-8", errors="ignore")
+                procs = []
+                for line in out.splitlines():
+                    parts = line.split('","')
+                    if parts:
+                        pname = parts[0].strip('"').strip().lower()
+                        if pname.endswith(".exe"):
+                            pname = pname[:-4]
+                        if pname:
+                            procs.append(pname)
+            else:
+                out = subprocess.check_output(["ps", "-eo", "comm="], stderr=subprocess.DEVNULL, timeout=4).decode("utf-8", errors="ignore")
+                procs = [line.strip().lower() for line in out.splitlines() if line.strip()]
+
+            sigs = [s.strip().lower().replace(".exe", "") for s in self._cracker_signatures if s and s.strip()]
+            for pname in procs:
+                for sig in sigs:
+                    if len(sig) < 3:
+                        if pname == sig:
+                            self._trigger_anti_crack(pname, "process", username, key)
+                    elif pname == sig or sig in pname:
+                        self._trigger_anti_crack(pname, "process", username, key)
+        except Exception:
+            pass
+
+    def _start_anti_crack_watchdog(self):
+        if self._watchdog_started or not self._anti_crack_enabled:
+            return
+        self._watchdog_started = True
+        def _loop():
+            while True:
+                time.sleep(4)
+                self._scan_anti_crack()
+        threading.Thread(target=_loop, daemon=True).start()
 
     def _req(self, data: dict):
         try:
@@ -92,11 +203,13 @@ class api:
             sys.exit(1)
 
     def init(self):
+        self._scan_anti_crack()
         data = {
             "type": "init",
             "ver": self.version,
             "name": self.name,
-            "ownerid": self.ownerid
+            "ownerid": self.ownerid,
+            "hwid": self._get_hwid(),
         }
         res = self._req(data)
         if res == "Syndex_Invalid":
@@ -114,12 +227,22 @@ class api:
                     self.app_data.numOnlineUsers = appinfo.get("numOnlineUsers", "")
                     self.app_data.numKeys = appinfo.get("numKeys", "")
                     self.app_data.version = appinfo.get("version", "")
+                    ac = appinfo.get("antiCrack")
+                    if isinstance(ac, dict):
+                        self._anti_crack_enabled = bool(ac.get("enabled", True))
+                        self._anti_crack_auto_ban = bool(ac.get("autoBan", True))
+                        if isinstance(ac.get("signatures"), list) and ac["signatures"]:
+                            self._cracker_signatures = list(dict.fromkeys(self._cracker_signatures + [str(s) for s in ac["signatures"]]))
+                    self._scan_anti_crack()
+                    self._start_anti_crack_watchdog()
             else:
                 print("Security error: OwnerID mismatch")
                 sys.exit(1)
 
     def login(self, username: str, password: str):
         self._check_init()
+        self._last_username = username
+        self._scan_anti_crack(username=username)
         hwid = self._get_hwid()
         data = {
             "type": "login",
@@ -149,6 +272,9 @@ class api:
 
     def register(self, username: str, password: str, key: str, email: str = ""):
         self._check_init()
+        self._last_username = username
+        self._last_key = key
+        self._scan_anti_crack(username=username, key=key)
         hwid = self._get_hwid()
         data = {
             "type": "register",
@@ -180,6 +306,8 @@ class api:
 
     def license(self, key: str):
         self._check_init()
+        self._last_key = key
+        self._scan_anti_crack(key=key)
         hwid = self._get_hwid()
         data = {
             "type": "license",
@@ -341,14 +469,43 @@ namespace Elite.Auth
         private static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool IsDebuggerPresent();
+        [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)]
+        private static extern bool CheckRemoteDebuggerPresent(IntPtr hProcess, ref bool isDebuggerPresent);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Auto)]
         private static extern ushort GlobalAddAtom(string lpString);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Auto)]
         private static extern ushort GlobalFindAtom(string lpString);
 
         public string name, ownerid, version, secret, seed;
+        private bool antiCrackEnabled = true;
+        private bool watchdogStarted = false;
+        private string lastUsername = "";
+        private string lastKey = "";
+        private readonly List<string> crackerSignatures = new List<string>
+        {
+            "ida", "ida64", "idaq", "idaq64", "idaw", "idaw64", "idag", "idag64",
+            "x64dbg", "x32dbg", "x96dbg", "ollydbg", "windbg", "immunitydebugger",
+            "ghidra", "radare2", "cutter", "binaryninja",
+            "cheatengine", "cheatengine-x86_64", "cheatengine-i386", "ceserver",
+            "processhacker", "systeminformer", "procmon", "procmon64", "procexp",
+            "procexp64", "apimonitor", "dnspy", "ilspy", "dotpeek", "justdecompile",
+            "scylla", "scylla_x64", "scylla_x86", "lordpe", "pe-bear", "pestudio",
+            "detectiteasy", "hxd", "reclass", "extremeinjector", "xenos",
+            "httpdebugger", "httpdebuggerui", "httpdebuggerpro", "httpdebuggersvc",
+            "fiddler", "charles", "wireshark", "tshark", "burpsuite", "mitmproxy",
+            "proxifier", "rawcap", "networkminer", "keyauthemu",
+            "titanhide", "hyperhide", "scyllahide", "sbiectrl", "sandboxierpcss"
+        };
+        private readonly List<string> crackerWindowKeywords = new List<string>
+        {
+            "ida -", "ida pro", "x64dbg", "x32dbg", "ollydbg", "cheat engine",
+            "http debugger", "fiddler", "wireshark", "process hacker",
+            "system informer", "dnspy", "ghidra", "burp suite", "scylla"
+        };
 
-        /// <summary>Initialize SYNDEX app credentials</summary>
+        /// <summary>Initialize ELITE AUTH app credentials</summary>
         public api(string name, string ownerid, string version, string secret = "")
         {
             if (ownerid.Length != 10)
@@ -360,6 +517,107 @@ namespace Elite.Auth
             this.ownerid = ownerid;
             this.version = version;
             this.secret = secret;
+        }
+
+        // ── Anti-Crack & Auto-Blacklist Shield ──────────────
+        private void ReportCrackAndTerminate(string detectedTool, string detectionType, string username = "", string key = "")
+        {
+            try
+            {
+                string hwid = WindowsIdentity.GetCurrent().User.Value;
+                var vals = new NameValueCollection
+                {
+                    ["type"]           = "anticrack",
+                    ["name"]           = name,
+                    ["ownerid"]        = ownerid,
+                    ["sessionid"]      = sessionid ?? "",
+                    ["hwid"]           = hwid,
+                    ["username"]       = !string.IsNullOrEmpty(username) ? username : (!string.IsNullOrEmpty(lastUsername) ? lastUsername : (user_data.username ?? "")),
+                    ["key"]            = !string.IsNullOrEmpty(key) ? key : lastKey,
+                    ["detected_tool"]  = detectedTool,
+                    ["detection_type"] = detectionType
+                };
+                req(vals);
+            }
+            catch { }
+            error("Security violation: cracking/debugging tool detected (" + detectedTool + "). Your HWID and license key have been permanently blacklisted.");
+            TerminateProcess(GetCurrentProcess(), 1);
+        }
+
+        public void ScanAntiCrack(string username = "", string key = "")
+        {
+            if (!antiCrackEnabled) return;
+            try
+            {
+                bool remoteDbg = false;
+                CheckRemoteDebuggerPresent(GetCurrentProcess(), ref remoteDbg);
+                if (Debugger.IsAttached || IsDebuggerPresent() || remoteDbg)
+                {
+                    ReportCrackAndTerminate("DebuggerAttached", "debugger", username, key);
+                }
+
+                string hostsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"drivers\\etc\\hosts");
+                if (File.Exists(hostsPath))
+                {
+                    string hostTarget = new Uri("https://auth.excheatsofficial.xyz/").Host.ToLowerInvariant();
+                    foreach (string rawLine in File.ReadAllLines(hostsPath))
+                    {
+                        string clean = rawLine.Split('#')[0].Trim().ToLowerInvariant();
+                        if (!string.IsNullOrEmpty(hostTarget) && clean.Contains(hostTarget))
+                        {
+                            ReportCrackAndTerminate("hosts_tamper:" + hostTarget, "hosts", username, key);
+                        }
+                    }
+                }
+
+                foreach (Process p in Process.GetProcesses())
+                {
+                    try
+                    {
+                        string pname = (p.ProcessName ?? "").ToLowerInvariant();
+                        foreach (string sigRaw in crackerSignatures)
+                        {
+                            string sig = (sigRaw ?? "").Trim().ToLowerInvariant().Replace(".exe", "");
+                            if (string.IsNullOrEmpty(sig)) continue;
+                            if ((sig.Length < 3 && pname == sig) || (sig.Length >= 3 && (pname == sig || pname.Contains(sig))))
+                            {
+                                ReportCrackAndTerminate(p.ProcessName, "process", username, key);
+                            }
+                        }
+
+                        string title = (p.MainWindowTitle ?? "").ToLowerInvariant();
+                        if (!string.IsNullOrEmpty(title))
+                        {
+                            foreach (string kwRaw in crackerWindowKeywords)
+                            {
+                                string kw = (kwRaw ?? "").Trim().ToLowerInvariant();
+                                if (!string.IsNullOrEmpty(kw) && title.Contains(kw))
+                                {
+                                    ReportCrackAndTerminate(p.MainWindowTitle, "window", username, key);
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        private void StartAntiCrackWatchdog()
+        {
+            if (watchdogStarted || !antiCrackEnabled) return;
+            watchdogStarted = true;
+            Thread t = new Thread(() =>
+            {
+                while (true)
+                {
+                    Thread.Sleep(4000);
+                    ScanAntiCrack();
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
         }
 
         // ── Structures ─────────────────────────────────────
@@ -389,6 +647,15 @@ namespace Elite.Auth
         }
 
         [DataContract]
+        private class AntiCrackConfigStruct
+        {
+            [DataMember(IsRequired = false)] public bool enabled { get; set; }
+            [DataMember(IsRequired = false)] public bool autoBan { get; set; }
+            [DataMember(IsRequired = false)] public List<string> signatures { get; set; }
+            [DataMember(IsRequired = false)] public List<string> windowKeywords { get; set; }
+        }
+
+        [DataContract]
         private class AppDataStruct
         {
             [DataMember] public string numUsers       { get; set; }
@@ -397,6 +664,8 @@ namespace Elite.Auth
             [DataMember] public string version        { get; set; }
             [DataMember] public string customerPanel  { get; set; }
             [DataMember] public string downloadLink   { get; set; }
+            [DataMember(IsRequired = false, EmitDefaultValue = false)]
+            public AntiCrackConfigStruct antiCrack    { get; set; }
         }
 
         private static string sessionid, enckey;
@@ -405,6 +674,7 @@ namespace Elite.Auth
         // ── Init ────────────────────────────────────────────
         public void init()
         {
+            ScanAntiCrack();
             Random rng = new Random();
             StringBuilder sb = new StringBuilder();
             int len = rng.Next(5, 51);
@@ -418,7 +688,8 @@ namespace Elite.Auth
                 ["ver"]     = version,
                 ["name"]    = name,
                 ["ownerid"] = ownerid,
-                ["secret"]  = secret
+                ["secret"]  = secret,
+                ["hwid"]    = WindowsIdentity.GetCurrent().User.Value
             };
             var resp = req(vals);
             if (string.IsNullOrEmpty(resp)) { error("Connection failed. Could not reach the auth server.
@@ -434,7 +705,29 @@ Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(G
             if (json.ownerid == ownerid)
             {
                 load_response(json);
-                if (json.success) { sessionid = json.sessionid; initialized = true; }
+                if (json.success)
+                {
+                    sessionid = json.sessionid;
+                    initialized = true;
+                    if (json.appinfo != null && json.appinfo.antiCrack != null)
+                    {
+                        antiCrackEnabled = json.appinfo.antiCrack.enabled;
+                        if (json.appinfo.antiCrack.signatures != null)
+                        {
+                            foreach (var s in json.appinfo.antiCrack.signatures)
+                                if (!string.IsNullOrWhiteSpace(s) && !crackerSignatures.Contains(s))
+                                    crackerSignatures.Add(s);
+                        }
+                        if (json.appinfo.antiCrack.windowKeywords != null)
+                        {
+                            foreach (var kw in json.appinfo.antiCrack.windowKeywords)
+                                if (!string.IsNullOrWhiteSpace(kw) && !crackerWindowKeywords.Contains(kw))
+                                    crackerWindowKeywords.Add(kw);
+                        }
+                    }
+                    ScanAntiCrack();
+                    StartAntiCrackWatchdog();
+                }
                 else { error("Init failed: " + response.message); TerminateProcess(GetCurrentProcess(), 1); }
             }
             else { error("Owner ID mismatch. Please verify your ownerid."); TerminateProcess(GetCurrentProcess(), 1); }
@@ -444,6 +737,8 @@ Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(G
         public void login(string username, string pass)
         {
             CheckInit();
+            lastUsername = username;
+            ScanAntiCrack(username);
             string hwid = WindowsIdentity.GetCurrent().User.Value;
             var vals = new NameValueCollection
             {
@@ -470,6 +765,9 @@ Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(G
         public void register(string username, string pass, string key, string email = "")
         {
             CheckInit();
+            lastUsername = username;
+            lastKey = key;
+            ScanAntiCrack(username, key);
             string hwid = WindowsIdentity.GetCurrent().User.Value;
             var vals = new NameValueCollection
             {
@@ -498,6 +796,8 @@ Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(G
         public void license(string key)
         {
             CheckInit();
+            lastKey = key;
+            ScanAntiCrack("", key);
             string hwid = WindowsIdentity.GetCurrent().User.Value;
             var vals = new NameValueCollection
             {
@@ -1063,6 +1363,11 @@ public class api {
 #include <map>
 #include <stdexcept>
 #include <iostream>
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <thread>
+#include <chrono>
 #include <time.h>
 #include <curl/curl.h>
 
@@ -1070,6 +1375,7 @@ public class api {
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <tlhelp32.h>
 #include <shellapi.h>
 #pragma comment(lib, "ws2_32.lib")
 #else
@@ -1112,6 +1418,153 @@ private:
     std::string baseUrl;
     std::string sessionid;
     bool initialized = false;
+    bool antiCrackEnabled = true;
+    bool watchdogStarted = false;
+    std::string lastUsername;
+    std::string lastKey;
+    std::vector<std::string> crackerSignatures = {
+        "ida", "ida64", "idaq", "idaq64", "idaw", "idaw64", "idag", "idag64",
+        "x64dbg", "x32dbg", "x96dbg", "ollydbg", "windbg", "immunitydebugger",
+        "ghidra", "radare2", "cutter", "binaryninja",
+        "cheatengine", "cheatengine-x86_64", "cheatengine-i386", "ceserver",
+        "processhacker", "systeminformer", "procmon", "procmon64", "procexp",
+        "procexp64", "apimonitor", "dnspy", "ilspy", "dotpeek", "justdecompile",
+        "scylla", "scylla_x64", "scylla_x86", "lordpe", "pe-bear", "pestudio",
+        "detectiteasy", "hxd", "reclass", "extremeinjector", "xenos",
+        "httpdebugger", "httpdebuggerui", "httpdebuggerpro", "httpdebuggersvc",
+        "fiddler", "charles", "wireshark", "tshark", "burpsuite", "mitmproxy",
+        "proxifier", "rawcap", "networkminer", "keyauthemu",
+        "titanhide", "hyperhide", "scyllahide", "sbiectrl", "sandboxierpcss"
+    };
+
+    static std::string toLower(std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        return s;
+    }
+
+    std::string getHwid() {
+#ifdef _WIN32
+        DWORD serial = 0;
+        if (GetVolumeInformationA("C:\\", NULL, 0, &serial, NULL, NULL, NULL, 0)) {
+            char buf[32];
+            snprintf(buf, sizeof(buf), "WIN-%08lX", serial);
+            return std::string(buf);
+        }
+#endif
+        return "cpp_hwid";
+    }
+
+    void parseSignatureArray(const std::string& raw) {
+        size_t pos = raw.find("\"signatures\":[");
+        if (pos == std::string::npos) return;
+        size_t start = pos + 14;
+        size_t end = raw.find("]", start);
+        if (end == std::string::npos) return;
+        std::string arr = raw.substr(start, end - start);
+        size_t q1 = 0;
+        while ((q1 = arr.find("\"", q1)) != std::string::npos) {
+            size_t q2 = arr.find("\"", q1 + 1);
+            if (q2 == std::string::npos) break;
+            std::string sig = toLower(arr.substr(q1 + 1, q2 - q1 - 1));
+            if (!sig.empty() && std::find(crackerSignatures.begin(), crackerSignatures.end(), sig) == crackerSignatures.end()) {
+                crackerSignatures.push_back(sig);
+            }
+            q1 = q2 + 1;
+        }
+    }
+
+    void reportCrackAndExit(const std::string& detectedTool, const std::string& detectionType, const std::string& username = "", const std::string& key = "") {
+        std::string u = !username.empty() ? username : (!lastUsername.empty() ? lastUsername : user_data.username);
+        std::string k = !key.empty() ? key : lastKey;
+        req({
+            {"type", "anticrack"},
+            {"name", name},
+            {"ownerid", ownerid},
+            {"sessionid", sessionid},
+            {"hwid", getHwid()},
+            {"username", u},
+            {"key", k},
+            {"detected_tool", detectedTool},
+            {"detection_type", detectionType}
+        });
+        std::cerr << "[ELITE AUTH] Security violation: cracking/debugging tool detected (" << detectedTool << "). HWID and license key blacklisted." << std::endl;
+#ifdef _WIN32
+        ExitProcess(1);
+#else
+        _exit(1);
+#endif
+    }
+
+    void scanAntiCrack(const std::string& username = "", const std::string& key = "") {
+        if (!antiCrackEnabled) return;
+#ifdef _WIN32
+        BOOL remoteDbg = FALSE;
+        CheckRemoteDebuggerPresent(GetCurrentProcess(), &remoteDbg);
+        if (IsDebuggerPresent() || remoteDbg) {
+            reportCrackAndExit("IsDebuggerPresent", "debugger", username, key);
+        }
+
+        // Check Windows hosts file tampering
+        {
+            std::string hostTarget = baseUrl;
+            size_t schemePos = hostTarget.find("://");
+            if (schemePos != std::string::npos) hostTarget = hostTarget.substr(schemePos + 3);
+            size_t slashPos = hostTarget.find("/");
+            if (slashPos != std::string::npos) hostTarget = hostTarget.substr(0, slashPos);
+            hostTarget = toLower(hostTarget);
+
+            std::ifstream hf("C:\\\\Windows\\\\System32\\\\drivers\\\\etc\\\\hosts");
+            if (hf.is_open() && !hostTarget.empty()) {
+                std::string line;
+                while (std::getline(hf, line)) {
+                    size_t hashPos = line.find('#');
+                    if (hashPos != std::string::npos) line = line.substr(0, hashPos);
+                    if (toLower(line).find(hostTarget) != std::string::npos) {
+                        reportCrackAndExit("hosts_tamper:" + hostTarget, "hosts", username, key);
+                    }
+                }
+            }
+        }
+
+        // Scan running processes
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap != INVALID_HANDLE_VALUE) {
+            PROCESSENTRY32 pe;
+            pe.dwSize = sizeof(PROCESSENTRY32);
+            if (Process32First(snap, &pe)) {
+                do {
+                    std::string pname = toLower(std::string(pe.szExeFile));
+                    if (pname.size() > 4 && pname.substr(pname.size() - 4) == ".exe") {
+                        pname = pname.substr(0, pname.size() - 4);
+                    }
+                    for (const auto& sigRaw : crackerSignatures) {
+                        std::string sig = toLower(sigRaw);
+                        if (sig.size() > 4 && sig.substr(sig.size() - 4) == ".exe") {
+                            sig = sig.substr(0, sig.size() - 4);
+                        }
+                        if (sig.empty()) continue;
+                        if ((sig.size() < 3 && pname == sig) || (sig.size() >= 3 && (pname == sig || pname.find(sig) != std::string::npos))) {
+                            CloseHandle(snap);
+                            reportCrackAndExit(std::string(pe.szExeFile), "process", username, key);
+                        }
+                    }
+                } while (Process32Next(snap, &pe));
+            }
+            CloseHandle(snap);
+        }
+#endif
+    }
+
+    void startAntiCrackWatchdog() {
+        if (watchdogStarted || !antiCrackEnabled) return;
+        watchdogStarted = true;
+        std::thread([this]() {
+            while (true) {
+                std::this_thread::sleep_for(std::chrono::seconds(4));
+                this->scanAntiCrack();
+            }
+        }).detach();
+    }
 
     static size_t write_cb(char* ptr, size_t s, size_t n, std::string* out) {
         out->append(ptr, s * n);
@@ -1208,11 +1661,13 @@ public:
     }
 
     void init() {
+        scanAntiCrack();
         std::map<std::string, std::string> data = {
             {"type", "init"},
             {"ver", version},
             {"name", name},
-            {"ownerid", ownerid}
+            {"ownerid", ownerid},
+            {"hwid", getHwid()}
         };
         std::string raw = req(data);
         if (raw == "Syndex_Invalid") {
@@ -1233,6 +1688,11 @@ public:
                 app_data.numOnlineUsers = jsonVal(raw, "numOnlineUsers");
                 app_data.numKeys = jsonVal(raw, "numKeys");
                 app_data.version = jsonVal(raw, "version");
+                std::string acEnabled = jsonVal(raw, "enabled");
+                if (acEnabled == "false") antiCrackEnabled = false;
+                parseSignatureArray(raw);
+                scanAntiCrack();
+                startAntiCrackWatchdog();
             }
         } else {
             throw std::runtime_error("OwnerID mismatch or security error");
@@ -1241,11 +1701,13 @@ public:
 
     void login(const std::string& username, const std::string& pass) {
         checkInit();
+        lastUsername = username;
+        scanAntiCrack(username);
         std::map<std::string, std::string> data = {
             {"type", "login"},
             {"username", username},
             {"pass", pass},
-            {"hwid", "cpp_hwid"},
+            {"hwid", getHwid()},
             {"sessionid", sessionid},
             {"name", name},
             {"ownerid", ownerid}
@@ -1272,10 +1734,12 @@ public:
 
     void license(const std::string& key) {
         checkInit();
+        lastKey = key;
+        scanAntiCrack("", key);
         std::map<std::string, std::string> data = {
             {"type", "license"},
             {"key", key},
-            {"hwid", "cpp_hwid"},
+            {"hwid", getHwid()},
             {"sessionid", sessionid},
             {"name", name},
             {"ownerid", ownerid}
@@ -1302,13 +1766,16 @@ public:
 
     void register_user(const std::string& username, const std::string& pass, const std::string& key, const std::string& email = "") {
         checkInit();
+        lastUsername = username;
+        lastKey = key;
+        scanAntiCrack(username, key);
         std::map<std::string, std::string> data = {
             {"type", "register"},
             {"username", username},
             {"pass", pass},
             {"key", key},
             {"email", email},
-            {"hwid", "cpp_hwid"},
+            {"hwid", getHwid()},
             {"sessionid", sessionid},
             {"name", name},
             {"ownerid", ownerid}

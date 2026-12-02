@@ -230,6 +230,7 @@ const AP_PAGES = {
   'telegram-bot':   { title: 'Telegram Bot Manager', bc: 'Telegram Bot' },
   variables:        { title: 'Variables Management', bc: 'Variables' },
   'security-rules': { title: 'Blacklists & Whitelists', bc: 'Security Rules' },
+  'anti-crack':     { title: 'Anti-Crack & Auto-Blacklist Shield', bc: 'Anti-Crack Shield' },
   credentials:      { title: 'Create User',     bc: 'Create User' },
   keys:             { title: 'Licenses',        bc: 'Licenses' },
   webhooks:         { title: 'Webhooks',        bc: 'Webhooks' },
@@ -294,6 +295,7 @@ async function apRenderPage(page) {
       case 'telegram-bot':   await apTelegramBotPage(); break;
       case 'variables':      await apVariablesPage(); break;
       case 'security-rules': await apSecurityRulesPage(); break;
+      case 'anti-crack':     await apAntiCrackPage(); break;
       case 'ap-integration': apIntegration(); break;
       case 'create-account':
       case 'platform-users': await apPlatformUsers(); break;
@@ -5612,7 +5614,7 @@ async function apBootstrap() {
         const hashMatch = hash.match(/^#\/([a-zA-Z0-9_-]+)/);
         const pageFromUrl = (pathMatch && pathMatch[1] !== 'app') ? pathMatch[1] : (hashMatch ? hashMatch[1] : null);
         const savedPage = pageFromUrl || (sessionStorage.getItem('ap-current-page') || 'applications');
-        const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'plans', 'tickets', 'ticket-history'];
+        const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'anti-crack', 'plans', 'tickets', 'ticket-history'];
         const targetPage = validPages.includes(savedPage) ? savedPage : 'applications';
 
         const navItem = document.querySelector(`.ap-nav-item[data-page="${targetPage}"]`);
@@ -5644,7 +5646,7 @@ function apHandleRouteNavigation() {
     const pathMatch = path.match(/\/dashboard\/([a-zA-Z0-9_-]+)/);
     const hashMatch = hash.match(/^#\/([a-zA-Z0-9_-]+)/);
     const targetPage = (pathMatch && pathMatch[1] !== 'app') ? pathMatch[1] : (hashMatch ? hashMatch[1] : 'applications');
-    const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'plans', 'tickets', 'ticket-history'];
+    const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'anti-crack', 'plans', 'tickets', 'ticket-history'];
     const resolvedPage = validPages.includes(targetPage) ? targetPage : 'applications';
     if (apActiveApp) {
       document.getElementById('ap-sb-app-workspace')?.style.setProperty('display', 'none');

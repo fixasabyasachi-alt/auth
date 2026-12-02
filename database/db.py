@@ -158,6 +158,9 @@ def init_db() -> None:
         _ensure_column(conn, "webhooks", "application_id", "INTEGER DEFAULT 0")
         _ensure_column(conn, "applications", "download_link", "TEXT DEFAULT ''")
         _ensure_column(conn, "applications", "paused", "INTEGER DEFAULT 0")
+        _ensure_column(conn, "applications", "anti_crack_enabled", "INTEGER DEFAULT 1")
+        _ensure_column(conn, "applications", "anti_crack_auto_ban", "INTEGER DEFAULT 1")
+        _ensure_column(conn, "applications", "anti_crack_custom_tools", "TEXT DEFAULT ''")
 
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS app_team_members (
@@ -280,6 +283,20 @@ def init_db() -> None:
                 notify_ban INTEGER DEFAULT 1,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
+                FOREIGN KEY(owner_user_id) REFERENCES platform_users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS anti_crack_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_user_id INTEGER NOT NULL,
+                application_id INTEGER NOT NULL DEFAULT 0,
+                username TEXT DEFAULT '',
+                license_key TEXT DEFAULT '',
+                hwid TEXT DEFAULT '',
+                ip TEXT DEFAULT '',
+                detected_tool TEXT NOT NULL,
+                detection_type TEXT NOT NULL DEFAULT 'process',
+                action_taken TEXT NOT NULL DEFAULT 'BLACKLISTED',
+                created_at TEXT NOT NULL,
                 FOREIGN KEY(owner_user_id) REFERENCES platform_users(id) ON DELETE CASCADE
             );
         """)
@@ -1994,6 +2011,132 @@ def save_telegram_bot_config(owner_user_id: int, *, bot_token: str, chat_id: str
             )
     notify_db_write()
     return get_telegram_bot_config(owner_user_id)
+
+
+# ── Anti-Crack Shield Logs, Key Revocation & Auto-Ban Helpers ────────────────
+
+def update_app_anti_crack(app_id: int, *, enabled: int = 1, auto_ban: int = 1, custom_tools: str = "") -> bool:
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE applications SET anti_crack_enabled=?, anti_crack_auto_ban=?, anti_crack_custom_tools=? WHERE id=?",
+            (int(enabled), int(auto_ban), (custom_tools or "").strip(), int(app_id)),
+        )
+        ok = cur.rowcount > 0
+    if ok:
+        notify_db_write()
+    return ok
+
+
+def ban_credentials_by_target(application_id: int, *, username: str = "", hwid: str = "", reason: str = "Anti-Crack Auto-Ban") -> int:
+    changed = 0
+    with get_conn() as conn:
+        if username:
+            cur = conn.execute(
+                "UPDATE auth_credentials SET active=0, banned=? WHERE application_id=? AND lower(username)=lower(?)",
+                (reason, int(application_id), username.strip()),
+            )
+            changed += int(cur.rowcount or 0)
+        if hwid and hwid.lower() not in ("none", "unknown", "default_hwid"):
+            cur = conn.execute(
+                "UPDATE auth_credentials SET active=0, banned=? WHERE application_id=? AND lower(hwid)=lower(?)",
+                (reason, int(application_id), hwid.strip()),
+            )
+            changed += int(cur.rowcount or 0)
+    if changed:
+        notify_db_write()
+    return changed
+
+
+def revoke_license_keys_by_target(owner_user_id: int, application_id: int, *, key_value: str = "", username: str = "", reason: str = "Anti-Crack Auto-Ban") -> int:
+    changed = 0
+    with get_conn() as conn:
+        if key_value:
+            cur = conn.execute(
+                "UPDATE license_keys SET used=1, assigned_to=?, notes=? WHERE owner_user_id=? AND key_value=?",
+                (f"BLACKLISTED:{username or 'CRACKER'}", reason, int(owner_user_id), key_value.strip()),
+            )
+            changed += int(cur.rowcount or 0)
+        if username:
+            cur = conn.execute(
+                "UPDATE license_keys SET used=1, assigned_to=?, notes=? WHERE owner_user_id=? AND lower(assigned_to)=lower(?)",
+                (f"BLACKLISTED:{username.strip()}", reason, int(owner_user_id), username.strip()),
+            )
+            changed += int(cur.rowcount or 0)
+    if changed:
+        notify_db_write()
+    return changed
+
+
+def log_anti_crack_event(
+    *,
+    owner_user_id: int,
+    application_id: int,
+    username: str = "",
+    license_key: str = "",
+    hwid: str = "",
+    ip: str = "",
+    detected_tool: str = "",
+    detection_type: str = "process",
+    action_taken: str = "BLACKLISTED",
+) -> dict:
+    now = ts_display()
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO anti_crack_logs(
+                   owner_user_id, application_id, username, license_key, hwid, ip,
+                   detected_tool, detection_type, action_taken, created_at
+               ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (
+                int(owner_user_id), int(application_id or 0),
+                (username or "").strip(), (license_key or "").strip(),
+                (hwid or "").strip(), (ip or "").strip(),
+                (detected_tool or "Unknown").strip(), (detection_type or "process").strip(),
+                (action_taken or "BLACKLISTED").strip(), now,
+            ),
+        )
+        lid = int(cur.lastrowid)
+        row = conn.execute("SELECT * FROM anti_crack_logs WHERE id=?", (lid,)).fetchone()
+    notify_db_write()
+    return dict(row)
+
+
+def list_anti_crack_logs(owner_user_id: int, role: str, application_id: Optional[int] = None, limit: int = 100) -> list[dict]:
+    with get_conn() as conn:
+        if role == "superadmin":
+            if application_id:
+                rows = conn.execute(
+                    "SELECT l.*, COALESCE(a.name,'App') AS app_name FROM anti_crack_logs l LEFT JOIN applications a ON a.id=l.application_id WHERE l.application_id=? ORDER BY l.id DESC LIMIT ?",
+                    (int(application_id), int(limit)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT l.*, COALESCE(a.name,'App') AS app_name FROM anti_crack_logs l LEFT JOIN applications a ON a.id=l.application_id ORDER BY l.id DESC LIMIT ?",
+                    (int(limit),),
+                ).fetchall()
+        else:
+            if application_id:
+                rows = conn.execute(
+                    "SELECT l.*, COALESCE(a.name,'App') AS app_name FROM anti_crack_logs l LEFT JOIN applications a ON a.id=l.application_id WHERE l.owner_user_id=? AND l.application_id=? ORDER BY l.id DESC LIMIT ?",
+                    (int(owner_user_id), int(application_id), int(limit)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT l.*, COALESCE(a.name,'App') AS app_name FROM anti_crack_logs l LEFT JOIN applications a ON a.id=l.application_id WHERE l.owner_user_id=? ORDER BY l.id DESC LIMIT ?",
+                    (int(owner_user_id), int(limit)),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def clear_anti_crack_logs(owner_user_id: int, role: str) -> int:
+    with get_conn() as conn:
+        if role == "superadmin":
+            cur = conn.execute("DELETE FROM anti_crack_logs")
+        else:
+            cur = conn.execute("DELETE FROM anti_crack_logs WHERE owner_user_id=?", (int(owner_user_id),))
+        removed = int(cur.rowcount or 0)
+    if removed:
+        notify_db_write()
+    return removed
 
 
 def activate_user_plan(

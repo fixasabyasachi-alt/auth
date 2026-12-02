@@ -352,16 +352,35 @@ def create_app():
             return resp(False, message="Application paused: owner subscription has expired. Please renew plan.")
         if int(app_row.get("paused") or 0):
             return resp(False, message="Application is currently paused.")
-        if owner_sub.get("blacklists_active"):
-            allowed_rule, block_reason = db.check_access_rules(
-                int(app_row["owner_user_id"]),
-                int(app_row["id"]),
-                ip=client_ip,
+
+        # Handle Anti-Crack / Cracker Tool Detection Report -> Instant Auto-Blacklist + Key Revoke
+        detected_tool = (data.get("detected_tool") or data.get("threat") or data.get("tool") or "").strip()
+        if typ in ("anticrack", "report_crack", "ban") or detected_tool:
+            from services import anti_crack
+            res_ac = anti_crack.handle_crack_detection(
+                app_row=app_row,
+                detected_tool=detected_tool or (data.get("reason") or "Debugger / Cracker Tool"),
+                detection_type=(data.get("detection_type") or "process").strip(),
+                username=(data.get("username") or data.get("user") or "").strip(),
+                license_key=(data.get("key") or data.get("license") or "").strip(),
                 hwid=(data.get("hwid") or "").strip(),
-                username=(data.get("username") or "").strip(),
+                ip=client_ip,
             )
-            if not allowed_rule:
-                return resp(False, message=block_reason)
+            return resp(
+                False,
+                message=f"Security violation: {res_ac['reason']}. HWID, IP, and License Key permanently blacklisted.",
+            )
+
+        # Always check IP/HWID/Username blacklists & whitelists (enforces both manual rules and Anti-Crack auto-bans)
+        allowed_rule, block_reason = db.check_access_rules(
+            int(app_row["owner_user_id"]),
+            int(app_row["id"]),
+            ip=client_ip,
+            hwid=(data.get("hwid") or "").strip(),
+            username=(data.get("username") or data.get("user") or "").strip(),
+        )
+        if not allowed_rule:
+            return resp(False, message=block_reason)
 
         # Verify application secret if set and provided
         app_secret = (app_row.get("secret") or "").strip()
@@ -385,6 +404,8 @@ def create_app():
                     (app_row["owner_user_id"],)
                 ).fetchone()["c"]
 
+            from services import anti_crack
+            ac_cfg = anti_crack.get_app_anti_crack_config(app_row)
             appinfo = {
                 "numUsers": str(num_users),
                 "numOnlineUsers": "0",
@@ -392,6 +413,12 @@ def create_app():
                 "version": app_row.get("version") or "1.0.0",
                 "customerPanel": "",
                 "downloadLink": "",
+                "antiCrack": {
+                    "enabled": ac_cfg["enabled"],
+                    "autoBan": ac_cfg["auto_ban"],
+                    "signatures": ac_cfg["signatures"],
+                    "windowKeywords": ac_cfg["window_keywords"],
+                },
             }
             session_token = f"sess_{secrets.token_hex(20)}"
             _KEYAUTH_SESSIONS[session_token] = {
@@ -492,6 +519,8 @@ def create_app():
             key = db.get_license_key_by_value(key_value, app_row["owner_user_id"])
             if not key:
                 return resp(False, message="Invalid license key")
+            if str(key.get("assigned_to") or "").startswith("BLACKLISTED:"):
+                return resp(False, message="License key permanently blacklisted due to cracking attempt")
             if int(key.get("used") or 0):
                 return resp(False, message="License key already used")
             if db.is_expired(key.get("expires_at")):
@@ -546,6 +575,8 @@ def create_app():
             key = db.get_license_key_by_value(key_value, app_row["owner_user_id"])
             if not key:
                 return resp(False, message="Invalid license key")
+            if str(key.get("assigned_to") or "").startswith("BLACKLISTED:"):
+                return resp(False, message="License key permanently blacklisted due to cracking attempt")
             if db.is_expired(key.get("expires_at")):
                 return resp(False, message="License key expired")
 

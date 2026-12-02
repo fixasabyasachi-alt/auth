@@ -1825,3 +1825,69 @@ def test_telegram_bot_api():
         return jsonify({"success": False, "message": j.get("description") or f"Telegram API error ({r.status_code})"}), 400
     except Exception as e:
         return jsonify({"success": False, "message": str(e)}), 502
+
+
+# ── Anti-Crack Shield Config & Threat Logs ───────────────────────────────────
+
+@platform_bp.route("/anti-crack", methods=["GET"])
+@api_login_required
+def get_anti_crack_overview():
+    from services import anti_crack
+    owner_id = _platform_user_id()
+    role = _platform_role()
+    apps = db.list_applications(owner_id, role)
+    app_configs = []
+    for a in apps:
+        cfg = anti_crack.get_app_anti_crack_config(a)
+        app_configs.append({
+            "id": a["id"],
+            "name": a["name"],
+            "app_id": a.get("app_id", ""),
+            "anti_crack_enabled": cfg["enabled"],
+            "anti_crack_auto_ban": cfg["auto_ban"],
+            "anti_crack_custom_tools": cfg["custom_tools"],
+            "total_signatures": len(cfg["signatures"]),
+        })
+    logs = db.list_anti_crack_logs(owner_id, role, limit=100)
+    return jsonify({
+        "success": True,
+        "apps": app_configs,
+        "categories": anti_crack.DEFAULT_SIGNATURE_CATEGORIES,
+        "total_default_signatures": len(anti_crack.DEFAULT_CRACKER_SIGNATURES),
+        "logs": logs,
+    })
+
+
+@platform_bp.route("/anti-crack/config", methods=["POST"])
+@api_login_required
+def save_anti_crack_config():
+    owner_id = _platform_user_id()
+    role = _platform_role()
+    body = request.json or {}
+    app_id = int(body.get("application_id") or 0)
+    if not app_id or not db.user_has_app_access(owner_id, role, app_id):
+        return jsonify({"success": False, "message": "Invalid application or access denied"}), 403
+    enabled = 1 if body.get("anti_crack_enabled", True) else 0
+    auto_ban = 1 if body.get("anti_crack_auto_ban", True) else 0
+    custom_tools = (body.get("anti_crack_custom_tools") or "").strip()
+    db.update_app_anti_crack(app_id, enabled=enabled, auto_ban=auto_ban, custom_tools=custom_tools)
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    return jsonify({"success": True, "message": "Anti-Crack Shield settings saved!"})
+
+
+@platform_bp.route("/anti-crack/logs/clear", methods=["POST"])
+@api_login_required
+def clear_anti_crack_logs_api():
+    owner_id = _platform_user_id()
+    role = _platform_role()
+    removed = db.clear_anti_crack_logs(owner_id, role)
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    return jsonify({"success": True, "removed": removed, "message": f"Cleared {removed} anti-crack log(s)."})
