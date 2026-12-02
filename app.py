@@ -56,10 +56,13 @@ def create_app():
     app.config["SESSION_COOKIE_NAME"] = "elite_session"
     app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
     app.config["SESSION_REFRESH_EACH_REQUEST"] = True
-    app.config["TEMPLATES_AUTO_RELOAD"] = True
-    app.jinja_env.auto_reload = True
+    app.config["TEMPLATES_AUTO_RELOAD"] = bool(os.environ.get("FLASK_DEBUG"))
+    app.jinja_env.auto_reload = bool(os.environ.get("FLASK_DEBUG"))
+    app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 604800
     app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
     app.config["MAX_CONTENT_LENGTH"] = 250 * 1024 * 1024
+
+    _static_gz_cache = {}
 
     # Register all modular routes
     register_blueprints(app)
@@ -67,32 +70,57 @@ def create_app():
     @app.after_request
     def add_headers(response):
         if request.path.startswith("/static/"):
-            response.headers["Cache-Control"] = "public, max-age=604800"
+            response.headers["Cache-Control"] = "public, max-age=604800, immutable"
         else:
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
             response.headers["Pragma"] = "no-cache"
             response.headers["Expires"] = "0"
-        # Fast gzip compression for text/JS/CSS/JSON responses (shrinks payload ~75-80%)
+        # Fast gzip compression for ALL text/JS/CSS/JSON responses INCLUDING /static/ assets (~80% smaller!)
         try:
             accept_enc = (request.headers.get("Accept-Encoding") or "").lower()
             mt = (response.mimetype or "").lower()
+            compressible = mt in (
+                "text/html", "text/css", "application/javascript", "text/javascript",
+                "application/json", "image/svg+xml",
+            )
             if (
                 "gzip" in accept_enc
                 and response.status_code == 200
-                and not response.direct_passthrough
                 and "Content-Encoding" not in response.headers
-                and mt in ("text/html", "text/css", "application/javascript", "text/javascript", "application/json", "image/svg+xml")
+                and compressible
             ):
-                raw = response.get_data()
-                if len(raw) >= 1024:
-                    gz = gzip.compress(raw, compresslevel=5)
-                    if len(gz) < len(raw):
+                if request.path.startswith("/static/"):
+                    cache_key = request.path + "|" + (response.headers.get("ETag") or response.headers.get("Last-Modified") or "")
+                    gz = _static_gz_cache.get(cache_key)
+                    if gz is None:
+                        response.direct_passthrough = False
+                        raw = response.get_data()
+                        if len(raw) >= 1024:
+                            cand = gzip.compress(raw, compresslevel=6)
+                            if len(cand) < len(raw):
+                                gz = cand
+                                if len(_static_gz_cache) > 120:
+                                    _static_gz_cache.clear()
+                                _static_gz_cache[cache_key] = gz
+                    if gz is not None:
+                        response.direct_passthrough = False
                         response.set_data(gz)
                         response.headers["Content-Encoding"] = "gzip"
                         response.headers["Content-Length"] = str(len(gz))
                         vary = response.headers.get("Vary", "")
                         if "Accept-Encoding" not in vary:
                             response.headers["Vary"] = (vary + ", Accept-Encoding").lstrip(", ")
+                elif not response.direct_passthrough:
+                    raw = response.get_data()
+                    if len(raw) >= 1024:
+                        gz = gzip.compress(raw, compresslevel=5)
+                        if len(gz) < len(raw):
+                            response.set_data(gz)
+                            response.headers["Content-Encoding"] = "gzip"
+                            response.headers["Content-Length"] = str(len(gz))
+                            vary = response.headers.get("Vary", "")
+                            if "Accept-Encoding" not in vary:
+                                response.headers["Vary"] = (vary + ", Accept-Encoding").lstrip(", ")
         except Exception:
             pass
         # Consume single-use verification pass token right after serving homepage so every fresh open re-verifies

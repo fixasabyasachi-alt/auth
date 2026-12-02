@@ -90,7 +90,7 @@ def _detect_browser(user_agent: str) -> str:
 
 def build_payload(event: str, *, app_name: str, username: str, hwid: str,
                   expiry: str = "", ip: str = "", user_agent: str = "",
-                  extra: Optional[str] = None) -> dict:
+                  extra: Optional[str] = None, app_counts: Optional[dict] = None) -> dict:
     title = EVENT_TITLES.get(event, f"A User {event.title()}")
     os_name = _detect_os(user_agent)
     browser = _detect_browser(user_agent)
@@ -106,6 +106,18 @@ def build_payload(event: str, *, app_name: str, username: str, hwid: str,
         {"name": "🛠 HWID", "value": f"`{hwid or 'none'}`", "inline": False},
         {"name": "💫 Expiry date", "value": expiry_text(expiry), "inline": False},
     ]
+    if isinstance(app_counts, dict):
+        tu = int(app_counts.get("total_users", 0))
+        au = int(app_counts.get("active_users", 0))
+        tk = int(app_counts.get("total_keys", 0))
+        uk = int(app_counts.get("used_keys", 0))
+        ak = int(app_counts.get("available_keys", 0))
+        ct = int(app_counts.get("combined_total", tu + tk))
+        fields.append({
+            "name": "📊 Users & License Keys Count",
+            "value": f"👥 Users: **{tu}** (`{au}` active) · 🔑 License Keys: **{tk}** (`{uk}` used / `{ak}` free) · 📦 Total: **{ct}**",
+            "inline": False,
+        })
     if extra:
         fields.append({"name": "📄 Details", "value": str(extra)[:1000], "inline": False})
 
@@ -143,7 +155,7 @@ def _deliver(webhooks: list[dict], payload: dict) -> None:
                 pass
 
 
-def _deliver_telegram(application_id: int, event: str, app_name: str, username: str, hwid: str, ip: str, extra: str) -> None:
+def _deliver_telegram(application_id: int, event: str, app_name: str, username: str, hwid: str, ip: str, extra: str, app_counts: Optional[dict] = None) -> None:
     try:
         app_row = db.get_application(int(application_id))
         if not app_row:
@@ -175,6 +187,12 @@ def _deliver_telegram(application_id: int, event: str, app_name: str, username: 
             lines.append(f"IP: {ip}")
         if hwid:
             lines.append(f"HWID: {hwid[:36]}")
+        if isinstance(app_counts, dict):
+            lines.append(
+                f"📊 Users: {app_counts.get('total_users', 0)} | Keys: {app_counts.get('total_keys', 0)} "
+                f"({app_counts.get('used_keys', 0)} used / {app_counts.get('available_keys', 0)} free) | "
+                f"Total: {app_counts.get('combined_total', 0)}"
+            )
         if extra:
             lines.append(f"Note: {extra}")
         requests.post(
@@ -200,10 +218,16 @@ def dispatch(application_id: int, event: str, *, app_name: str = "", username: s
                 user_agent = user_agent or request.headers.get("User-Agent", "")
         except Exception:  # noqa: BLE001
             pass
+    app_counts = None
+    try:
+        if application_id:
+            app_counts = db.get_app_live_counts(int(application_id))
+    except Exception:
+        app_counts = None
     # Async Telegram Bot alert if Seller/Owner has it enabled
     threading.Thread(
         target=_deliver_telegram,
-        args=(application_id, event, app_name, username, hwid, ip, extra),
+        args=(application_id, event, app_name, username, hwid, ip, extra, app_counts),
         daemon=True,
     ).start()
     try:
@@ -218,7 +242,8 @@ def dispatch(application_id: int, event: str, *, app_name: str = "", username: s
     if not hooks:
         return
     payload = build_payload(event, app_name=app_name, username=username, hwid=hwid,
-                            expiry=expiry, ip=ip, user_agent=user_agent, extra=extra)
+                            expiry=expiry, ip=ip, user_agent=user_agent, extra=extra,
+                            app_counts=app_counts)
     threading.Thread(target=_deliver, args=(hooks, payload), daemon=True).start()
 
 
@@ -226,10 +251,17 @@ def send_test(webhook_id: int, app_name: str = "Test Application") -> bool:
     wh = db.get_webhook(webhook_id)
     if not wh:
         return False
+    app_counts = None
+    try:
+        if wh.get("application_id"):
+            app_counts = db.get_app_live_counts(int(wh["application_id"]))
+    except Exception:
+        app_counts = None
     payload = build_payload(
         "test", app_name=app_name, username="test_user",
         hwid="TEST-HWID-0000", expiry="2099-12-31",
         extra="Ye ek test log hai. Webhook sahi kaam kar raha hai.",
+        app_counts=app_counts,
     )
     try:
         ok = _post_webhook(wh["url"], payload)

@@ -1,8 +1,9 @@
 /* React Bits <LiquidChrome /> WebGL2 Component (Vanilla JS Port — Full Interactive Red Chrome) */
 (function () {
-  const PIXEL_BUDGET = 0.55e6;
-  const SIM_CELL = 6;
-  const SIM_STEP = 1 / 45;
+  const PIXEL_BUDGET = 0.26e6;
+  const SIM_CELL = 8;
+  const SIM_STEP = 1 / 30;
+  const FRAME_MIN_MS = 33; // Smooth ~30fps cap so UI clicks/scrolls stay 100% responsive
 
   const VERTEX = `#version 300 es
 const vec2 corners[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
@@ -458,7 +459,11 @@ void main() {
 
     const frame = now => {
       raf = 0;
-      if (lost) return;
+      if (lost || !pageVisible) return;
+      if ((now - last) < FRAME_MIN_MS) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
       const dt = clamp((now - last) / 1000 || 0, 0, 0.05);
       last = Math.max(last, now);
       time += dt * settings.speed;
@@ -641,9 +646,16 @@ void main() {
     });
   }
 
+  function scheduleInit() {
+    if (typeof requestIdleCallback === 'function') {
+      requestIdleCallback(() => init(), { timeout: 450 });
+    } else {
+      setTimeout(init, 100);
+    }
+  }
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
+    document.addEventListener('DOMContentLoaded', scheduleInit, { once: true });
   } else {
-    init();
+    scheduleInit();
   }
 })();

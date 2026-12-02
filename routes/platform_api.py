@@ -1624,12 +1624,14 @@ def delete_support_ticket(ticket_id):
         return jsonify({"success": False, "message": "Only the Owner can delete tickets."}), 403
     if not db.delete_ticket(ticket_id):
         return jsonify({"success": False, "message": "Ticket not found"}), 404
+    db.vacuum_database()
     try:
+        import threading
         from services import mongo_persistence
-        mongo_persistence.trigger_sync_async()
+        threading.Thread(target=mongo_persistence.purge_and_compact_all_clusters, daemon=True, name="mongo-ticket-purge").start()
     except Exception:
         pass
-    return jsonify({"success": True, "message": "Ticket permanently deleted"})
+    return jsonify({"success": True, "message": "Ticket permanently deleted & MongoDB storage cleanup started!"})
 
 
 @platform_bp.route("/tickets/clear-history", methods=["POST"])
@@ -1642,12 +1644,26 @@ def clear_ticket_history():
     if ticket_ids is not None and not isinstance(ticket_ids, list):
         return jsonify({"success": False, "message": "ticket_ids must be a list"}), 400
     removed = db.clear_closed_tickets(ticket_ids=ticket_ids)
+    size_bytes = db.vacuum_database()
+    mongo_res = {}
     try:
+        import threading
         from services import mongo_persistence
-        mongo_persistence.trigger_sync_async()
+        holder = {}
+        def _run_purge():
+            holder["res"] = mongo_persistence.purge_and_compact_all_clusters()
+        t = threading.Thread(target=_run_purge, daemon=True, name="mongo-history-purge")
+        t.start()
+        t.join(timeout=2.8)
+        mongo_res = holder.get("res") or {}
     except Exception:
         pass
-    return jsonify({"success": True, "removed": removed, "message": f"Cleared {removed} closed ticket(s) from history"})
+    kb = round(size_bytes / 1024.0, 1) if size_bytes else 0
+    if mongo_res.get("ok"):
+        msg = f"Cleared {removed} ticket(s) & purged old snapshots across {mongo_res.get('clusters_synced', 0)}/{mongo_res.get('uri_count', 0)} MongoDB clusters (DB: {kb} KB)!"
+    else:
+        msg = f"Cleared {removed} ticket(s) & compacted DB to {kb} KB (MongoDB cleanup running across all clusters)!"
+    return jsonify({"success": True, "removed": removed, "db_kb": kb, "mongo": mongo_res, "message": msg})
 
 
 # ── App Variables Management (Developer Plan & Seller Plan) ──────────────────

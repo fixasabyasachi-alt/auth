@@ -12,9 +12,84 @@
   let _mediaRecorder = null;
   let _audioChunks = [];
   let _recStream = null;
+  let _recAudioCtx = null;
+  let _recSource = null;
+  let _recProcessor = null;
+  let _recPcmChunks = [];
+  let _recSampleRate = 44100;
   let _recTimer = null;
   let _recSeconds = 0;
   let _isRecording = false;
+  let _lastTicketRenderSig = '';
+  const _audioBlobUrlCache = new Map();
+
+  function _audioDataUrlToBlobUrl(dataUrl) {
+    if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) return dataUrl || '';
+    if (_audioBlobUrlCache.has(dataUrl)) return _audioBlobUrlCache.get(dataUrl);
+    try {
+      const comma = dataUrl.indexOf(',');
+      if (comma < 0) return dataUrl;
+      const meta = dataUrl.slice(5, comma);
+      const mime = meta.split(';')[0] || 'audio/wav';
+      const bstr = atob(dataUrl.slice(comma + 1));
+      const u8 = new Uint8Array(bstr.length);
+      for (let i = 0; i < bstr.length; i++) u8[i] = bstr.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([u8], { type: mime }));
+      _audioBlobUrlCache.set(dataUrl, url);
+      return url;
+    } catch (_) {
+      return dataUrl;
+    }
+  }
+
+  function _encodeMonoWav(floatChunks, inputRate, targetRate) {
+    let totalLen = 0;
+    for (let i = 0; i < floatChunks.length; i++) totalLen += floatChunks[i].length;
+    const merged = new Float32Array(totalLen);
+    let offset = 0;
+    for (let i = 0; i < floatChunks.length; i++) {
+      merged.set(floatChunks[i], offset);
+      offset += floatChunks[i].length;
+    }
+    const outRate = targetRate || 16000;
+    const ratio = inputRate / outRate;
+    const outLen = Math.max(1, Math.floor(merged.length / ratio));
+    const pcm = new Int16Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      const idx = Math.min(merged.length - 1, Math.floor(i * ratio));
+      const s = Math.max(-1, Math.min(1, merged[idx]));
+      pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    const dataBytes = pcm.length * 2;
+    const buf = new ArrayBuffer(44 + dataBytes);
+    const v = new DataView(buf);
+    const writeStr = (pos, str) => { for (let i = 0; i < str.length; i++) v.setUint8(pos + i, str.charCodeAt(i)); };
+    writeStr(0, 'RIFF');
+    v.setUint32(4, 36 + dataBytes, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); // PCM
+    v.setUint16(22, 1, true); // Mono
+    v.setUint32(24, outRate, true);
+    v.setUint32(28, outRate * 2, true);
+    v.setUint16(32, 2, true);
+    v.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    v.setUint32(40, dataBytes, true);
+    let p = 44;
+    for (let i = 0; i < pcm.length; i++, p += 2) v.setInt16(p, pcm[i], true);
+    return {
+      blob: new Blob([buf], { type: 'audio/wav' }),
+      durationSec: Math.max(1, Math.round(pcm.length / outRate)),
+    };
+  }
+
+  function _parseVoiceDurationLabel(name) {
+    const m = String(name || '').match(/(\d+)m(\d+)s/);
+    if (!m) return '';
+    return `${parseInt(m[1], 10)}:${m[2]}`;
+  }
 
   function stopTicketPoll() {
     if (_ticketPollTimer) {
@@ -25,6 +100,18 @@
 
   function cleanupRecorder() {
     if (_recTimer) { clearInterval(_recTimer); _recTimer = null; }
+    if (_recProcessor) {
+      try { _recProcessor.disconnect(); } catch (_) {}
+      _recProcessor = null;
+    }
+    if (_recSource) {
+      try { _recSource.disconnect(); } catch (_) {}
+      _recSource = null;
+    }
+    if (_recAudioCtx) {
+      try { _recAudioCtx.close(); } catch (_) {}
+      _recAudioCtx = null;
+    }
     if (_mediaRecorder && _mediaRecorder.state !== 'inactive') {
       try { _mediaRecorder.stop(); } catch (_) {}
     }
@@ -34,6 +121,7 @@
     _mediaRecorder = null;
     _recStream = null;
     _audioChunks = [];
+    _recPcmChunks = [];
     _recSeconds = 0;
     _isRecording = false;
   }
@@ -550,7 +638,9 @@
       return `<div style="margin-top:${mt};white-space:normal;"><img src="${data}" alt="${apAttr(aname)}" onclick="apOpenImageLightbox(this.src, '${apAttr(aname)}')" style="max-width:280px;max-height:260px;border-radius:10px;display:block;cursor:zoom-in;border:1px solid rgba(255,255,255,0.16);"/><div style="font-size:10.5px;color:var(--ap-muted);margin-top:4px;">${apEsc(aname)} · click to zoom</div></div>`;
     }
     if (atype === 'audio' || data.startsWith('data:audio/')) {
-      return `<div style="margin-top:${mt};min-width:230px;white-space:normal;"><div style="font-size:11px;color:#fecdd3;font-weight:700;margin-bottom:6px;display:flex;align-items:center;gap:5px;"><span>🎤</span><span>Voice Note</span></div><audio controls preload="metadata" src="${data}" style="width:100%;max-width:270px;height:36px;display:block;border-radius:8px;"></audio></div>`;
+      const playUrl = _audioDataUrlToBlobUrl(data);
+      const durLbl = _parseVoiceDurationLabel(aname);
+      return `<div style="margin-top:${mt};min-width:240px;white-space:normal;"><div style="font-size:11px;color:#fecdd3;font-weight:700;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>🎤 Voice Note${durLbl ? ' · ' + apEsc(durLbl) : ''}</span></div><audio controls preload="auto" src="${playUrl}" style="width:100%;max-width:280px;height:38px;display:block;border-radius:8px;"></audio></div>`;
     }
     return `<div style="margin-top:${mt};white-space:normal;"><a href="${data}" download="${apAttr(aname)}" style="display:inline-flex;align-items:center;gap:7px;padding:7px 11px;border-radius:8px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.18);color:#f8fafc;font-size:12px;font-weight:600;text-decoration:none;"><span>📎</span><span>${apEsc(aname)}</span></a></div>`;
   }
@@ -570,8 +660,10 @@
       body = `<img src="${att.data}" style="width:44px;height:44px;object-fit:cover;border-radius:7px;border:1px solid rgba(255,255,255,0.18);"/>
               <div style="font-size:12px;color:#f8fafc;"><strong>${apEsc(att.name)}</strong><div style="font-size:11px;color:var(--ap-muted);">Image ready to send (QR / Screenshot)</div></div>`;
     } else if (att.type === 'audio') {
-      body = `<audio controls src="${att.data}" style="height:34px;max-width:230px;"></audio>
-              <div style="font-size:11.5px;color:#fecdd3;font-weight:600;">Voice note ready</div>`;
+      const playUrl = _audioDataUrlToBlobUrl(att.data);
+      const durLbl = _parseVoiceDurationLabel(att.name);
+      body = `<audio controls preload="auto" src="${playUrl}" style="height:36px;max-width:250px;"></audio>
+              <div style="font-size:11.5px;color:#fecdd3;font-weight:600;">Voice note ready${durLbl ? ' (' + apEsc(durLbl) + ')' : ''}</div>`;
     } else {
       body = `<div style="font-size:12.5px;color:#f8fafc;">📎 <strong>${apEsc(att.name)}</strong></div>`;
     }
@@ -678,64 +770,81 @@
     const btn = document.getElementById('ap-ticket-voice-btn');
     const recBadge = document.getElementById('ap-ticket-rec-indicator');
 
-    if (_isRecording && _mediaRecorder) {
-      try { _mediaRecorder.stop(); } catch (_) {}
+    function _finishWavRecording() {
+      const chunks = _recPcmChunks.slice();
+      const sRate = _recSampleRate || 44100;
+      cleanupRecorder();
+      if (btn) {
+        btn.style.background = '';
+        btn.style.borderColor = '';
+        btn.title = 'Record Voice Note (optional)';
+      }
+      if (recBadge) recBadge.style.display = 'none';
+      if (!chunks.length) {
+        apToast('No audio captured. Check microphone permissions.', 'error');
+        return;
+      }
+      const { blob, durationSec } = _encodeMonoWav(chunks, sRate, 16000);
+      if (blob.size < 1200) {
+        apToast('Voice note too short — hold/record for at least 1 second.', 'info');
+        return;
+      }
+      if (blob.size > 2.4 * 1024 * 1024) {
+        apToast('Voice note too long (max ~60 seconds).', 'error');
+        return;
+      }
+      const mm = Math.floor(durationSec / 60);
+      const ss = String(durationSec % 60).padStart(2, '0');
+      const reader = new FileReader();
+      reader.onload = () => {
+        _pendingAttachment = {
+          type: 'audio',
+          name: `voice-note-${mm}m${ss}s-${Date.now()}.wav`,
+          data: reader.result,
+        };
+        renderPendingPreview();
+      };
+      reader.readAsDataURL(blob);
+    }
+
+    if (_isRecording) {
+      _finishWavRecording();
       return;
     }
 
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
-      apToast('Voice recording is not supported in this browser. You can still attach audio files via + button.', 'error');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      apToast('Voice recording is not supported in this browser. You can attach audio files via + button.', 'error');
       return;
     }
 
     try {
-      _recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
-      const chosenMime = mimeCandidates.find(m => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
-      _mediaRecorder = chosenMime ? new MediaRecorder(_recStream, { mimeType: chosenMime }) : new MediaRecorder(_recStream);
-      _audioChunks = [];
+      _recStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      });
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      _recAudioCtx = new AudioCtx();
+      if (_recAudioCtx.state === 'suspended') {
+        await _recAudioCtx.resume();
+      }
+      _recSampleRate = _recAudioCtx.sampleRate || 44100;
+      _recPcmChunks = [];
       _recSeconds = 0;
       _isRecording = true;
 
-      _mediaRecorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) _audioChunks.push(ev.data);
+      _recSource = _recAudioCtx.createMediaStreamSource(_recStream);
+      _recProcessor = _recAudioCtx.createScriptProcessor(4096, 1, 1);
+      _recProcessor.onaudioprocess = (ev) => {
+        if (!_isRecording) return;
+        const ch = ev.inputBuffer.getChannelData(0);
+        _recPcmChunks.push(new Float32Array(ch));
       };
+      // Connect through zero-gain node so audio graph pulls samples without echoing speaker output
+      const muteGain = _recAudioCtx.createGain();
+      muteGain.gain.value = 0;
+      _recSource.connect(_recProcessor);
+      _recProcessor.connect(muteGain);
+      muteGain.connect(_recAudioCtx.destination);
 
-      _mediaRecorder.onstop = () => {
-        const mime = (_mediaRecorder && _mediaRecorder.mimeType) || 'audio/webm';
-        const blob = new Blob(_audioChunks, { type: mime });
-        if (_recStream) {
-          try { _recStream.getTracks().forEach(t => t.stop()); } catch (_) {}
-        }
-        if (_recTimer) { clearInterval(_recTimer); _recTimer = null; }
-        _isRecording = false;
-        _mediaRecorder = null;
-        _recStream = null;
-        if (btn) {
-          btn.style.background = '';
-          btn.style.borderColor = '';
-          btn.title = 'Record Voice Note (optional)';
-        }
-        if (recBadge) recBadge.style.display = 'none';
-
-        if (blob.size < 400) return;
-        if (blob.size > 2.4 * 1024 * 1024) {
-          apToast('Voice note too long (max ~2 min).', 'error');
-          return;
-        }
-        const reader = new FileReader();
-        reader.onload = () => {
-          _pendingAttachment = {
-            type: 'audio',
-            name: `voice-note-${Date.now()}.webm`,
-            data: reader.result,
-          };
-          renderPendingPreview();
-        };
-        reader.readAsDataURL(blob);
-      };
-
-      _mediaRecorder.start(250);
       if (btn) {
         btn.style.background = 'rgba(239,35,60,0.35)';
         btn.style.borderColor = '#ff4d6d';
@@ -748,8 +857,8 @@
       _recTimer = setInterval(() => {
         _recSeconds += 1;
         if (recBadge) recBadge.textContent = `● REC ${fmtRecTime(_recSeconds)} (click 🎤 to stop)`;
-        if (_recSeconds >= 120 && _mediaRecorder && _mediaRecorder.state === 'recording') {
-          _mediaRecorder.stop();
+        if (_recSeconds >= 60 && _isRecording) {
+          _finishWavRecording();
         }
       }, 1000);
     } catch (err) {
@@ -768,7 +877,12 @@
 
     const panel = document.getElementById('ap-ticket-chat-panel');
     if (!panel) return;
-    if (!silent) {
+    if (silent) {
+      // Never interrupt a playing voice note during background poll
+      const playingAudio = Array.from(panel.querySelectorAll('audio')).some(a => !a.paused && !a.ended);
+      if (playingAudio) return;
+    } else {
+      _lastTicketRenderSig = '';
       cleanupRecorder();
       _pendingAttachment = null;
       panel.innerHTML = `<div class="ap-loading"><div class="ap-spinner"></div></div>`;
@@ -783,6 +897,11 @@
     const t = res.data;
     const isOwner = _isOwner();
     const msgs = t.messages || [];
+    const newSig = `${t.id}:${t.status}:${msgs.length}:${msgs.length ? (msgs[msgs.length - 1].id || 0) : 0}`;
+    if (silent && newSig === _lastTicketRenderSig) {
+      return;
+    }
+    _lastTicketRenderSig = newSig;
 
     const existingInput = document.getElementById('ap-ticket-msg-input');
     const preservedDraft = silent && existingInput ? existingInput.value : '';

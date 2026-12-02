@@ -8,8 +8,22 @@ let apAppSearchQuery = '';
 let apActiveIntegrationTab = 'csharp';
 const AP = '/api/auth-platform';
 const _apGetCache = new Map();
-const _AP_CACHE_TTL_MS = 12000;
+const _AP_CACHE_TTL_MS = 30000;
 window.apClearApiCache = function () { _apGetCache.clear(); };
+// Pre-warm GET cache from server-injected initial payload for 0ms instant navigation
+try {
+  const _nowTs = Date.now();
+  if (Array.isArray(window.INITIAL_APPS)) {
+    _apGetCache.set('/applications', { ts: _nowTs, data: { success: true, data: window.INITIAL_APPS, applications: window.INITIAL_APPS } });
+  }
+  if (Array.isArray(window.INITIAL_PLANS) && window.INITIAL_PLANS.length) {
+    _apGetCache.set('/plans', { ts: _nowTs, data: { success: true, plans: window.INITIAL_PLANS, subscription: (window.INITIAL_USER && window.INITIAL_USER.subscription) || {} } });
+  }
+  if (Array.isArray(window.INITIAL_TICKETS)) {
+    const _openCnt = window.INITIAL_TICKETS.filter(t => (t.status || 'open').toLowerCase() !== 'closed').length;
+    _apGetCache.set('/tickets', { ts: _nowTs, data: { success: true, data: window.INITIAL_TICKETS, open_count: _openCnt } });
+  }
+} catch (_) {}
 
 function apGetServerUrl() {
   if (typeof window !== 'undefined' && window.location && window.location.origin) {
@@ -294,10 +308,21 @@ function apNav(page, el) {
   apRenderPage(page);
 }
 
+let _apRenderToken = 0;
 async function apRenderPage(page) {
   const c = document.getElementById('ap-content');
   if (!c) return;
-  c.innerHTML = `<div class="ap-loading"><div class="ap-spinner"></div></div>`;
+  const myToken = ++_apRenderToken;
+  const instantPages = new Set(['applications', 'plans', 'tickets', 'ticket-history', 'examples', 'ap-integration', 'settings']);
+  let spinnerTimer = null;
+  if (!instantPages.has(page)) {
+    spinnerTimer = setTimeout(() => {
+      if (myToken === _apRenderToken && c.dataset.renderedPage !== page) {
+        c.innerHTML = `<div class="ap-loading"><div class="ap-spinner"></div></div>`;
+      }
+    }, 150);
+  }
+  c.dataset.renderedPage = '';
   try {
     switch (page) {
       case 'dashboard':      await apDashboard(); break;
@@ -315,6 +340,7 @@ async function apRenderPage(page) {
       case 'security-rules': await apSecurityRulesPage(); break;
       case 'anti-crack':
         if (AP_USER?.role !== 'superadmin') {
+          if (spinnerTimer) clearTimeout(spinnerTimer);
           apNav('applications', document.querySelector('.ap-nav-item[data-page="applications"]'));
           return;
         }
@@ -330,7 +356,10 @@ async function apRenderPage(page) {
       case 'ticket-history': await apTicketHistoryPage(); break;
       default: c.innerHTML = `<div class="ap-empty">Page not found</div>`;
     }
+    if (spinnerTimer) clearTimeout(spinnerTimer);
+    c.dataset.renderedPage = page;
   } catch (err) {
+    if (spinnerTimer) clearTimeout(spinnerTimer);
     console.error('Page render error:', err);
     c.innerHTML = `
       <div class="ap-card" style="padding:24px; text-align:center; max-width:500px; margin:40px auto;">
@@ -747,6 +776,9 @@ async function apApps() {
     }
     const totalUsers = apps.reduce((s, a) => s + (a.credential_count || 0), 0);
     const totalKeys = apps.reduce((s, a) => s + (a.key_count || 0), 0);
+    const totalUsedKeys = apps.reduce((s, a) => s + (a.used_key_count || 0), 0);
+    const totalAvailKeys = Math.max(0, totalKeys - totalUsedKeys);
+    const totalCombined = totalUsers + totalKeys;
 
     content.innerHTML = `
       <div class="app-ws-container">
@@ -762,8 +794,16 @@ async function apApps() {
         <!-- Metric Stat Cards -->
         <div class="ap-grid ap-grid-4" style="margin-bottom:22px;">
           <div class="ap-card"><div class="ap-stat-lbl">Total Applications</div><div class="ap-stat-val">${apps.length}</div></div>
-          <div class="ap-card"><div class="ap-stat-lbl">Registered Users</div><div class="ap-stat-val" style="color:var(--ap-green)">${totalUsers}</div></div>
-          <div class="ap-card"><div class="ap-stat-lbl">License Keys</div><div class="ap-stat-val" style="color:var(--ap-amber)">${totalKeys}</div></div>
+          <div class="ap-card">
+            <div class="ap-stat-lbl">Registered Users</div>
+            <div class="ap-stat-val" style="color:var(--ap-green)">${totalUsers}</div>
+            <div style="font-size:11px;color:var(--ap-muted);margin-top:4px;">Users + Keys Total: <strong style="color:#f8fafc;">${totalCombined}</strong></div>
+          </div>
+          <div class="ap-card">
+            <div class="ap-stat-lbl">License Keys</div>
+            <div class="ap-stat-val" style="color:var(--ap-amber)">${totalKeys}</div>
+            <div style="font-size:11px;color:var(--ap-muted);margin-top:4px;">${totalUsedKeys} Used · ${totalAvailKeys} Available · ${totalUsers} Users</div>
+          </div>
           <div class="ap-card"><div class="ap-stat-lbl">Server Status</div><div class="ap-stat-val" style="color:var(--ap-blue);font-size:18px;">● ONLINE</div></div>
         </div>
 

@@ -97,8 +97,8 @@ def restore_if_missing() -> bool:
     return False
 
 
-def _make_consistent_copy() -> str:
-    """Use SQLite's online backup API for a consistent snapshot with WAL checkpoint."""
+def _make_consistent_copy(vacuum_copy: bool = False) -> str:
+    """Use SQLite's online backup API for a consistent snapshot without blocking live requests."""
     src_path = _db_path()
     tmp_dir = os.path.dirname(src_path)
     os.makedirs(tmp_dir, exist_ok=True)
@@ -106,21 +106,25 @@ def _make_consistent_copy() -> str:
     tmp.close()
     src = sqlite3.connect(src_path, timeout=30)
     try:
-        src.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        src.execute("PRAGMA wal_checkpoint(PASSIVE);")
     except Exception:
         pass
     dst = sqlite3.connect(tmp.name)
     try:
-        src.backup(dst)
+        src.backup(dst, pages=50, sleep=0.005)
+        if vacuum_copy:
+            dst.execute("VACUUM;")
     finally:
         dst.close()
         src.close()
     return tmp.name
 
 
-def _upload_one(uri: str, data: bytes) -> None:
+def _upload_one(uri: str, data: bytes, *, keep_versions: int = KEEP_VERSIONS, purge_orphans: bool = False) -> int:
     client = _client(uri)
+    deleted_old = 0
     try:
+        db_obj = client[MONGODB_DB_NAME]
         bucket = _bucket(client)
         bucket.put(
             data,
@@ -131,19 +135,34 @@ def _upload_one(uri: str, data: bytes) -> None:
                 "bytes": len(data),
             },
         )
-        # keep only the newest N versions
-        old = list(bucket.find({"filename": SNAPSHOT_NAME}).sort("uploadDate", -1).skip(KEEP_VERSIONS))
+        # Keep only the newest N versions (keep_versions=1 purges all older snapshots immediately)
+        old = list(bucket.find({"filename": SNAPSHOT_NAME}).sort("uploadDate", -1).skip(max(1, int(keep_versions))))
         for item in old:
             try:
                 bucket.delete(item._id)
+                deleted_old += 1
             except Exception:  # noqa: BLE001
+                pass
+        if purge_orphans:
+            try:
+                files_col = db_obj[f"{BUCKET}.files"]
+                chunks_col = db_obj[f"{BUCKET}.chunks"]
+                valid_ids = [doc["_id"] for doc in files_col.find({}, {"_id": 1})]
+                if valid_ids:
+                    chunks_col.delete_many({"files_id": {"$nin": valid_ids}})
+                else:
+                    chunks_col.delete_many({})
+            except Exception:
                 pass
     finally:
         client.close()
+    return deleted_old
 
 
-def sync_now() -> dict:
-    """Snapshot the SQLite DB and upload it to primary + mirrors."""
+def sync_now(*, keep_versions: int = KEEP_VERSIONS, vacuum_copy: bool = False, purge_orphans: bool = False) -> dict:
+    """Snapshot the SQLite DB and upload it to primary + mirror clusters in parallel."""
+    from concurrent.futures import ThreadPoolExecutor
+
     if not MONGODB_URIS:
         _state["ok"] = False
         _state["last_error"] = "No MongoDB URIs configured"
@@ -154,30 +173,54 @@ def sync_now() -> dict:
         return dict(_state)
 
     with _lock:
-        tmp = _make_consistent_copy()
+        tmp = _make_consistent_copy(vacuum_copy=vacuum_copy)
         try:
             with open(tmp, "rb") as f:
                 data = f.read()
             sent = 0
+            total_deleted = 0
             last_error = ""
-            for uri in MONGODB_URIS:
-                try:
-                    _upload_one(uri, data)
-                    sent += 1
-                except Exception as exc:  # noqa: BLE001
-                    last_error = str(exc)[:300]
-                    log.warning("MongoDB snapshot upload failed: %s", exc)
+
+            def _worker(u):
+                return _upload_one(u, data, keep_versions=keep_versions, purge_orphans=purge_orphans)
+
+            with ThreadPoolExecutor(max_workers=max(1, min(6, len(MONGODB_URIS)))) as pool:
+                futs = {pool.submit(_worker, uri): uri for uri in MONGODB_URIS}
+                for fut in futs:
+                    try:
+                        total_deleted += int(fut.result() or 0)
+                        sent += 1
+                    except Exception as exc:  # noqa: BLE001
+                        last_error = str(exc)[:300]
+                        log.warning("MongoDB snapshot upload failed: %s", exc)
+
             _state["ok"] = sent > 0
             _state["last_error"] = "" if _state["ok"] else last_error
             _state["last_sync"] = datetime.now(timezone.utc).isoformat()
+            _state["clusters_synced"] = sent
+            _state["old_snapshots_deleted"] = total_deleted
+            _state["snapshot_kb"] = round(len(data) / 1024.0, 1)
             if _state["ok"]:
-                log.info("Database snapshot uploaded to %s/%s MongoDB clusters.", sent, len(MONGODB_URIS))
+                log.info(
+                    "Database snapshot (%s KB) uploaded to %s/%s MongoDB clusters (purged %s old snapshots).",
+                    _state["snapshot_kb"], sent, len(MONGODB_URIS), total_deleted,
+                )
         finally:
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
     return dict(_state)
+
+
+def purge_and_compact_all_clusters() -> dict:
+    """Reclaim SQLite free pages via VACUUM and purge ALL old bloated GridFS snapshots across every MongoDB cluster."""
+    try:
+        from database import db as _local_db
+        _local_db.vacuum_database()
+    except Exception:
+        pass
+    return sync_now(keep_versions=1, vacuum_copy=True, purge_orphans=True)
 
 
 _pending_sync = False

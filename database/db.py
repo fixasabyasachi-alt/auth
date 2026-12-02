@@ -683,10 +683,48 @@ def list_applications(owner_user_id: int, role: str, all_users: bool = False) ->
             d["credential_count"] = cnt["n"] if cnt else 0
             kcnt = conn.execute("SELECT COUNT(*) as n FROM license_keys WHERE application_id=?", (d["id"],)).fetchone()
             d["key_count"] = kcnt["n"] if kcnt else 0
+            kused = conn.execute("SELECT COUNT(*) as n FROM license_keys WHERE application_id=? AND used=1", (d["id"],)).fetchone()
+            d["used_key_count"] = kused["n"] if kused else 0
+            d["available_key_count"] = max(0, d["key_count"] - d["used_key_count"])
             tcnt = conn.execute("SELECT COUNT(*) as n FROM app_team_members WHERE application_id=?", (d["id"],)).fetchone()
             d["team_count"] = tcnt["n"] if tcnt else 0
             result.append(d)
         return result
+
+
+def get_app_live_counts(application_id: int) -> dict:
+    """Return live user & license key counts for an application (used by webhook & Telegram logs)."""
+    app_id = int(application_id or 0)
+    with get_conn() as conn:
+        u_row = conn.execute(
+            """SELECT COUNT(*) AS total,
+                      SUM(CASE WHEN active=1 AND (banned IS NULL OR banned='') THEN 1 ELSE 0 END) AS active,
+                      SUM(CASE WHEN banned IS NOT NULL AND banned!='' THEN 1 ELSE 0 END) AS banned
+               FROM auth_credentials WHERE application_id=?""",
+            (app_id,),
+        ).fetchone()
+        k_row = conn.execute(
+            """SELECT COUNT(*) AS total,
+                      SUM(CASE WHEN used=1 THEN 1 ELSE 0 END) AS used,
+                      SUM(CASE WHEN used=0 THEN 1 ELSE 0 END) AS avail
+               FROM license_keys WHERE application_id=?""",
+            (app_id,),
+        ).fetchone()
+    tu = int((u_row["total"] if u_row else 0) or 0)
+    au = int((u_row["active"] if u_row else 0) or 0)
+    bu = int((u_row["banned"] if u_row else 0) or 0)
+    tk = int((k_row["total"] if k_row else 0) or 0)
+    uk = int((k_row["used"] if k_row else 0) or 0)
+    ak = int((k_row["avail"] if k_row else 0) or 0)
+    return {
+        "total_users": tu,
+        "active_users": au,
+        "banned_users": bu,
+        "total_keys": tk,
+        "used_keys": uk,
+        "available_keys": ak,
+        "combined_total": tu + tk,
+    }
 
 
 def create_application(*, owner_user_id: int, name: str, description: str = "", version: str = "1.0.0") -> dict:
@@ -2494,6 +2532,24 @@ def clear_closed_tickets(ticket_ids: Optional[list[int]] = None, owner_user_id: 
     if count > 0:
         notify_db_write()
     return count
+
+
+def vacuum_database() -> int:
+    """Physically reclaim disk space from deleted tickets/voice notes/images in SQLite."""
+    try:
+        conn = sqlite3.connect(AUTH_DB_PATH, timeout=30.0, isolation_level=None)
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            conn.execute("VACUUM;")
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    try:
+        return int(os.path.getsize(AUTH_DB_PATH))
+    except OSError:
+        return 0
 
 
 # ── Email Verification & Password Reset Codes ────────────────────────────────
