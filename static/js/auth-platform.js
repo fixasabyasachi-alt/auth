@@ -778,7 +778,6 @@ async function apApps() {
     const totalKeys = apps.reduce((s, a) => s + (a.key_count || 0), 0);
     const totalUsedKeys = apps.reduce((s, a) => s + (a.used_key_count || 0), 0);
     const totalAvailKeys = Math.max(0, totalKeys - totalUsedKeys);
-    const totalCombined = totalUsers + totalKeys;
 
     content.innerHTML = `
       <div class="app-ws-container">
@@ -797,12 +796,12 @@ async function apApps() {
           <div class="ap-card">
             <div class="ap-stat-lbl">Registered Users</div>
             <div class="ap-stat-val" style="color:var(--ap-green)">${totalUsers}</div>
-            <div style="font-size:11px;color:var(--ap-muted);margin-top:4px;">Users + Keys Total: <strong style="color:#f8fafc;">${totalCombined}</strong></div>
+            <div style="font-size:11px;color:var(--ap-muted);margin-top:4px;">User Accounts (Username &amp; Pass)</div>
           </div>
           <div class="ap-card">
             <div class="ap-stat-lbl">License Keys</div>
             <div class="ap-stat-val" style="color:var(--ap-amber)">${totalKeys}</div>
-            <div style="font-size:11px;color:var(--ap-muted);margin-top:4px;">${totalUsedKeys} Used · ${totalAvailKeys} Available · ${totalUsers} Users</div>
+            <div style="font-size:11px;color:var(--ap-muted);margin-top:4px;">${totalUsedKeys} Used · ${totalAvailKeys} Available</div>
           </div>
           <div class="ap-card"><div class="ap-stat-lbl">Server Status</div><div class="ap-stat-val" style="color:var(--ap-blue);font-size:18px;">● ONLINE</div></div>
         </div>

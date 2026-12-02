@@ -112,11 +112,15 @@ def build_payload(event: str, *, app_name: str, username: str, hwid: str,
         tk = int(app_counts.get("total_keys", 0))
         uk = int(app_counts.get("used_keys", 0))
         ak = int(app_counts.get("available_keys", 0))
-        ct = int(app_counts.get("combined_total", tu + tk))
         fields.append({
-            "name": "📊 Users & License Keys Count",
-            "value": f"👥 Users: **{tu}** (`{au}` active) · 🔑 License Keys: **{tk}** (`{uk}` used / `{ak}` free) · 📦 Total: **{ct}**",
-            "inline": False,
+            "name": "👥 Registered Users",
+            "value": f"**{tu}** (`{au}` active)",
+            "inline": True,
+        })
+        fields.append({
+            "name": "🔑 License Keys",
+            "value": f"**{tk}** (`{uk}` used · `{ak}` available)",
+            "inline": True,
         })
     if extra:
         fields.append({"name": "📄 Details", "value": str(extra)[:1000], "inline": False})
@@ -188,10 +192,10 @@ def _deliver_telegram(application_id: int, event: str, app_name: str, username: 
         if hwid:
             lines.append(f"HWID: {hwid[:36]}")
         if isinstance(app_counts, dict):
+            lines.append(f"👥 Registered Users: {app_counts.get('total_users', 0)} ({app_counts.get('active_users', 0)} active)")
             lines.append(
-                f"📊 Users: {app_counts.get('total_users', 0)} | Keys: {app_counts.get('total_keys', 0)} "
-                f"({app_counts.get('used_keys', 0)} used / {app_counts.get('available_keys', 0)} free) | "
-                f"Total: {app_counts.get('combined_total', 0)}"
+                f"🔑 License Keys: {app_counts.get('total_keys', 0)} "
+                f"({app_counts.get('used_keys', 0)} used / {app_counts.get('available_keys', 0)} available)"
             )
         if extra:
             lines.append(f"Note: {extra}")
