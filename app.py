@@ -4,6 +4,7 @@ SynDex Auth Platform - Standalone Server & KeyAuth-Compatible Licensing API
 """
 
 import os
+import gzip
 import secrets
 import time
 from datetime import datetime, timedelta
@@ -66,11 +67,34 @@ def create_app():
     @app.after_request
     def add_headers(response):
         if request.path.startswith("/static/"):
-            response.headers["Cache-Control"] = "public, max-age=86400"
+            response.headers["Cache-Control"] = "public, max-age=604800"
         else:
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
             response.headers["Pragma"] = "no-cache"
             response.headers["Expires"] = "0"
+        # Fast gzip compression for text/JS/CSS/JSON responses (shrinks payload ~75-80%)
+        try:
+            accept_enc = (request.headers.get("Accept-Encoding") or "").lower()
+            mt = (response.mimetype or "").lower()
+            if (
+                "gzip" in accept_enc
+                and response.status_code == 200
+                and not response.direct_passthrough
+                and "Content-Encoding" not in response.headers
+                and mt in ("text/html", "text/css", "application/javascript", "text/javascript", "application/json", "image/svg+xml")
+            ):
+                raw = response.get_data()
+                if len(raw) >= 1024:
+                    gz = gzip.compress(raw, compresslevel=5)
+                    if len(gz) < len(raw):
+                        response.set_data(gz)
+                        response.headers["Content-Encoding"] = "gzip"
+                        response.headers["Content-Length"] = str(len(gz))
+                        vary = response.headers.get("Vary", "")
+                        if "Accept-Encoding" not in vary:
+                            response.headers["Vary"] = (vary + ", Accept-Encoding").lstrip(", ")
+        except Exception:
+            pass
         # Consume single-use verification pass token right after serving homepage so every fresh open re-verifies
         if getattr(request, "_consume_elite_clearance", False):
             response.delete_cookie("elite_clearance", path="/")

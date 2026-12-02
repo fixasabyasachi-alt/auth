@@ -138,7 +138,7 @@ def create_platform_user():
 
         raw_seller_enabled = body.get("seller_api_enabled")
         if raw_seller_enabled is None:
-            seller_api_enabled = 1 if db._plan_key(plan) in ("premium", "seller") else 0
+            seller_api_enabled = 1 if db._plan_key(plan) == "seller" else 0
         else:
             seller_api_enabled = 1 if str(raw_seller_enabled).lower() in ("1", "true", "yes", "on") else 0
 
@@ -502,7 +502,7 @@ def get_app_api_key(app_id):
             "seller_api_locked": True,
             "api_key": "",
             "data": None,
-            "message": "Seller API is locked on your current plan. Purchase Premium or Seller plan to unlock Seller API."
+            "message": "Seller API is locked on your current plan. Purchase Seller Plan (₹399/30d or ₹1,500/1yr) to unlock Seller API."
         })
     key_info = db.get_or_create_app_api_key(owner_id, app_id)
     return jsonify({"success": True, "seller_api_locked": False, "api_key": key_info["key_value"], "data": key_info})
@@ -523,7 +523,7 @@ def regenerate_app_api_key_endpoint(app_id):
         return jsonify({
             "success": False,
             "seller_api_locked": True,
-            "message": "Seller API access requires an active Premium or Seller plan."
+            "message": "Seller API access requires an active Seller Plan (₹399/30d or ₹1,500/1yr)."
         }), 403
     key_info = db.regenerate_app_api_key(owner_id, app_id)
     return jsonify({"success": True, "api_key": key_info["key_value"], "data": key_info})
@@ -800,13 +800,21 @@ def extend_key(key_id):
 def list_webhooks():
     owner_id = _platform_user_id()
     role = _platform_role()
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if role != "superadmin" and (sub.get("is_expired") or not sub.get("webhooks_active")):
+        return jsonify({
+            "success": True,
+            "webhooks_locked": True,
+            "data": [],
+            "message": "Webhooks & Logs require an active Seller Plan (₹399/30d or ₹1,500/1yr).",
+        })
     app_id = request.args.get("application_id")
     try:
         aid = int(app_id) if app_id and str(app_id).isdigit() else None
     except (TypeError, ValueError):
         aid = None
     wh = db.list_webhooks(owner_id, role, aid)
-    return jsonify({"success": True, "data": wh or []})
+    return jsonify({"success": True, "webhooks_locked": False, "data": wh or []})
 
 
 @platform_bp.route("/webhooks", methods=["POST"])
@@ -814,6 +822,13 @@ def list_webhooks():
 def create_webhook():
     owner_id = _platform_user_id()
     role = _platform_role()
+    sub = db.evaluate_user_subscription(owner_id, auto_pause=True)
+    if role != "superadmin" and (sub.get("is_expired") or not sub.get("webhooks_active")):
+        return jsonify({
+            "success": False,
+            "webhooks_locked": True,
+            "message": "Webhooks & Logs are not included in Free or Developer Plan. Upgrade to Seller Plan to unlock Webhooks.",
+        }), 403
     body = request.json or {}
     url = (body.get("url") or "").strip()
     if not url or not security.is_safe_webhook_url(url):
@@ -1485,11 +1500,11 @@ def approve_ticket_plan(ticket_id):
         return jsonify({"success": False, "message": "Ticket not found"}), 404
 
     body = request.json or {}
-    plan = (body.get("plan") or t.get("requested_plan") or "Premium").strip()
+    plan = (body.get("plan") or t.get("requested_plan") or "Developer").strip()
     plan_days = int(body.get("plan_days") if body.get("plan_days") is not None else (t.get("requested_days") or 30))
     seller_api_enabled = body.get("seller_api_enabled")
     if seller_api_enabled is None:
-        seller_api_enabled = db._plan_key(plan) in ("premium", "seller")
+        seller_api_enabled = db._plan_key(plan) == "seller"
     else:
         seller_api_enabled = str(seller_api_enabled).lower() in ("1", "true", "yes", "on")
     seller_api_days = int(body.get("seller_api_days") if body.get("seller_api_days") not in (None, "") else plan_days)
@@ -1560,8 +1575,16 @@ def set_ticket_status(ticket_id):
 @platform_bp.route("/tickets/<int:ticket_id>", methods=["DELETE"])
 @api_login_required
 def delete_support_ticket(ticket_id):
-    if _platform_role() != "superadmin":
-        return jsonify({"success": False, "message": "Owner access required"}), 403
+    role = _platform_role()
+    owner_id = _platform_user_id()
+    t = db.get_ticket(ticket_id)
+    if not t:
+        return jsonify({"success": False, "message": "Ticket not found"}), 404
+    if role != "superadmin":
+        if int(t["user_id"]) != int(owner_id):
+            return jsonify({"success": False, "message": "Access denied"}), 403
+        if (t.get("status") or "").lower() != "closed":
+            return jsonify({"success": False, "message": "Only the Owner can close or delete active tickets."}), 403
     if not db.delete_ticket(ticket_id):
         return jsonify({"success": False, "message": "Ticket not found"}), 404
     try:
@@ -1575,13 +1598,16 @@ def delete_support_ticket(ticket_id):
 @platform_bp.route("/tickets/clear-history", methods=["POST"])
 @api_login_required
 def clear_ticket_history():
-    if _platform_role() != "superadmin":
-        return jsonify({"success": False, "message": "Owner access required"}), 403
+    role = _platform_role()
+    owner_id = _platform_user_id()
     body = request.get_json(silent=True) or {}
     ticket_ids = body.get("ticket_ids")
     if ticket_ids is not None and not isinstance(ticket_ids, list):
         return jsonify({"success": False, "message": "ticket_ids must be a list"}), 400
-    removed = db.clear_closed_tickets(ticket_ids=ticket_ids)
+    removed = db.clear_closed_tickets(
+        ticket_ids=ticket_ids,
+        owner_user_id=None if role == "superadmin" else owner_id,
+    )
     try:
         from services import mongo_persistence
         mongo_persistence.trigger_sync_async()

@@ -4457,6 +4457,17 @@ async function apDelKey(id) {
 // ── Webhooks ──────────────────────────────────────────────────────────────────
 async function apWebhooks() {
   const res = await apFetch('/webhooks');
+  if (res && res.webhooks_locked) {
+    document.getElementById('ap-content').innerHTML = `
+      <div class="ap-card" style="padding:36px 26px; text-align:center; border:1px solid rgba(239,35,60,0.4);">
+        <div style="font-size:18px; font-weight:800; color:#fff; margin-bottom:8px;">Webhooks &amp; Logs Locked</div>
+        <p style="font-size:13.5px; color:var(--ap-muted); max-width:520px; margin:0 auto 18px;">
+          ${apEsc(res.message || 'Webhooks & Logs are included exclusively in the Seller Plan (₹399 / 30 Days or ₹1,500 / 1 Year).')}
+        </p>
+        <button class="ap-btn ap-btn-primary" onclick="apNav('tickets', document.getElementById('ap-nav-tickets'))">Upgrade to Seller Plan →</button>
+      </div>`;
+    return;
+  }
   const whs = res.data || [];
   document.getElementById('ap-content').innerHTML = `
     <div class="ap-card">
@@ -5305,10 +5316,10 @@ function apEnsurePUModal() {
       <div class="ap-form-row">
         <div class="ap-field">
           <label>Subscription Plan</label>
-          <select id="ap-pu-plan" class="ap-select" onchange="const s=document.getElementById('ap-pu-seller-api'); if(s) s.checked=(this.value!=='Free');">
-            <option value="Free">Free Trial (1 App, 10 Users, 10 Keys, No Seller API)</option>
-            <option value="Premium" selected>Premium (10 Apps, Unlimited Users/Keys, Seller API)</option>
-            <option value="Seller">Seller / Manager (Unlimited Apps/Users/Keys + Full Seller API)</option>
+          <select id="ap-pu-plan" class="ap-select" onchange="const s=document.getElementById('ap-pu-seller-api'); if(s) s.checked=(this.value==='Seller');">
+            <option value="Free">Free Trial (1 App, 10 Users, 10 Keys — Free)</option>
+            <option value="Developer" selected>Developer Plan (Unlimited Apps/Users/Licenses — ₹150/30d · ₹1,000/1yr)</option>
+            <option value="Seller">Seller Plan (Unlimited + Seller API + Discord Bot + Webhooks — ₹399/30d · ₹1,500/1yr)</option>
           </select>
         </div>
         <div class="ap-field">
@@ -5367,12 +5378,12 @@ async function apOpenPUModal(id, user, email, role, plan, credits, display_name,
   document.getElementById('ap-pu-email').value = email || '';
   document.getElementById('ap-pu-display').value = display_name || '';
   if (role) document.getElementById('ap-pu-role').value = role;
-  const normPlan = /seller|manager|enterprise/i.test(plan || '') ? 'Seller' : (/premium|pro|dev/i.test(plan || '') ? 'Premium' : (plan ? 'Free' : 'Premium'));
+  const normPlan = /seller|manager|enterprise/i.test(plan || '') ? 'Seller' : (/developer|premium|pro|paid/i.test(plan || '') ? 'Developer' : (plan ? 'Free' : 'Developer'));
   document.getElementById('ap-pu-plan').value = normPlan;
   const pdEl = document.getElementById('ap-pu-plan-days');
   if (pdEl) pdEl.value = (plan_days !== undefined && plan_days !== null) ? plan_days : (normPlan === 'Free' ? 0 : 30);
   const saEl = document.getElementById('ap-pu-seller-api');
-  if (saEl) saEl.checked = (seller_api_enabled !== undefined) ? Boolean(seller_api_enabled) : (normPlan !== 'Free');
+  if (saEl) saEl.checked = (seller_api_enabled !== undefined) ? Boolean(seller_api_enabled) : (normPlan === 'Seller');
   const sdEl = document.getElementById('ap-pu-seller-days');
   if (sdEl) sdEl.value = (seller_api_days !== undefined && seller_api_days !== null) ? seller_api_days : (normPlan === 'Free' ? 0 : 30);
   document.getElementById('ap-pu-credits').value = credits !== undefined ? credits : 9999;
@@ -5511,7 +5522,7 @@ async function apBootstrap() {
     const menuUsername = document.getElementById('ap-menu-username');
     if (menuUsername) menuUsername.textContent = AP_USER?.display_name || AP_USER?.username || 'User';
 
-    // Configure sidebar items based on role
+    // Configure sidebar items based on role & active subscription
     if (AP_USER?.role === 'superadmin') {
       document.getElementById('ap-nav-create-account')?.style.removeProperty('display');
       document.getElementById('ap-nav-pUsers')?.style.removeProperty('display');
@@ -5519,11 +5530,19 @@ async function apBootstrap() {
     } else {
       document.getElementById('ap-nav-create-account')?.style.setProperty('display', 'none', 'important');
       document.getElementById('ap-nav-pUsers')?.style.setProperty('display', 'none', 'important');
-      document.getElementById('ap-nav-discord-bot')?.style.setProperty('display', 'none', 'important');
+      if (AP_USER?.subscription?.discord_bot_active) {
+        document.getElementById('ap-nav-discord-bot')?.style.removeProperty('display');
+      } else {
+        document.getElementById('ap-nav-discord-bot')?.style.setProperty('display', 'none', 'important');
+      }
     }
 
-    // Populate active app selector list
-    await apPopulateAppSelector();
+    // Populate active app selector list instantly when server-rendered INITIAL_APPS is present
+    if (Array.isArray(window.INITIAL_APPS)) {
+      apPopulateAppSelectorDropdownOnly();
+    } else {
+      await apPopulateAppSelector();
+    }
 
     // Restore navigation / app workspace state on page reload / refresh
     let restored = false;
@@ -5552,7 +5571,7 @@ async function apBootstrap() {
         const hashMatch = hash.match(/^#\/([a-zA-Z0-9_-]+)/);
         const pageFromUrl = (pathMatch && pathMatch[1] !== 'app') ? pathMatch[1] : (hashMatch ? hashMatch[1] : null);
         const savedPage = pageFromUrl || (sessionStorage.getItem('ap-current-page') || 'applications');
-        const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot'];
+        const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'tickets'];
         const targetPage = validPages.includes(savedPage) ? savedPage : 'applications';
 
         const navItem = document.querySelector(`.ap-nav-item[data-page="${targetPage}"]`);
@@ -5584,7 +5603,7 @@ function apHandleRouteNavigation() {
     const pathMatch = path.match(/\/dashboard\/([a-zA-Z0-9_-]+)/);
     const hashMatch = hash.match(/^#\/([a-zA-Z0-9_-]+)/);
     const targetPage = (pathMatch && pathMatch[1] !== 'app') ? pathMatch[1] : (hashMatch ? hashMatch[1] : 'applications');
-    const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot'];
+    const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'tickets'];
     const resolvedPage = validPages.includes(targetPage) ? targetPage : 'applications';
     if (apActiveApp) {
       document.getElementById('ap-sb-app-workspace')?.style.setProperty('display', 'none');
@@ -8413,8 +8432,10 @@ async function apDiscordBotAction(action, btnEl) {
 }
 
 
-// ── Global Specular Pointer Highlight for Buttons & 3D Tilt for Cards (React Bits Animation) ──
+// ── Global Specular Pointer Highlight for Buttons & 3D Tilt for Cards (Optimized) ──
+let _apLastTiltedCard = null;
 document.addEventListener('pointermove', function(e) {
+  if (e.pointerType === 'touch') return;
   const btn = e.target.closest?.('.ap-btn, .authcloud-btn-primary, .btn-client-login, .btn-admin-login, .btn-hero-primary, .btn-hero-outline, .ah-dev-touch, .ah-dev-bookmark, .ah-dev-share, .ap-modal-close, .ap-tab-btn, .rb-pill-tab, .app-ws-tab, button');
   if (btn) {
     const r = btn.getBoundingClientRect();
@@ -8422,9 +8443,10 @@ document.addEventListener('pointermove', function(e) {
     btn.style.setProperty('--ry', (e.clientY - r.top).toFixed(0) + 'px');
   }
   const card = e.target.closest?.('.ap-card, .rb-3d-preview, .app-metric-card, .app-ql-card');
-  document.querySelectorAll('.ap-card, .rb-3d-preview, .app-metric-card, .app-ql-card').forEach(c => {
-    if (c !== card && c.style.transform) c.style.transform = '';
-  });
+  if (_apLastTiltedCard && _apLastTiltedCard !== card) {
+    _apLastTiltedCard.style.transform = '';
+    _apLastTiltedCard = null;
+  }
   if (card) {
     const r = card.getBoundingClientRect();
     const px = (e.clientX - r.left) / r.width - 0.5;
@@ -8432,5 +8454,6 @@ document.addEventListener('pointermove', function(e) {
     card.style.setProperty('--mx', (e.clientX - r.left).toFixed(0) + 'px');
     card.style.setProperty('--my', (e.clientY - r.top).toFixed(0) + 'px');
     card.style.transform = 'perspective(900px) rotateX(' + (-py * 6).toFixed(2) + 'deg) rotateY(' + (px * 6).toFixed(2) + 'deg) translateY(-2px)';
+    _apLastTiltedCard = card;
   }
 }, { passive: true });

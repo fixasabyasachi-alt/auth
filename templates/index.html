@@ -442,13 +442,13 @@ function ahMockTab(mode, btn) {
   btn?.parentElement?.querySelectorAll('.ah-mtab').forEach(b => b.classList.toggle('active', b === btn));
 }
 </script>
-<script src="{{ url_for('static', filename='js/silk-bg.js') }}" data-color="#a81028" data-sheen="#ff8fa3" data-speed="3.6" data-rotation="-0.785398"></script>
-<script src="{{ url_for('static', filename='js/light-rays-bg.js') }}" data-origin="top-center" data-color="#e11d38" data-opacity="0.28" data-glow="0.28" data-atmosphere="0.08" data-intensity="0.72"></script>
-<script src="{{ url_for('static', filename='js/shiny-text.js') }}"></script>
-<script src="{{ url_for('static', filename='js/star-border.js') }}"></script>
-<script src="{{ url_for('static', filename='js/spotlight-card.js') }}"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
-<script src="{{ url_for('static', filename='js/animated-content.js') }}"></script>
+<script src="{{ url_for('static', filename='js/silk-bg.js') }}" data-color="#a81028" data-sheen="#ff8fa3" data-speed="3.6" data-rotation="-0.785398" defer></script>
+<script src="{{ url_for('static', filename='js/light-rays-bg.js') }}" data-origin="top-center" data-color="#e11d38" data-opacity="0.28" data-glow="0.28" data-atmosphere="0.08" data-intensity="0.72" defer></script>
+<script src="{{ url_for('static', filename='js/shiny-text.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/star-border.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/spotlight-card.js') }}" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js" defer></script>
+<script src="{{ url_for('static', filename='js/animated-content.js') }}" defer></script>
 </body>
 </html>

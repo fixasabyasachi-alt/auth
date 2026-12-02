@@ -13,8 +13,19 @@ discord_bp = Blueprint("discord_bot_api", __name__, url_prefix="/api/auth-platfo
 
 def _check_superadmin():
     user = _platform_user()
-    if not user or user.get("role") != "superadmin":
-        return jsonify({"success": False, "message": "Discord Bot management is exclusively reserved for the primary Superadmin."}), 403
+    if not user:
+        return jsonify({"success": False, "message": "Authentication required"}), 401
+    if user.get("role") == "superadmin":
+        return None
+    if user.get("is_team_member"):
+        return jsonify({"success": False, "message": "Discord Bot management requires a Seller Plan owner account."}), 403
+    sub = db.evaluate_user_subscription(user["id"], auto_pause=True)
+    if sub.get("is_expired") or not sub.get("discord_bot_active"):
+        return jsonify({
+            "success": False,
+            "discord_bot_locked": True,
+            "message": "Discord Bot access requires an active Seller Plan (₹399 / 30 Days or ₹1,500 / 1 Year).",
+        }), 403
     return None
 
 

@@ -293,7 +293,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
               <strong>Billing &amp; Plans</strong>
             </div>
-            <div class="ap-profile-menu-item" onclick="apNav('tickets', document.getElementById('ap-nav-tickets')); setTimeout(()=>window.apOpenCreateTicketModal && apOpenCreateTicketModal('Premium'), 250); document.getElementById('ap-billing-corner-menu').classList.remove('open');">
+            <div class="ap-profile-menu-item" onclick="apNav('tickets', document.getElementById('ap-nav-tickets')); setTimeout(()=>window.apOpenCreateTicketModal && apOpenCreateTicketModal('Developer'), 250); document.getElementById('ap-billing-corner-menu').classList.remove('open');">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
               Buy Subscription Ticket
             </div>
@@ -360,15 +360,15 @@
 
 <div id="ap-toasts"></div>
 
-<script src="{{ url_for('static', filename='js/liquid-chrome-bg.js') }}" data-color="#b91c34" data-speed="0.18" data-amplitude="0.3" data-detail="4" data-thickness="1"></script>
-<script src="{{ url_for('static', filename='js/light-rays-bg.js') }}" data-origin="top-center" data-color="#e11d38" data-opacity="0.2" data-glow="0.24" data-atmosphere="0.06" data-intensity="0.65"></script>
-<script src="{{ url_for('static', filename='js/shiny-text.js') }}"></script>
-<script src="{{ url_for('static', filename='js/star-border.js') }}"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
-<script src="{{ url_for('static', filename='js/animated-content.js') }}"></script>
-<script src="{{ url_for('static', filename='js/auth-platform.js') }}?v=58.0"></script>
-<script src="{{ url_for('static', filename='js/plans-tickets.js') }}?v=3.0"></script>
+<script src="{{ url_for('static', filename='js/auth-platform.js') }}?v=59.0" defer></script>
+<script src="{{ url_for('static', filename='js/plans-tickets.js') }}?v=4.0" defer></script>
+<script src="{{ url_for('static', filename='js/liquid-chrome-bg.js') }}" data-color="#b91c34" data-speed="0.18" data-amplitude="0.3" data-detail="3" data-thickness="1" defer></script>
+<script src="{{ url_for('static', filename='js/light-rays-bg.js') }}" data-origin="top-center" data-color="#e11d38" data-opacity="0.2" data-glow="0.24" data-atmosphere="0.06" data-intensity="0.65" defer></script>
+<script src="{{ url_for('static', filename='js/shiny-text.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/star-border.js') }}" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js" defer></script>
+<script src="{{ url_for('static', filename='js/animated-content.js') }}" defer></script>
 <script>
   // Close topbar dropdown menus if clicking outside
   document.addEventListener('click', function(e) {

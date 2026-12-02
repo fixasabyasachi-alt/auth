@@ -119,35 +119,14 @@
     if (!data) return '';
     const atype = (m.attachment_type || '').toLowerCase();
     const aname = m.attachment_name || 'attachment';
+    const mt = m.message ? '8px' : '0';
     if (atype === 'image' || data.startsWith('data:image/')) {
-      return `
-        <div style="margin-top:${m.message ? '8px' : '0'};">
-          <img src="${data}" alt="${apAttr(aname)}"
-               onclick="apOpenImageLightbox(this.src, '${apAttr(aname)}')"
-               style="max-width:280px; max-height:260px; border-radius:10px; display:block; cursor:zoom-in; border:1px solid rgba(255,255,255,0.16);"/>
-          <div style="font-size:10.5px; color:var(--ap-muted); margin-top:4px;">${apEsc(aname)} · click to zoom</div>
-        </div>
-      `;
+      return `<div style="margin-top:${mt};white-space:normal;"><img src="${data}" alt="${apAttr(aname)}" onclick="apOpenImageLightbox(this.src, '${apAttr(aname)}')" style="max-width:280px;max-height:260px;border-radius:10px;display:block;cursor:zoom-in;border:1px solid rgba(255,255,255,0.16);"/><div style="font-size:10.5px;color:var(--ap-muted);margin-top:4px;">${apEsc(aname)} · click to zoom</div></div>`;
     }
     if (atype === 'audio' || data.startsWith('data:audio/')) {
-      return `
-        <div style="margin-top:${m.message ? '8px' : '0'}; min-width:220px;">
-          <div style="font-size:10.5px; color:#fecdd3; font-weight:700; margin-bottom:5px; display:flex; align-items:center; gap:5px;">
-            <span>🎤</span> Voice Note
-          </div>
-          <audio controls preload="metadata" src="${data}" style="width:100%; max-width:260px; height:36px; border-radius:8px;"></audio>
-        </div>
-      `;
+      return `<div style="margin-top:${mt};min-width:230px;white-space:normal;"><div style="font-size:11px;color:#fecdd3;font-weight:700;margin-bottom:6px;display:flex;align-items:center;gap:5px;"><span>🎤</span><span>Voice Note</span></div><audio controls preload="metadata" src="${data}" style="width:100%;max-width:270px;height:36px;display:block;border-radius:8px;"></audio></div>`;
     }
-    return `
-      <div style="margin-top:${m.message ? '8px' : '0'};">
-        <a href="${data}" download="${apAttr(aname)}"
-           style="display:inline-flex; align-items:center; gap:7px; padding:7px 11px; border-radius:8px; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.18); color:#f8fafc; font-size:12px; font-weight:600; text-decoration:none;">
-          <span>📎</span>
-          <span>${apEsc(aname)}</span>
-        </a>
-      </div>
-    `;
+    return `<div style="margin-top:${mt};white-space:normal;"><a href="${data}" download="${apAttr(aname)}" style="display:inline-flex;align-items:center;gap:7px;padding:7px 11px;border-radius:8px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.18);color:#f8fafc;font-size:12px;font-weight:600;text-decoration:none;"><span>📎</span><span>${apEsc(aname)}</span></a></div>`;
   }
 
   function renderPendingPreview() {
@@ -423,19 +402,18 @@
           </div>
           <div style="display:flex; gap:10px; flex-wrap:wrap;">
             ${!isOwner ? `
-              <button type="button" class="ap-btn ap-btn-primary" onclick="apOpenCreateTicketModal('Premium')">
+              <button type="button" class="ap-btn ap-btn-primary" onclick="apOpenCreateTicketModal('Developer')">
                 + Buy Plan Ticket
               </button>
               <button type="button" class="ap-btn ap-btn-ghost" onclick="apOpenCreateTicketModal('')">
                 + Free Support Ticket
               </button>
-            ` : `
-              ${closedTickets.length > 0 ? `
-                <button type="button" class="ap-btn ap-btn-danger" onclick="apClearTicketHistory()">
-                  Clear All History (${closedTickets.length})
-                </button>
-              ` : ''}
-            `}
+            ` : ''}
+            ${closedTickets.length > 0 ? `
+              <button type="button" class="ap-btn ap-btn-danger" onclick="apClearTicketHistory()">
+                Clear All History (${closedTickets.length})
+              </button>
+            ` : ''}
           </div>
         </div>
 
@@ -457,10 +435,10 @@
             <div style="font-size:12px; color:var(--ap-muted); margin-top:4px;">${limitText(sub.keys_used || 0, sub.max_keys ?? 10)} license keys</div>
           </div>
           <div class="ap-card" style="padding:18px 20px;">
-            <div class="ap-stat-lbl">Seller API Access</div>
+            <div class="ap-stat-lbl">Seller API · Bot · Webhooks</div>
             <div style="margin-top:8px;">${sellerLabel}</div>
             <div style="font-size:11.5px; color:var(--ap-muted); margin-top:6px;">
-              ${sub.seller_api_active ? 'Full /api/v1 &amp; bot integration ready' : 'Requires Premium or Seller plan'}
+              ${sub.seller_api_active ? 'Seller API, Discord Bot &amp; Webhooks ready' : 'Requires Seller Plan (₹399/mo · ₹1,500/yr)'}
             </div>
           </div>
         </div>
@@ -480,7 +458,7 @@
                 <div style="font-size:14.5px; font-weight:800; color:#fff;">Buy Plan / Seller API Ticket</div>
                 <div style="font-size:12px; color:var(--ap-muted); margin-top:3px;">Request payment QR, send screenshot, and activate instantly.</div>
               </div>
-              <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apOpenCreateTicketModal('Premium')">Buy Plan</button>
+              <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apOpenCreateTicketModal('Seller')">Buy Plan</button>
             </div>
           </div>
 
@@ -490,22 +468,26 @@
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:18px;">
               ${_cachedPlans.map(p => {
                 const isCurrent = (sub.plan_key === (p.id || '').toLowerCase()) && !sub.is_expired;
-                const highlight = p.id === 'Premium' || p.id === 'Seller';
+                const highlight = p.id === 'Developer' || p.id === 'Seller';
                 return `
-                  <div class="ap-card" style="padding:22px; display:flex; flex-direction:column; justify-content:space-between; border:1px solid ${p.id === 'Seller' ? 'rgba(239,35,60,0.48)' : 'var(--ap-border)'};">
+                  <div class="ap-card" style="padding:22px; display:flex; flex-direction:column; justify-content:space-between; border:1px solid ${p.id === 'Seller' ? 'rgba(239,35,60,0.52)' : 'var(--ap-border)'};">
                     <div>
                       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
                         <span style="font-size:18px; font-weight:800; color:#fff;">${apEsc(p.name)}</span>
-                        <span class="ap-badge ${p.id === 'Free' ? 'ap-badge-amber' : 'ap-badge-red'}">${apEsc(p.badge || p.id)}</span>
+                        <span class="ap-badge ${p.id === 'Free' ? 'ap-badge-amber' : (p.id === 'Developer' ? 'ap-badge-blue' : 'ap-badge-red')}">${apEsc(p.badge || p.id)}</span>
                       </div>
-                      <div style="font-size:24px; font-weight:800; color:#ff4d6d; margin-bottom:14px; font-family:var(--ap-mono);">${apEsc(p.price_label)}</div>
+                      <div style="font-size:22px; font-weight:800; color:#ff4d6d; font-family:var(--ap-mono);">${apEsc(p.price_label)}</div>
+                      ${p.price_yearly_label && p.id !== 'Free' ? `<div style="font-size:13px; font-weight:700; color:#cbd5e1; margin-top:3px; margin-bottom:14px; font-family:var(--ap-mono);">or ${apEsc(p.price_yearly_label)}</div>` : `<div style="margin-bottom:14px;"></div>`}
                       <ul style="list-style:none; padding:0; margin:0 0 18px; display:flex; flex-direction:column; gap:8px;">
-                        ${(p.features || []).map(f => `
-                          <li style="font-size:13px; color:#cbd5e1; display:flex; align-items:center; gap:8px;">
-                            <span style="color:${f.toLowerCase().includes('no seller') ? '#f87171' : '#22c55e'}; font-weight:800;">${f.toLowerCase().includes('no seller') ? '✕' : '✓'}</span>
-                            <span>${apEsc(f)}</span>
-                          </li>
-                        `).join('')}
+                        ${(p.features || []).map(f => {
+                          const isNo = f.toLowerCase().startsWith('no ');
+                          return `
+                            <li style="font-size:13px; color:${isNo ? '#94a3b8' : '#cbd5e1'}; display:flex; align-items:center; gap:8px;">
+                              <span style="color:${isNo ? '#f87171' : '#22c55e'}; font-weight:800;">${isNo ? '✕' : '✓'}</span>
+                              <span>${apEsc(f)}</span>
+                            </li>
+                          `;
+                        }).join('')}
                       </ul>
                     </div>
                     ${p.id === 'Free' ? `
@@ -514,7 +496,7 @@
                       </button>
                     ` : `
                       <button type="button" class="ap-btn ${highlight ? 'ap-btn-primary' : 'ap-btn-ghost'}" style="width:100%; justify-content:center;" onclick="apOpenCreateTicketModal('${apAttr(p.id)}')">
-                        ${isCurrent ? 'Renew / Extend ' + apEsc(p.id) : 'Buy ' + apEsc(p.id) + ' (Open Ticket)'}
+                        ${isCurrent ? 'Renew / Extend ' + apEsc(p.name) : 'Buy ' + apEsc(p.name) + ' (Open Ticket)'}
                       </button>
                     `}
                   </div>
@@ -541,7 +523,7 @@
               </div>
               <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apTicketsPage(_activeTicketId, true)" title="Refresh">↻</button>
             </div>
-            ${isOwner && _ticketListTab === 'history' && closedTickets.length > 0 ? `
+            ${_ticketListTab === 'history' && closedTickets.length > 0 ? `
               <div style="padding:9px 14px; border-bottom:1px solid rgba(239,35,60,0.25); background:rgba(239,35,60,0.08); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
                 <label style="display:inline-flex; align-items:center; gap:6px; font-size:11.5px; color:#f8fafc; cursor:pointer; font-weight:600;">
                   <input type="checkbox" id="ap-hist-select-all" onchange="apToggleAllHistCheckboxes(this.checked)" style="accent-color:#ef233c; width:14px; height:14px;"/>
@@ -569,7 +551,7 @@
                      style="padding:14px 16px; border-bottom:1px solid rgba(255,255,255,0.06); cursor:pointer; transition:background 0.15s; background:${_activeTicketId === t.id ? 'rgba(239,35,60,0.14)' : 'transparent'};">
                   <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:5px;">
                     <div style="display:flex; align-items:center; gap:6px;">
-                      ${isOwner && _ticketListTab === 'history' ? `
+                      ${_ticketListTab === 'history' ? `
                         <input type="checkbox" class="ap-hist-cb" value="${t.id}" onclick="event.stopPropagation(); apUpdateHistSelCount();" style="accent-color:#ef233c; width:14px; height:14px; cursor:pointer;"/>
                       ` : ''}
                       <span class="ap-mono" style="font-size:12.5px; font-weight:800; color:#ff4d6d;">${apEsc(t.ticket_number)}</span>
@@ -577,7 +559,7 @@
                     </div>
                     <div style="display:flex; align-items:center; gap:6px;">
                       ${statusBadge(t.status)}
-                      ${isOwner && _ticketListTab === 'history' ? `
+                      ${_ticketListTab === 'history' ? `
                         <button type="button" title="Clear this ticket from history"
                                 onclick="event.stopPropagation(); apDeleteTicket(${t.id}, '${apAttr(t.ticket_number)}')"
                                 style="background:rgba(239,35,60,0.16); border:1px solid rgba(239,35,60,0.4); color:#fca5a5; border-radius:6px; padding:2px 7px; font-size:11px; font-weight:700; cursor:pointer;">Clear</button>
@@ -673,9 +655,13 @@
             `}
             <button type="button" class="ap-btn ap-btn-danger ap-btn-sm" onclick="apDeleteTicket(${t.id}, '${apAttr(t.ticket_number)}')">Delete Ticket</button>
           ` : `
-            <span style="font-size:11px; color:var(--ap-muted); padding:4px 9px; border-radius:6px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08);">
-              ${t.status === 'closed' ? 'Archived Transcript (Read-Only)' : 'Managed by Owner'}
-            </span>
+            ${t.status === 'closed' ? `
+              <button type="button" class="ap-btn ap-btn-danger ap-btn-sm" onclick="apDeleteTicket(${t.id}, '${apAttr(t.ticket_number)}')">Clear from History</button>
+            ` : `
+              <span style="font-size:11px; color:var(--ap-muted); padding:4px 9px; border-radius:6px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08);">
+                Only Owner can close tickets
+              </span>
+            `}
           `}
         </div>
       </div>
@@ -684,14 +670,14 @@
         <!-- Owner 1-Click Plan Approval & Activation Bar -->
         <div style="padding:12px 18px; border-bottom:1px solid rgba(239,35,60,0.28); background:rgba(239,35,60,0.08); display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
           <span style="font-size:11.5px; font-weight:800; color:#ff6b81; text-transform:uppercase; letter-spacing:0.6px;">Owner Activate:</span>
-          <select id="ap-approve-plan" class="ap-select" style="width:auto; min-width:130px; padding:6px 32px 6px 10px; font-size:12px;">
-            <option value="Premium" ${t.requested_plan === 'Premium' ? 'selected' : ''}>Premium (10 Apps + Seller API)</option>
-            <option value="Seller" ${t.requested_plan === 'Seller' ? 'selected' : ''}>Seller (Unlimited + Seller API)</option>
+          <select id="ap-approve-plan" class="ap-select" onchange="const cb=document.getElementById('ap-approve-seller-api'); if(cb) cb.checked=(this.value==='Seller');" style="width:auto; min-width:155px; padding:6px 32px 6px 10px; font-size:12px;">
+            <option value="Developer" ${(t.requested_plan === 'Developer' || t.requested_plan === 'Premium') ? 'selected' : ''}>Developer Plan (Unlimited Apps/Users/Keys)</option>
+            <option value="Seller" ${t.requested_plan === 'Seller' ? 'selected' : ''}>Seller Plan (Unlimited + Seller API + Bot + Webhooks)</option>
             <option value="Free" ${t.requested_plan === 'Free' ? 'selected' : ''}>Free Trial (1 App / 10 Users)</option>
           </select>
           <input id="ap-approve-days" type="number" class="ap-input" value="${t.requested_days || 30}" min="0" placeholder="Days (0=Life)" title="Plan Days (0 = Lifetime)" style="width:92px; padding:6px 10px; font-size:12px;"/>
           <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#f8fafc; cursor:pointer;">
-            <input type="checkbox" id="ap-approve-seller-api" checked style="accent-color:#ef233c; width:14px; height:14px;"/>
+            <input type="checkbox" id="ap-approve-seller-api" ${t.requested_plan === 'Seller' ? 'checked' : ''} style="accent-color:#ef233c; width:14px; height:14px;"/>
             Seller API
           </label>
           <input id="ap-approve-seller-days" type="number" class="ap-input" value="${t.requested_days || 30}" min="0" placeholder="API Days" title="Seller API Days (0 = Lifetime)" style="width:88px; padding:6px 10px; font-size:12px;"/>
@@ -721,10 +707,10 @@
                 ${isOwnerMsg ? '<span style="background:rgba(239,35,60,0.22);color:#ff6b81;padding:1px 6px;border-radius:4px;font-size:9.5px;font-weight:800;margin-left:5px;">OWNER</span>' : ''}
                 <span style="margin-left:6px;opacity:0.7;">${apEsc(m.created_at || '')}</span>
               </div>
-              <div style="padding:10px 14px; border-radius:14px; font-size:13px; line-height:1.5; white-space:pre-wrap; word-break:break-word;
+              <div style="padding:10px 14px; border-radius:14px; font-size:13px; line-height:1.5; word-break:break-word;
                           background:${isMe ? 'linear-gradient(135deg, rgba(239,35,60,0.28), rgba(185,16,44,0.24))' : 'rgba(255,255,255,0.06)'};
                           border:1px solid ${isMe ? 'rgba(255,100,120,0.35)' : 'rgba(255,255,255,0.12)'};
-                          color:#f8fafc;">${m.message ? apEsc(m.message) : ''}${attHtml}</div>
+                          color:#f8fafc;">${m.message ? `<div style="white-space:pre-wrap;">${apEsc(m.message)}</div>` : ''}${attHtml}</div>
             </div>
           `;
         }).join('')}
@@ -940,21 +926,20 @@
             <div class="ap-form-row">
               <div class="ap-field">
                 <label>Select Plan</label>
-                <select id="ap-tk-plan" class="ap-select">
-                  <option value="Premium" ${presetPlan === 'Premium' ? 'selected' : ''}>Premium (10 Apps + Seller API)</option>
-                  <option value="Seller" ${presetPlan === 'Seller' ? 'selected' : ''}>Seller / Manager (Unlimited + Seller API)</option>
+                <select id="ap-tk-plan" class="ap-select" onchange="apUpdateTicketPricePreview()">
+                  <option value="Developer" ${(presetPlan === 'Developer' || presetPlan === 'Premium') ? 'selected' : ''}>Developer Plan — ₹150/30d · ₹1,000/1yr</option>
+                  <option value="Seller" ${presetPlan === 'Seller' ? 'selected' : ''}>Seller Plan — ₹399/30d · ₹1,500/1yr</option>
                 </select>
               </div>
               <div class="ap-field">
                 <label>Duration</label>
-                <select id="ap-tk-days" class="ap-select">
+                <select id="ap-tk-days" class="ap-select" onchange="apUpdateTicketPricePreview()">
                   <option value="30" selected>30 Days (1 Month)</option>
-                  <option value="90">90 Days (3 Months)</option>
                   <option value="365">365 Days (1 Year)</option>
-                  <option value="0">Lifetime</option>
                 </select>
               </div>
             </div>
+            <div id="ap-tk-price-banner" style="margin:-4px 0 12px; padding:8px 12px; border-radius:8px; background:rgba(239,35,60,0.1); border:1px solid rgba(239,35,60,0.28); font-size:12.5px; color:#fecdd3; font-weight:700;"></div>
             <div class="ap-form-row">
               <div class="ap-field">
                 <label>Payment Method</label>
@@ -982,12 +967,27 @@
       </div>
     `;
     document.body.appendChild(m);
+    window.apUpdateTicketPricePreview();
+  };
+
+  window.apUpdateTicketPricePreview = function () {
+    const plan = document.getElementById('ap-tk-plan')?.value || 'Developer';
+    const days = parseInt(document.getElementById('ap-tk-days')?.value || '30', 10);
+    const el = document.getElementById('ap-tk-price-banner');
+    if (!el) return;
+    if (plan === 'Seller') {
+      const price = days >= 365 ? '₹1,500 (1 Year)' : '₹399 (30 Days)';
+      el.textContent = `Seller Plan · ${price} — Unlimited Apps/Users/Keys + Seller API + Discord Bot + Webhooks`;
+    } else {
+      const price = days >= 365 ? '₹1,000 (1 Year)' : '₹150 (30 Days)';
+      el.textContent = `Developer Plan · ${price} — Unlimited Apps/Users/Licenses (No Seller API / Discord Bot / Webhooks)`;
+    }
   };
 
   window.apSubmitCreateTicket = async function (e) {
     e.preventDefault();
     const ticket_type = document.getElementById('ap-tk-type')?.value || 'purchase';
-    const requested_plan = ticket_type === 'purchase' ? (document.getElementById('ap-tk-plan')?.value || 'Premium') : '';
+    const requested_plan = ticket_type === 'purchase' ? (document.getElementById('ap-tk-plan')?.value || 'Developer') : '';
     const requested_days = ticket_type === 'purchase' ? parseInt(document.getElementById('ap-tk-days')?.value || '30', 10) : 0;
     const payment_method = ticket_type === 'purchase' ? (document.getElementById('ap-tk-method')?.value || '') : '';
     const payment_reference = ticket_type === 'purchase' ? (document.getElementById('ap-tk-ref')?.value || '') : '';

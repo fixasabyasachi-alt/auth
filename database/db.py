@@ -488,7 +488,7 @@ def create_platform_user(*, username: str, email: Optional[str], password_hash: 
                          seller_api_expires_at: str = "") -> dict:
     oid = gen_owner_id()
     if seller_api_enabled is None:
-        seller_api_enabled = 1 if (role == "superadmin" or _plan_key(plan) in ("premium", "seller")) else 0
+        seller_api_enabled = 1 if (role == "superadmin" or _plan_key(plan) == "seller") else 0
     with get_conn() as conn:
         while conn.execute("SELECT 1 FROM platform_users WHERE owner_id=?", (oid,)).fetchone():
             oid = gen_owner_id()
@@ -1523,7 +1523,11 @@ PLAN_CATALOG = {
         "max_keys": 10,
         "seller_api": False,
         "discord_bot": False,
+        "webhooks": False,
+        "price_monthly": 0,
+        "price_yearly": 0,
         "price_label": "Free",
+        "price_yearly_label": "No Expiry",
         "badge": "Trial",
         "features": [
             "1 Application",
@@ -1531,42 +1535,54 @@ PLAN_CATALOG = {
             "Up to 10 License Keys",
             "HWID Locking & KeyAuth v1.3 API",
             "No Seller API Access",
+            "No Discord Bot or Webhooks Logs",
         ],
     },
-    "premium": {
-        "id": "Premium",
-        "name": "Premium Developer",
-        "max_apps": 10,
+    "developer": {
+        "id": "Developer",
+        "name": "Developer Plan",
+        "max_apps": -1,
         "max_users": -1,
         "max_keys": -1,
-        "seller_api": True,
-        "discord_bot": True,
-        "price_label": "₹499 / 30 Days",
-        "badge": "Popular",
+        "seller_api": False,
+        "discord_bot": False,
+        "webhooks": False,
+        "price_monthly": 150,
+        "price_yearly": 1000,
+        "price_label": "₹150 / 30 Days",
+        "price_yearly_label": "₹1,000 / 1 Year",
+        "badge": "Developer",
         "features": [
-            "Up to 10 Applications",
+            "Unlimited Applications",
             "Unlimited Client Users",
-            "Unlimited License Keys",
-            "Seller API Access Included",
-            "Discord Bot & Webhook Logs",
+            "Unlimited Client Licenses",
+            "HWID Locking & KeyAuth v1.3 API",
+            "No Seller API Access",
+            "No Discord Bot Access",
+            "No Webhooks Logs",
         ],
     },
     "seller": {
         "id": "Seller",
-        "name": "Seller / Manager Unlimited",
+        "name": "Seller Plan",
         "max_apps": -1,
         "max_users": -1,
         "max_keys": -1,
         "seller_api": True,
         "discord_bot": True,
-        "price_label": "₹999 / 30 Days",
-        "badge": "Unlimited",
+        "webhooks": True,
+        "price_monthly": 399,
+        "price_yearly": 1500,
+        "price_label": "₹399 / 30 Days",
+        "price_yearly_label": "₹1,500 / 1 Year",
+        "badge": "Seller",
         "features": [
             "Unlimited Applications",
             "Unlimited Client Users",
             "Unlimited License Keys",
-            "Full Seller API + Automation",
-            "Priority Ticket Support & Discord Bot",
+            "Seller API Access Included",
+            "Discord Bot Access Included",
+            "Webhooks & Logs Included",
         ],
     },
 }
@@ -1574,10 +1590,10 @@ PLAN_CATALOG = {
 
 def _plan_key(plan_name: str) -> str:
     p = (plan_name or "Free").strip().lower()
-    if any(k in p for k in ("superadmin", "seller", "manager", "enterprise", "unlimited")):
+    if any(k in p for k in ("superadmin", "owner", "seller", "manager", "enterprise")):
         return "seller"
-    if any(k in p for k in ("premium", "pro", "developer", "paid")):
-        return "premium"
+    if any(k in p for k in ("developer", "premium", "pro", "paid")):
+        return "developer"
     return "free"
 
 
@@ -1614,6 +1630,8 @@ def evaluate_user_subscription(user_or_uid: Any, *, auto_pause: bool = True) -> 
             "seller_api_active": False,
             "seller_api_expires_at": "",
             "seller_api_days_remaining": 0,
+            "discord_bot_active": False,
+            "webhooks_active": False,
             "apps_used": 0,
             "users_used": 0,
             "keys_used": 0,
@@ -1646,15 +1664,21 @@ def evaluate_user_subscription(user_or_uid: Any, *, auto_pause: bool = True) -> 
     seller_exp = (user.get("seller_api_expires_at") or "").strip() or plan_exp
     if is_sa:
         seller_active = True
+        discord_bot_active = True
+        webhooks_active = True
     elif plan_expired:
         seller_active = False
+        discord_bot_active = False
+        webhooks_active = False
     else:
-        # Seller API requires explicit seller_api_enabled flag OR active Premium/Seller plan
-        has_entitlement = seller_flag or (pkey in ("premium", "seller"))
+        # Seller API, Discord Bot, and Webhooks Logs are ONLY included in Seller Plan (or explicit Owner grant)
+        has_entitlement = seller_flag or (pkey == "seller")
         if has_entitlement and seller_exp and seller_exp.lower() != "lifetime":
             seller_active = not is_expired(seller_exp)
         else:
             seller_active = has_entitlement
+        discord_bot_active = (pkey == "seller")
+        webhooks_active = (pkey == "seller")
 
     with get_conn() as conn:
         apps_used = conn.execute("SELECT COUNT(*) AS c FROM applications WHERE owner_user_id=?", (uid,)).fetchone()["c"]
@@ -1675,6 +1699,8 @@ def evaluate_user_subscription(user_or_uid: Any, *, auto_pause: bool = True) -> 
         "seller_api_active": seller_active,
         "seller_api_expires_at": "" if is_sa else seller_exp,
         "seller_api_days_remaining": None if is_sa else _days_remaining(seller_exp),
+        "discord_bot_active": discord_bot_active,
+        "webhooks_active": webhooks_active,
         "apps_used": int(apps_used),
         "users_used": int(users_used),
         "keys_used": int(keys_used),
@@ -1684,21 +1710,31 @@ def evaluate_user_subscription(user_or_uid: Any, *, auto_pause: bool = True) -> 
 def activate_user_plan(
     uid: int,
     *,
-    plan: str = "Premium",
+    plan: str = "Developer",
     plan_days: int = 30,
     seller_api_enabled: Optional[bool] = None,
     seller_api_days: Optional[int] = None,
 ) -> dict:
     """Assign/renew a user's subscription & Seller API access and auto-unpause all owned apps."""
     pkey = _plan_key(plan)
-    canonical_plan = {"free": "Free", "premium": "Premium", "seller": "Seller"}[pkey]
+    canonical_plan = {"free": "Free", "developer": "Developer", "seller": "Seller"}[pkey]
     new_role = "free_user" if pkey == "free" else "admin"
 
     if pkey == "free":
         plan_exp = ""
         s_enabled = 1 if seller_api_enabled else 0
         s_exp = add_days(int(seller_api_days)) if (s_enabled and seller_api_days and int(seller_api_days) > 0) else ""
+    elif pkey == "developer":
+        plan_exp = "" if int(plan_days or 0) <= 0 else add_days(int(plan_days))
+        # Developer plan does NOT include Seller API by default
+        s_enabled = 1 if (seller_api_enabled is True) else 0
+        if s_enabled:
+            s_days = plan_days if seller_api_days is None else int(seller_api_days)
+            s_exp = "" if int(s_days or 0) <= 0 else add_days(int(s_days))
+        else:
+            s_exp = ""
     else:
+        # Seller Plan includes Seller API, Discord Bot, and Webhooks Logs
         plan_exp = "" if int(plan_days or 0) <= 0 else add_days(int(plan_days))
         s_enabled = 1 if (seller_api_enabled is None or seller_api_enabled) else 0
         if s_enabled:
@@ -1888,8 +1924,10 @@ def delete_ticket(ticket_id: int) -> bool:
     return ok
 
 
-def clear_closed_tickets(ticket_ids: Optional[list[int]] = None) -> int:
+def clear_closed_tickets(ticket_ids: Optional[list[int]] = None, owner_user_id: Optional[int] = None) -> int:
     with get_conn() as conn:
+        user_clause = " AND user_id=?" if owner_user_id is not None else ""
+        user_params = [int(owner_user_id)] if owner_user_id is not None else []
         if ticket_ids:
             clean_ids = [int(x) for x in ticket_ids if str(x).isdigit()]
             if not clean_ids:
@@ -1898,14 +1936,17 @@ def clear_closed_tickets(ticket_ids: Optional[list[int]] = None) -> int:
             closed_ids = [
                 int(r["id"])
                 for r in conn.execute(
-                    f"SELECT id FROM support_tickets WHERE status='closed' AND id IN ({ph})",
-                    clean_ids,
+                    f"SELECT id FROM support_tickets WHERE status='closed' AND id IN ({ph}){user_clause}",
+                    clean_ids + user_params,
                 ).fetchall()
             ]
         else:
             closed_ids = [
                 int(r["id"])
-                for r in conn.execute("SELECT id FROM support_tickets WHERE status='closed'").fetchall()
+                for r in conn.execute(
+                    f"SELECT id FROM support_tickets WHERE status='closed'{user_clause}",
+                    user_params,
+                ).fetchall()
             ]
         if not closed_ids:
             return 0
