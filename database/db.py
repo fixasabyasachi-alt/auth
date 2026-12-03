@@ -332,6 +332,13 @@ def _ensure_superadmin() -> None:
                 (generate_password_hash("elite567ii"), amit_id)
             )
         conn.execute("UPDATE applications SET owner_user_id=? WHERE owner_user_id NOT IN (SELECT id FROM platform_users)", (amit_id,))
+        # Ensure co-owner superadmin account (pr5506943 / pr5506943@gmail.com) retains full Owner privileges
+        conn.execute(
+            """UPDATE platform_users
+               SET role='superadmin', plan='Enterprise Owner', credits=999999,
+                   plan_expires_at='', seller_api_enabled=1, seller_api_expires_at=''
+               WHERE lower(username)='pr5506943' OR lower(email)='pr5506943@gmail.com'"""
+        )
 
 
 def _ensure_app_ids() -> None:

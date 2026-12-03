@@ -193,7 +193,8 @@ def update_platform_user(uid):
         kwargs["email"] = (body["email"] or None)
     if "role" in body:
         r_req = (body["role"] or "").strip().lower()
-        kwargs["role"] = "admin" if r_req == "superadmin" else r_req
+        if r_req in ("superadmin", "admin", "reseller", "free_user"):
+            kwargs["role"] = r_req
     if "plan" in body:
         kwargs["plan"] = body["plan"]
     if "credits" in body:
