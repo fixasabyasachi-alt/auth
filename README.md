@@ -1,4 +1,14 @@
-﻿# SynDex Auth Platform — Standalone Authentication & Licensing System
+﻿---
+title: ELITE AUTH
+emoji: 🛡️
+colorFrom: red
+colorTo: gray
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
+# SynDex Auth Platform — Standalone Authentication & Licensing System
 
 A high-performance, self-hosted, **KeyAuth-compatible** software licensing and authentication platform built with Python & Flask.
 

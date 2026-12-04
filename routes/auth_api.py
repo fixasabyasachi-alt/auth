@@ -589,7 +589,7 @@ def reset_password_api():
 
 # ── OAuth Routes ──────────────────────────────────────────────────────────────
 
-_CANONICAL_GOOGLE_CALLBACK = "https://elite-auth-api-khe1.onrender.com/auth/oauth/google/callback"
+_CANONICAL_GOOGLE_CALLBACK = "https://www.eliteauth.online/auth/oauth/google/callback"
 _CONSUMED_OAUTH_JTIS: set[str] = set()
 
 
@@ -612,14 +612,17 @@ def _is_allowed_return_origin(origin: str) -> bool:
     o = (origin or "").strip().rstrip("/").lower()
     if not o:
         return False
+    if o.startswith("https://") and o.endswith(".hf.space"):
+        return True
     allowed = {
         "https://www.eliteauth.online",
         "https://eliteauth.online",
-        "https://elite-auth-api-khe1.onrender.com",
         "http://localhost:2011",
         "http://127.0.0.1:2011",
         "http://localhost:5000",
         "http://127.0.0.1:5000",
+        "http://localhost:7860",
+        "http://127.0.0.1:7860",
     }
     for c in getattr(cfg, "CORS_ORIGINS", []) or []:
         allowed.add(c.strip().rstrip("/").lower())

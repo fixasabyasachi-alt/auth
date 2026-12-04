@@ -110,6 +110,7 @@ def is_cors_allowed(origin: str) -> bool:
         if (
             hostname.endswith(".vercel.app")
             or hostname.endswith(".onrender.com")
+            or hostname.endswith(".hf.space")
             or hostname.endswith("elitereselling.online")
             or hostname.endswith("eliteauth.online")
             or hostname in ("localhost", "127.0.0.1")

@@ -743,23 +743,23 @@ def create_app():
             print(f"[Warning] MongoDB sync disabled: {e}")
 
         try:
-            # Keepalive self-ping loop to prevent Render from going to sleep
+            # Keepalive self-ping loop (Hugging Face Spaces / public host)
             import threading, time, requests
             def _keepalive_loop():
-                time.sleep(10)
-                urls = [
-                    "https://elitereselling-auth.vercel.app/health",
-                    "https://elite-auth-api-khe1.onrender.com/health"
-                ]
+                time.sleep(15)
+                urls = ["https://www.eliteauth.online/health"]
+                space_host = (os.environ.get("SPACE_HOST") or "").strip()
+                if space_host:
+                    urls.append(f"https://{space_host}/health")
                 headers = {"User-Agent": "EliteAuth-Keepalive/2.0"}
                 while True:
-                    time.sleep(180)  # Ping every 3 minutes (Render free tier sleeps after 15m)
+                    time.sleep(300)  # Ping every 5 minutes
                     for u in urls:
                         try:
                             requests.get(u, headers=headers, timeout=12)
                         except Exception:
                             pass
-            t_keep = threading.Thread(target=_keepalive_loop, daemon=True, name="render-keepalive-loop")
+            t_keep = threading.Thread(target=_keepalive_loop, daemon=True, name="keepalive-loop")
             t_keep.start()
         except Exception as e:
             print(f"[Warning] Keepalive loop failed to start: {e}")
