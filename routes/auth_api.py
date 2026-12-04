@@ -145,42 +145,79 @@ def _send_email_message(to_email: str, subject: str, body_text: str) -> tuple[bo
         except Exception as e:
             return False, str(e)
 
-    user = _get_runtime_val("SMTP_USER", "smtp_user", "")
-    pwd = _get_runtime_val("SMTP_PASS", "smtp_pass", "").replace(" ", "")
-    host = _get_runtime_val("SMTP_HOST", "smtp_host", "") or ("smtp.gmail.com" if user else "")
-    port_raw = _get_runtime_val("SMTP_PORT", "smtp_port", "465" if host == "smtp.gmail.com" else "587")
-    port = int(port_raw or "465")
-    sender = _get_runtime_val("SMTP_FROM", "smtp_from", "") or user
+    user = _get_runtime_val("SMTP_USER", "smtp_user", "").strip().strip('"').strip("'")
+    pwd = _get_runtime_val("SMTP_PASS", "smtp_pass", "").strip().strip('"').strip("'").replace(" ", "")
+    host = (_get_runtime_val("SMTP_HOST", "smtp_host", "") or ("smtp.gmail.com" if user else "")).strip().strip('"').strip("'")
+    port_raw = _get_runtime_val("SMTP_PORT", "smtp_port", "465" if host == "smtp.gmail.com" else "587").strip().strip('"').strip("'")
+    try:
+        port = int(port_raw or "465")
+    except ValueError:
+        port = 465
+    sender = (_get_runtime_val("SMTP_FROM", "smtp_from", "") or user).strip().strip('"').strip("'")
     if not (host and user and pwd):
         return False, "smtp_not_configured"
     try:
+        import socket
+        import ssl
+
         msg = EmailMessage()
         msg["Subject"] = subject
         msg["From"] = sender
         msg["To"] = to_email
         msg.set_content(body_text)
+
+        # Force IPv4 target on serverless/Linux (Vercel Lambda lacks outbound IPv6) while preserving TLS SNI
+        ipv4_host = host
+        try:
+            infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+            if infos:
+                ipv4_host = infos[0][4][0]
+        except Exception:
+            ipv4_host = host
+
+        ssl_ctx = ssl.create_default_context()
         ports_to_try = [port, 587 if port == 465 else 465]
         last_err = ""
         for p in ports_to_try:
             try:
                 if p == 465:
-                    with smtplib.SMTP_SSL(host, p, timeout=12) as s:
-                        s.login(user, pwd)
-                        s.send_message(msg)
+                    s = smtplib.SMTP_SSL(timeout=5.5, context=ssl_ctx)
+                    s._host = host
+                    s.sock = ssl_ctx.wrap_socket(
+                        socket.create_connection((ipv4_host, p), timeout=5.5),
+                        server_hostname=host,
+                    )
+                    s.file = None
+                    code_r, resp_r = s.getreply()
+                    if code_r != 220:
+                        raise smtplib.SMTPConnectError(code_r, resp_r)
+                    s.ehlo()
+                    s.login(user, pwd)
+                    s.send_message(msg)
+                    try:
+                        s.quit()
+                    except Exception:
+                        pass
                 else:
-                    with smtplib.SMTP(host, p, timeout=12) as s:
-                        s.ehlo()
-                        s.starttls()
-                        s.ehlo()
-                        s.login(user, pwd)
-                        s.send_message(msg)
+                    s = smtplib.SMTP(timeout=5.5)
+                    s.connect(ipv4_host, p)
+                    s._host = host
+                    s.ehlo()
+                    s.starttls(context=ssl_ctx)
+                    s.ehlo()
+                    s.login(user, pwd)
+                    s.send_message(msg)
+                    try:
+                        s.quit()
+                    except Exception:
+                        pass
                 return True, f"sent_smtp_{p}"
             except Exception as exc:
-                last_err = str(exc)
+                last_err = f"{type(exc).__name__}: {str(exc)[:180]}"
                 continue
         return False, last_err or "smtp_failed"
     except Exception as e:
-        return False, str(e)
+        return False, f"{type(e).__name__}: {str(e)[:180]}"
 
 
 def _send_reset_email(to_email: str, username: str, code: str) -> tuple[bool, str]:
@@ -332,7 +369,8 @@ def register_send_code_api():
             }), 503
         return jsonify({
             "success": False,
-            "message": f"Failed to deliver verification code to {parsed['email']}. Please verify the Gmail address and try again.",
+            "smtp_error": str(reason or "smtp_failed")[:200],
+            "message": f"Failed to deliver verification code to {parsed['email']}. Please verify the Gmail address and try again, or use 'Continue with Google' below.",
         }), 502
 
     return jsonify({
