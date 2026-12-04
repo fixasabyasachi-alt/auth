@@ -25,7 +25,14 @@ log = logging.getLogger("elite.mongo_persist")
 
 BUCKET = "db_snapshots"
 SNAPSHOT_NAME = "syndex_auth.sqlite3"
-KEEP_VERSIONS = 3
+KEEP_VERSIONS = 25
+_IS_PRODUCTION_HOST = bool(
+    os.environ.get("VERCEL")
+    or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
+    or os.environ.get("RENDER")
+    or os.environ.get("SPACE_HOST")
+    or os.environ.get("ALLOW_LOCAL_MONGO_SYNC") == "1"
+)
 
 _state = {
     "ok": False,
@@ -33,15 +40,17 @@ _state = {
     "last_error": "",
     "restored": False,
     "uri_count": len(MONGODB_URIS),
+    "stats": None,
 }
 _stop = threading.Event()
 _thread: Optional[threading.Thread] = None
 _lock = threading.Lock()
+_last_known_stats: dict = {"users": 0, "apps": 0, "creds": 0, "keys": 0, "score": 0}
 
 
 def _client(uri: str):
     from pymongo import MongoClient
-    return MongoClient(uri, serverSelectionTimeoutMS=4000, connectTimeoutMS=4000)
+    return MongoClient(uri, serverSelectionTimeoutMS=5000, connectTimeoutMS=5000)
 
 
 def _bucket(client):
@@ -53,50 +62,186 @@ def _db_path() -> str:
     return os.path.abspath(AUTH_DB_PATH)
 
 
+def _inspect_sqlite_file(file_path: str) -> dict:
+    """Return non-sensitive row counts for anti-wipe protection & recovery ranking."""
+    stats = {"users": 0, "apps": 0, "creds": 0, "keys": 0, "score": 0}
+    try:
+        con = sqlite3.connect(file_path, timeout=5)
+        try:
+            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            if "platform_users" in tables:
+                stats["users"] = int(con.execute("SELECT COUNT(*) FROM platform_users").fetchone()[0])
+            if "applications" in tables:
+                stats["apps"] = int(con.execute("SELECT COUNT(*) FROM applications").fetchone()[0])
+            if "auth_credentials" in tables:
+                stats["creds"] = int(con.execute("SELECT COUNT(*) FROM auth_credentials").fetchone()[0])
+            if "license_keys" in tables:
+                stats["keys"] = int(con.execute("SELECT COUNT(*) FROM license_keys").fetchone()[0])
+            stats["score"] = stats["apps"] * 20 + stats["users"] * 10 + stats["creds"] + stats["keys"]
+        finally:
+            con.close()
+    except Exception:
+        pass
+    return stats
+
+
+def _inspect_sqlite_bytes(raw: bytes) -> dict:
+    if not raw or len(raw) < 100 or not raw.startswith(b"SQLite format 3\x00"):
+        return {"users": 0, "apps": 0, "creds": 0, "keys": 0, "score": 0}
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite3")
+    try:
+        tmp.write(raw)
+        tmp.close()
+        return _inspect_sqlite_file(tmp.name)
+    finally:
+        try:
+            os.unlink(tmp.name)
+        except OSError:
+            pass
+
+
+def audit_clusters(limit_per_cluster: int = 8) -> list[dict]:
+    """Read-only summary of GridFS snapshots & orphan chunks across all configured MongoDB clusters."""
+    out = []
+    for idx, uri in enumerate(MONGODB_URIS, 1):
+        entry = {"cluster": idx, "ok": False, "snapshots": [], "orphans": [], "error": ""}
+        try:
+            client = _client(uri)
+            try:
+                db_obj = client[MONGODB_DB_NAME]
+                bucket = _bucket(client)
+                files_col = db_obj[f"{BUCKET}.files"]
+                chunks_col = db_obj[f"{BUCKET}.chunks"]
+                live_ids = set()
+                for gf in bucket.find({"filename": SNAPSHOT_NAME}).sort("uploadDate", -1).limit(limit_per_cluster):
+                    live_ids.add(gf._id)
+                    raw = gf.read()
+                    st = _inspect_sqlite_bytes(raw)
+                    entry["snapshots"].append({
+                        "id": str(gf._id),
+                        "date": gf.upload_date.isoformat() if gf.upload_date else "",
+                        "bytes": len(raw),
+                        **st,
+                    })
+                all_live_ids = {d["_id"] for d in files_col.find({}, {"_id": 1})}
+                orphan_groups: dict = {}
+                for ch in chunks_col.find({}):
+                    fid = ch.get("files_id")
+                    if fid not in all_live_ids:
+                        orphan_groups.setdefault(fid, []).append(ch)
+                for fid, chs in orphan_groups.items():
+                    chs.sort(key=lambda x: x.get("n", 0))
+                    blob = b"".join(c.get("data", b"") for c in chs)
+                    st = _inspect_sqlite_bytes(blob)
+                    entry["orphans"].append({
+                        "id": str(fid),
+                        "bytes": len(blob),
+                        **st,
+                    })
+                entry["ok"] = True
+            finally:
+                client.close()
+        except Exception as exc:  # noqa: BLE001
+            entry["error"] = str(exc)[:200]
+        out.append(entry)
+    return out
+
+
+def _write_restored_bytes(path: str, raw: bytes) -> None:
+    import shutil
+    tmp_dir = os.path.dirname(path)
+    os.makedirs(tmp_dir, exist_ok=True)
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite3", dir=tmp_dir)
+    tmp.close()
+    with open(tmp.name, "wb") as out:
+        out.write(raw)
+    shutil.move(tmp.name, path)
+    for ext in ("-wal", "-shm"):
+        wpath = path + ext
+        if os.path.exists(wpath):
+            try:
+                os.unlink(wpath)
+            except OSError:
+                pass
+
+
 def restore_if_missing() -> bool:
-    """Restore the latest snapshot when the local DB does not exist yet."""
+    """Restore the best valid production snapshot across all configured MongoDB clusters."""
+    global _last_remote_upload_date, _last_known_stats
     path = _db_path()
     if os.path.isfile(path) and os.path.getsize(path) > 0:
+        _last_known_stats = _inspect_sqlite_file(path)
+        _state["stats"] = dict(_last_known_stats)
         return False
     if not MONGODB_URIS:
         return False
 
-    for uri in MONGODB_URIS:
+    best_latest = None  # (upload_date, stats, raw, cluster_idx)
+    best_rich = None    # (score, upload_date, stats, raw, cluster_idx)
+
+    for idx, uri in enumerate(MONGODB_URIS, 1):
         try:
             client = _client(uri)
-            bucket = _bucket(client)
-            found = list(bucket.find({"filename": SNAPSHOT_NAME}).sort("uploadDate", -1).limit(1))
-            if not found:
+            try:
+                bucket = _bucket(client)
+                for gf in bucket.find({"filename": SNAPSHOT_NAME}).sort("uploadDate", -1).limit(5):
+                    raw = gf.read()
+                    st = _inspect_sqlite_bytes(raw)
+                    if st["score"] <= 0:
+                        continue
+                    ud = gf.upload_date or datetime.min.replace(tzinfo=timezone.utc)
+                    if best_latest is None or ud > best_latest[0]:
+                        best_latest = (ud, st, raw, idx)
+                    if best_rich is None or (st["score"], ud) > (best_rich[0], best_rich[1]):
+                        best_rich = (st["score"], ud, st, raw, idx)
+            finally:
                 client.close()
-                continue
-            tmp_dir = os.path.dirname(path)
-            os.makedirs(tmp_dir, exist_ok=True)
-            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite3", dir=tmp_dir)
-            tmp.close()
-            with open(tmp.name, "wb") as out:
-                out.write(found[0].read())
-            import shutil
-            shutil.move(tmp.name, path)
-            for ext in ("-wal", "-shm"):
-                wpath = path + ext
-                if os.path.exists(wpath):
-                    try:
-                        os.unlink(wpath)
-                    except OSError:
-                        pass
-            client.close()
-            global _last_remote_upload_date
-            _last_remote_upload_date = found[0].upload_date
-            _state["restored"] = True
-            _state["ok"] = True
-            _state["last_error"] = ""
-            _state["last_sync"] = datetime.now(timezone.utc).isoformat()
-            log.info("Restored database snapshot from MongoDB (%s bytes).", os.path.getsize(path))
-            return True
         except Exception as exc:  # noqa: BLE001
             _state["last_error"] = str(exc)[:300]
-            log.warning("MongoDB restore failed: %s", exc)
-    return False
+            log.warning("MongoDB restore scan failed on cluster #%s: %s", idx, exc)
+
+    chosen = None
+    recovered_from_richer = False
+    if best_latest and best_rich:
+        latest_st = best_latest[1]
+        rich_st = best_rich[2]
+        # Auto-recover if newest snapshot looks like an accidental tiny/empty wipe while another cluster has full prod data
+        if latest_st["apps"] <= 2 and latest_st["users"] <= 1 and (rich_st["apps"] >= 4 or rich_st["users"] >= 2):
+            chosen = (best_rich[1], rich_st, best_rich[3], best_rich[4])
+            recovered_from_richer = True
+            log.warning(
+                "Detected tiny/wiped latest snapshot (users=%s, apps=%s); auto-recovering richer snapshot from cluster #%s (users=%s, apps=%s, creds=%s).",
+                latest_st["users"], latest_st["apps"], best_rich[4], rich_st["users"], rich_st["apps"], rich_st["creds"],
+            )
+        else:
+            chosen = best_latest
+    elif best_latest:
+        chosen = best_latest
+
+    if not chosen:
+        return False
+
+    ud, st, raw, cidx = chosen
+    _write_restored_bytes(path, raw)
+    _last_remote_upload_date = ud
+    _last_known_stats = dict(st)
+    _state["restored"] = True
+    _state["ok"] = True
+    _state["last_error"] = ""
+    _state["last_sync"] = datetime.now(timezone.utc).isoformat()
+    _state["stats"] = dict(st)
+    _state["restored_cluster"] = cidx
+    _state["auto_recovered"] = recovered_from_richer
+    log.info(
+        "Restored database snapshot from MongoDB cluster #%s (%s bytes, users=%s, apps=%s, creds=%s).",
+        cidx, os.path.getsize(path), st["users"], st["apps"], st["creds"],
+    )
+    if recovered_from_richer:
+        try:
+            sync_now(force=True)
+        except Exception:
+            pass
+    return True
 
 
 def _make_consistent_copy(vacuum_copy: bool = False) -> str:
@@ -122,7 +267,7 @@ def _make_consistent_copy(vacuum_copy: bool = False) -> str:
     return tmp.name
 
 
-def _upload_one(uri: str, data: bytes, *, keep_versions: int = KEEP_VERSIONS, purge_orphans: bool = False) -> int:
+def _upload_one(uri: str, data: bytes, *, keep_versions: int = KEEP_VERSIONS, purge_orphans: bool = False, stats: Optional[dict] = None) -> int:
     client = _client(uri)
     deleted_old = 0
     try:
@@ -135,9 +280,10 @@ def _upload_one(uri: str, data: bytes, *, keep_versions: int = KEEP_VERSIONS, pu
                 "source": "elite-auth",
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "bytes": len(data),
+                "stats": stats or {},
             },
         )
-        # Keep only the newest N versions (keep_versions=1 purges all older snapshots immediately)
+        # Keep newest N versions (default 25) so accidental overwrites are always recoverable
         old = list(bucket.find({"filename": SNAPSHOT_NAME}).sort("uploadDate", -1).skip(max(1, int(keep_versions))))
         for item in old:
             try:
@@ -161,13 +307,17 @@ def _upload_one(uri: str, data: bytes, *, keep_versions: int = KEEP_VERSIONS, pu
     return deleted_old
 
 
-def sync_now(*, keep_versions: int = KEEP_VERSIONS, vacuum_copy: bool = False, purge_orphans: bool = False) -> dict:
-    """Snapshot the SQLite DB and upload it to primary + mirror clusters in parallel."""
+def sync_now(*, keep_versions: int = KEEP_VERSIONS, vacuum_copy: bool = False, purge_orphans: bool = False, force: bool = False) -> dict:
+    """Snapshot the SQLite DB and upload it to primary + mirror clusters in parallel (with Anti-Wipe Guard)."""
     from concurrent.futures import ThreadPoolExecutor
+    global _last_known_stats
 
     if not MONGODB_URIS:
         _state["ok"] = False
         _state["last_error"] = "No MongoDB URIs configured"
+        return dict(_state)
+    if not force and not _IS_PRODUCTION_HOST:
+        _state["last_error"] = "Local dev sync blocked (set ALLOW_LOCAL_MONGO_SYNC=1 or force=True to push to production MongoDB)"
         return dict(_state)
     if not os.path.isfile(_db_path()) or os.path.getsize(_db_path()) == 0:
         _state["ok"] = False
@@ -177,6 +327,20 @@ def sync_now(*, keep_versions: int = KEEP_VERSIONS, vacuum_copy: bool = False, p
     with _lock:
         tmp = _make_consistent_copy(vacuum_copy=vacuum_copy)
         try:
+            new_stats = _inspect_sqlite_file(tmp)
+            # Anti-Wipe / Anti-Shrink Guard: refuse to overwrite rich production DB with a fresh/tiny DB
+            if not force and _last_known_stats.get("score", 0) > 0:
+                prev_apps = _last_known_stats.get("apps", 0)
+                prev_users = _last_known_stats.get("users", 0)
+                if (prev_apps >= 4 and new_stats["apps"] <= 2) or (prev_users >= 3 and new_stats["users"] <= 1):
+                    msg = (
+                        f"Anti-Wipe Guard blocked sync: refusing to shrink MongoDB from "
+                        f"(users={prev_users}, apps={prev_apps}) to (users={new_stats['users']}, apps={new_stats['apps']})."
+                    )
+                    log.error(msg)
+                    _state["last_error"] = msg
+                    return dict(_state)
+
             with open(tmp, "rb") as f:
                 data = f.read()
             sent = 0
@@ -184,7 +348,7 @@ def sync_now(*, keep_versions: int = KEEP_VERSIONS, vacuum_copy: bool = False, p
             last_error = ""
 
             def _worker(u):
-                return _upload_one(u, data, keep_versions=keep_versions, purge_orphans=purge_orphans)
+                return _upload_one(u, data, keep_versions=keep_versions, purge_orphans=purge_orphans, stats=new_stats)
 
             with ThreadPoolExecutor(max_workers=max(1, min(6, len(MONGODB_URIS)))) as pool:
                 futs = {pool.submit(_worker, uri): uri for uri in MONGODB_URIS}
@@ -202,10 +366,12 @@ def sync_now(*, keep_versions: int = KEEP_VERSIONS, vacuum_copy: bool = False, p
             _state["clusters_synced"] = sent
             _state["old_snapshots_deleted"] = total_deleted
             _state["snapshot_kb"] = round(len(data) / 1024.0, 1)
+            _state["stats"] = dict(new_stats)
             if _state["ok"]:
+                _last_known_stats = dict(new_stats)
                 log.info(
-                    "Database snapshot (%s KB) uploaded to %s/%s MongoDB clusters (purged %s old snapshots).",
-                    _state["snapshot_kb"], sent, len(MONGODB_URIS), total_deleted,
+                    "Database snapshot (%s KB, users=%s, apps=%s) uploaded to %s/%s MongoDB clusters.",
+                    _state["snapshot_kb"], new_stats["users"], new_stats["apps"], sent, len(MONGODB_URIS),
                 )
         finally:
             try:
@@ -297,7 +463,7 @@ def refresh_from_mongo_if_newer(min_interval_sec: float = 12.0) -> bool:
 def trigger_sync_async() -> None:
     """Trigger snapshot upload (async thread on persistent hosts; deferred sync flush on Vercel)."""
     global _pending_sync
-    if not MONGODB_URIS:
+    if not MONGODB_URIS or not _IS_PRODUCTION_HOST:
         return
 
     _pending_sync = True

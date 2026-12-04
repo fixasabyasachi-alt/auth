@@ -167,12 +167,15 @@ def terms_page():
 def health_check():
     """Service health indicator."""
     mongo = {}
+    audit = None
     try:
         from services import mongo_persistence
         mongo = mongo_persistence.status()
+        if request.args.get("audit") == "1":
+            audit = mongo_persistence.audit_clusters()
     except Exception:
         pass
-    return jsonify({
+    payload = {
         "status": "healthy",
         "service": "ELITE Auth Platform",
         "version": "2.0.0",
@@ -182,6 +185,12 @@ def health_check():
             "ok": bool(mongo.get("ok")),
             "last_sync": mongo.get("last_sync"),
             "restored": bool(mongo.get("restored")),
+            "auto_recovered": bool(mongo.get("auto_recovered")),
+            "restored_cluster": mongo.get("restored_cluster"),
+            "stats": mongo.get("stats"),
             "error": mongo.get("last_error") or None,
         },
-    })
+    }
+    if audit is not None:
+        payload["audit"] = audit
+    return jsonify(payload)
