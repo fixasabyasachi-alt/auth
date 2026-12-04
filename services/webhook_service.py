@@ -156,25 +156,33 @@ def _deliver_telegram(application_id: int, event: str, app_name: str, username: 
 def dispatch(application_id: int, event: str, *, app_name: str = "", username: str = "",
              hwid: str = "", expiry: str = "", ip: str = "", user_agent: str = "",
              extra: str = "") -> None:
-    """Queue a webhook (Login-only) & Telegram alert event. Never blocks the auth request."""
-    # Async Telegram Bot alert if Seller/Owner has it enabled
-    threading.Thread(
+    """Queue a webhook (Login-only) & Telegram alert event."""
+    from config import IS_VERCEL
+    threads = []
+    # Telegram Bot alert if Seller/Owner has it enabled
+    t_tg = threading.Thread(
         target=_deliver_telegram,
         args=(application_id, event, app_name, username, hwid, "", extra, None),
         daemon=True,
-    ).start()
+    )
+    t_tg.start()
+    threads.append(t_tg)
     # Discord Webhooks: strictly ONLY Login logs (ignore register, keyuse, ban, logout, etc.)
-    if (event or "").strip().lower() != "login":
-        return
-    try:
-        hooks = list(db.list_active_webhooks_for_app(int(application_id)))
-    except Exception as exc:  # noqa: BLE001
-        log.warning("webhook lookup failed: %s", exc)
-        return
-    if not hooks:
-        return
-    payload = build_payload("login", app_name=app_name, username=username, hwid=hwid, expiry=expiry)
-    threading.Thread(target=_deliver, args=(hooks, payload), daemon=True).start()
+    if (event or "").strip().lower() == "login":
+        try:
+            hooks = list(db.list_active_webhooks_for_app(int(application_id)))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("webhook lookup failed: %s", exc)
+            hooks = []
+        if hooks:
+            payload = build_payload("login", app_name=app_name, username=username, hwid=hwid, expiry=expiry)
+            t_wh = threading.Thread(target=_deliver, args=(hooks, payload), daemon=True)
+            t_wh.start()
+            threads.append(t_wh)
+    if IS_VERCEL:
+        # On Vercel serverless, wait briefly so outgoing webhook/Telegram requests complete before freeze
+        for t in threads:
+            t.join(timeout=2.5)
 
 
 def send_test(webhook_id: int, app_name: str = "Test Application") -> bool:

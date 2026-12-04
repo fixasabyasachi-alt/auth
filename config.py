@@ -25,39 +25,8 @@ except ImportError:
                         val = val[1:-1]
                     os.environ[key] = val
 
-# ── Flask Secrets ─────────────────────────────────────────────────────────────
-_DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
-os.makedirs(_DATA_DIR, exist_ok=True)
-_SECRET_KEY_FILE = os.path.join(_DATA_DIR, ".secret_key")
-
-def _get_or_create_secret_key():
-    env_key = os.environ.get("SECRET_KEY")
-    if env_key:
-        return env_key
-    if os.path.isfile(_SECRET_KEY_FILE):
-        with open(_SECRET_KEY_FILE, encoding="utf-8") as f:
-            key = f.read().strip()
-        if key:
-            return key
-    key = secrets.token_hex(32)
-    with open(_SECRET_KEY_FILE, "w", encoding="utf-8") as f:
-        f.write(key)
-    return key
-
-SECRET_KEY = _get_or_create_secret_key()
-SESSION_COOKIE_HTTPONLY = True
-SESSION_COOKIE_SECURE = os.environ.get("SESSION_COOKIE_SECURE", "0") in ("1", "true", "True")
-SESSION_COOKIE_SAMESITE = os.environ.get("SESSION_COOKIE_SAMESITE", "Lax")
-
-# ── Server Port & Host ────────────────────────────────────────────────────────
-HOST = os.environ.get("HOST", "0.0.0.0")
-PORT = int(os.environ.get("PORT", "5000"))
-
-# ── Database Path (legacy SQLite — being removed) ────────────────────────────
-AUTH_DB_PATH = os.environ.get(
-    "AUTH_DB_PATH",
-    os.path.join(_DATA_DIR, "syndex_auth.sqlite3"),
-)
+# ── Runtime Environment Detection ─────────────────────────────────────────────
+IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
 
 # ── MongoDB (primary + up to 3 mirror/backup clusters) ───────────────────────
 def _load_mongodb_uris():
@@ -77,6 +46,44 @@ MONGODB_URIS = _load_mongodb_uris()
 MONGODB_DB_NAME = os.environ.get("MONGODB_DB_NAME", "elite_auth")
 MONGODB_MIRROR_WRITES = os.environ.get("MONGODB_MIRROR_WRITES", "1") not in ("0", "false", "False")
 
+# ── Flask Secrets & Writable Storage Dir ──────────────────────────────────────
+_DATA_DIR = "/tmp/elite_auth_data" if IS_VERCEL else os.path.join(os.path.dirname(__file__), "data")
+os.makedirs(_DATA_DIR, exist_ok=True)
+_SECRET_KEY_FILE = os.path.join(_DATA_DIR, ".secret_key")
+
+def _get_or_create_secret_key():
+    env_key = (os.environ.get("SECRET_KEY") or "").strip()
+    if env_key:
+        return env_key
+    if IS_VERCEL and MONGODB_URIS:
+        import hashlib
+        return hashlib.sha256(("elite-auth-vercel-session:" + MONGODB_URIS[0]).encode("utf-8")).hexdigest()
+    if os.path.isfile(_SECRET_KEY_FILE):
+        with open(_SECRET_KEY_FILE, encoding="utf-8") as f:
+            key = f.read().strip()
+        if key:
+            return key
+    key = secrets.token_hex(32)
+    with open(_SECRET_KEY_FILE, "w", encoding="utf-8") as f:
+        f.write(key)
+    return key
+
+SECRET_KEY = _get_or_create_secret_key()
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SECURE = True if IS_VERCEL else (os.environ.get("SESSION_COOKIE_SECURE", "0") in ("1", "true", "True"))
+SESSION_COOKIE_SAMESITE = os.environ.get("SESSION_COOKIE_SAMESITE", "Lax")
+
+# ── Server Port & Host ────────────────────────────────────────────────────────
+HOST = os.environ.get("HOST", "0.0.0.0")
+PORT = int(os.environ.get("PORT", "5000"))
+
+# ── Database Path (local SQLite synced with MongoDB Atlas GridFS) ────────────
+AUTH_DB_PATH = (
+    os.path.join(_DATA_DIR, "syndex_auth.sqlite3")
+    if IS_VERCEL
+    else os.environ.get("AUTH_DB_PATH", os.path.join(_DATA_DIR, "syndex_auth.sqlite3"))
+)
+
 # ── Frontend / CORS (Vercel frontend -> Render backend) ──────────────────────
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:2011").rstrip("/")
 CORS_ORIGINS = [
@@ -95,9 +102,10 @@ PUBLIC_BASE_URL = (os.environ.get("PUBLIC_BASE_URL") or "").rstrip("/")
 # ── Built-in store ───────────────────────────────────────────────────────────
 
 # ── Upload Storage Folder (DLLs, EXEs, Files) ─────────────────────────────────
-UPLOAD_FOLDER = os.environ.get(
-    "UPLOAD_FOLDER",
-    os.path.join(_DATA_DIR, "uploads"),
+UPLOAD_FOLDER = (
+    os.path.join(_DATA_DIR, "uploads")
+    if IS_VERCEL
+    else os.environ.get("UPLOAD_FOLDER", os.path.join(_DATA_DIR, "uploads"))
 )
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 

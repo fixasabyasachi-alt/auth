@@ -14,7 +14,7 @@ from werkzeug.serving import WSGIRequestHandler
 from config import (
     SECRET_KEY, SESSION_COOKIE_HTTPONLY, SESSION_COOKIE_SAMESITE,
     SESSION_COOKIE_SECURE, HOST, PORT, UPLOAD_FOLDER, CORS_ORIGINS,
-    ENABLE_VERIFY_GATE, TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY,
+    ENABLE_VERIFY_GATE, TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY, IS_VERCEL,
 )
 from database import db
 from services import webhook_service
@@ -67,8 +67,24 @@ def create_app():
     # Register all modular routes
     register_blueprints(app)
 
+    if IS_VERCEL:
+        @app.before_request
+        def _vercel_sync_before():
+            if not request.path.startswith("/static/"):
+                try:
+                    from services import mongo_persistence
+                    mongo_persistence.refresh_if_stale_on_serverless(max_age_sec=8.0)
+                except Exception:
+                    pass
+
     @app.after_request
     def add_headers(response):
+        if IS_VERCEL and not request.path.startswith("/static/"):
+            try:
+                from services import mongo_persistence
+                mongo_persistence.flush_if_dirty_sync()
+            except Exception:
+                pass
         if request.path.startswith("/static/"):
             response.headers["Cache-Control"] = "public, max-age=604800, immutable"
         else:
@@ -736,45 +752,46 @@ def create_app():
         except Exception as e:
             print(f"[Warning] Database initialization error: {e}")
 
-        try:
-            from services import mongo_persistence
-            mongo_persistence.start_background_sync()
-        except Exception as e:
-            print(f"[Warning] MongoDB sync disabled: {e}")
+        if not IS_VERCEL:
+            try:
+                from services import mongo_persistence
+                mongo_persistence.start_background_sync()
+            except Exception as e:
+                print(f"[Warning] MongoDB sync disabled: {e}")
 
-        try:
-            # Keepalive self-ping loop (Hugging Face Spaces / public host)
-            import threading, time, requests
-            def _keepalive_loop():
-                time.sleep(15)
-                urls = ["https://www.eliteauth.online/health"]
-                space_host = (os.environ.get("SPACE_HOST") or "").strip()
-                if space_host:
-                    urls.append(f"https://{space_host}/health")
-                headers = {"User-Agent": "EliteAuth-Keepalive/2.0"}
-                while True:
-                    time.sleep(300)  # Ping every 5 minutes
-                    for u in urls:
-                        try:
-                            requests.get(u, headers=headers, timeout=12)
-                        except Exception:
-                            pass
-            t_keep = threading.Thread(target=_keepalive_loop, daemon=True, name="keepalive-loop")
-            t_keep.start()
-        except Exception as e:
-            print(f"[Warning] Keepalive loop failed to start: {e}")
+            try:
+                # Keepalive self-ping loop (persistent container hosts only)
+                import threading, time, requests
+                def _keepalive_loop():
+                    time.sleep(15)
+                    urls = ["https://www.eliteauth.online/health"]
+                    space_host = (os.environ.get("SPACE_HOST") or "").strip()
+                    if space_host:
+                        urls.append(f"https://{space_host}/health")
+                    headers = {"User-Agent": "EliteAuth-Keepalive/2.0"}
+                    while True:
+                        time.sleep(300)  # Ping every 5 minutes
+                        for u in urls:
+                            try:
+                                requests.get(u, headers=headers, timeout=12)
+                            except Exception:
+                                pass
+                t_keep = threading.Thread(target=_keepalive_loop, daemon=True, name="keepalive-loop")
+                t_keep.start()
+            except Exception as e:
+                print(f"[Warning] Keepalive loop failed to start: {e}")
 
-        try:
-            # Auto-start Discord bot if enabled
-            from services import discord_bot_service
-            with db.get_conn() as conn:
-                superadmin = conn.execute("SELECT id FROM platform_users WHERE role='superadmin' LIMIT 1").fetchone()
-                if superadmin:
-                    conf = db.get_discord_bot_config(superadmin["id"])
-                    if conf.get("is_enabled") and conf.get("bot_token"):
-                        discord_bot_service.start_bot(superadmin["id"])
-        except Exception as e:
-            print(f"[Warning] Discord bot auto-start: {e}")
+            try:
+                # Auto-start Discord bot if enabled
+                from services import discord_bot_service
+                with db.get_conn() as conn:
+                    superadmin = conn.execute("SELECT id FROM platform_users WHERE role='superadmin' LIMIT 1").fetchone()
+                    if superadmin:
+                        conf = db.get_discord_bot_config(superadmin["id"])
+                        if conf.get("is_enabled") and conf.get("bot_token"):
+                            discord_bot_service.start_bot(superadmin["id"])
+            except Exception as e:
+                print(f"[Warning] Discord bot auto-start: {e}")
 
     return app
 
