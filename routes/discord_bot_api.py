@@ -99,7 +99,7 @@ def get_bot_settings():
             "activity_status": conf.get("activity_status") or "ELITE AUTH v2.0",
         },
         "status": _effective_status(conf),
-        "logs": discord_bot_service.get_logs(),
+        "logs": discord_interactions.get_owner_logs(user["id"]) if _is_serverless() else discord_bot_service.get_logs(),
     })
 
 
@@ -246,12 +246,12 @@ def get_bot_logs():
     conf = db.get_discord_bot_config(user["id"])
     return jsonify({
         "success": True,
-        "logs": discord_bot_service.get_logs(),
+        "logs": discord_interactions.get_owner_logs(user["id"]) if _is_serverless() else discord_bot_service.get_logs(),
         "status": _effective_status(conf),
     })
 
 
-# ── Public Discord HTTP Interactions Endpoint (Ed25519 Signed) ───────────────
+# ── Public Discord HTTP Interactions Endpoint (Ed25519 Signed, Strictly Per-User Isolated) ──
 
 @discord_interactions_bp.route("/api/discord/interactions", methods=["POST"])
 @discord_interactions_bp.route("/api/discord/interactions/<int:owner_id>", methods=["POST"])
@@ -264,18 +264,15 @@ def discord_interactions_endpoint(owner_id=None):
     conf = None
     if owner_id is not None:
         conf = db.get_discord_bot_config(int(owner_id))
+        # Extra isolation guard: if payload carries application_id and config has one, they must match!
+        req_app_id = str(payload.get("application_id") or "").strip()
+        cfg_app_id = str((conf or {}).get("application_id") or "").strip()
+        if req_app_id and cfg_app_id and req_app_id != cfg_app_id:
+            return jsonify({"error": "Application ID mismatch for this tenant endpoint"}), 401
     else:
         app_id = str(payload.get("application_id") or "").strip()
         if app_id:
             conf = db.get_discord_bot_config_by_app_id(app_id)
-        if not conf:
-            # Fallback to first configured superadmin bot config
-            with db.get_conn() as conn:
-                row = conn.execute(
-                    "SELECT owner_user_id FROM discord_bot_config WHERE public_key != '' ORDER BY id ASC LIMIT 1"
-                ).fetchone()
-            if row:
-                conf = db.get_discord_bot_config(int(row["owner_user_id"]))
 
     if not conf or not (conf.get("public_key") or "").strip():
         return jsonify({"error": "Discord bot public key not configured"}), 401

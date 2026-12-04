@@ -8230,10 +8230,16 @@ async function apDiscordBotPage() {
 
           <!-- Controls -->
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-            <a href="https://discord.com/oauth2/authorize?client_id=${status.bot_id || '1509243456856391801'}&permissions=8&scope=bot%20applications.commands" target="_blank" class="ap-btn ap-btn-ghost" style="padding:10px 18px; font-weight:700; font-size:13px; border:1px solid rgba(88,101,242,0.4); color:#818cf8; text-decoration:none; display:inline-flex; align-items:center; gap:6px;" title="Grant Slash Commands & Bot permissions to your Discord Server">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-              Authorize / Invite Bot
-            </a>
+            ${(conf.application_id || status.bot_id) ? `
+              <a href="https://discord.com/oauth2/authorize?client_id=${apAttr(conf.application_id || status.bot_id)}&permissions=8&scope=bot%20applications.commands" target="_blank" class="ap-btn ap-btn-ghost" style="padding:10px 18px; font-weight:700; font-size:13px; border:1px solid rgba(88,101,242,0.4); color:#818cf8; text-decoration:none; display:inline-flex; align-items:center; gap:6px;" title="Invite YOUR personal Discord Bot to your server">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                Authorize / Invite My Bot
+              </a>
+            ` : `
+              <button type="button" class="ap-btn ap-btn-ghost" style="padding:10px 18px; font-weight:700; font-size:13px; border:1px solid rgba(148,163,184,0.3); color:#94a3b8;" onclick="apToast('Save your Discord Bot Token first to generate your personal Invite Link.', 'info')">
+                Save Token for Invite Link
+              </button>
+            `}
             ${isOnline ? `
               <button class="ap-btn ap-btn-danger" style="padding:10px 20px; font-weight:700; font-size:13px;" onclick="apDiscordBotAction('stop', this)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14"><rect x="6" y="6" width="12" height="12"/></svg>

@@ -23,6 +23,27 @@ from database import db
 
 DISCORD_API = "https://discord.com/api/v10"
 
+# Strictly isolated per-owner activity logs: { owner_user_id: [ {time, level, message, user}, ... ] }
+_OWNER_BOT_LOGS: dict[int, list[dict[str, str]]] = {}
+_MAX_OWNER_LOGS = 50
+
+
+def add_owner_log(owner_user_id: int, level: str, message: str, actor: str = "System") -> None:
+    uid = int(owner_user_id)
+    buf = _OWNER_BOT_LOGS.setdefault(uid, [])
+    buf.append({
+        "time": datetime.now(timezone.utc).strftime("%H:%M:%S"),
+        "level": level,
+        "message": message,
+        "user": actor,
+    })
+    if len(buf) > _MAX_OWNER_LOGS:
+        del buf[:-_MAX_OWNER_LOGS]
+
+
+def get_owner_logs(owner_user_id: int) -> list[dict[str, str]]:
+    return list(_OWNER_BOT_LOGS.get(int(owner_user_id), []))
+
 # Discord Interaction Types
 INTERACTION_PING = 1
 INTERACTION_APPLICATION_COMMAND = 2
@@ -243,6 +264,15 @@ def sync_slash_commands(owner_user_id: int) -> tuple[bool, str, dict]:
         if not app_id:
             return False, "Could not resolve Discord Application ID from Bot Token.", conf
 
+        # Prevent two different platform accounts from colliding on the exact same Discord Bot App ID
+        existing_app_owner = db.get_discord_bot_config_by_app_id(app_id)
+        if existing_app_owner and int(existing_app_owner.get("owner_user_id") or 0) != int(owner_user_id):
+            return (
+                False,
+                "This Discord Bot Application is already linked to another ELITE AUTH account. Please create your own Discord Bot in the Developer Portal.",
+                conf,
+            )
+
         # Persist auto-discovered application_id, verify_key (public_key), and bot_name
         updated_conf = db.save_discord_bot_config(
             owner_user_id=owner_user_id,
@@ -282,8 +312,10 @@ def sync_slash_commands(owner_user_id: int) -> tuple[bool, str, dict]:
                 synced_targets.append(f"Server {guild_id}")
 
         if not synced_targets:
+            add_owner_log(owner_user_id, "error", f"Slash command sync failed (HTTP {r_glob.status_code})")
             return False, f"Discord command sync failed (HTTP {r_glob.status_code}): {r_glob.text[:200]}", updated_conf
 
+        add_owner_log(owner_user_id, "success", f"Synced {len(SLASH_COMMANDS)} slash commands for '{bot_name}' ({', '.join(synced_targets)})")
         return (
             True,
             f"Synced {len(SLASH_COMMANDS)} slash commands for '{bot_name}' ({', '.join(synced_targets)})!",
@@ -337,6 +369,8 @@ def handle_interaction(owner_user_id: int, payload: dict) -> dict:
     data = payload.get("data") or {}
     cmd = str(data.get("name") or "").strip().lower()
     opts = {str(o.get("name") or ""): o.get("value") for o in (data.get("options") or [])}
+    actor_user = ((payload.get("member") or {}).get("user") or payload.get("user") or {}).get("username") or "DiscordUser"
+    add_owner_log(owner_user_id, "info", f"Executed /{cmd}", actor=str(actor_user))
 
     # ── /help ──
     if cmd == "help":
