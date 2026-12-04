@@ -19,7 +19,7 @@ import threading
 from datetime import datetime, timezone
 from typing import Optional
 
-from config import MONGODB_URIS, MONGODB_DB_NAME, AUTH_DB_PATH, IS_VERCEL
+from config import MONGODB_URIS, MONGODB_DB_NAME, AUTH_DB_PATH
 
 log = logging.getLogger("elite.mongo_persist")
 
@@ -37,9 +37,6 @@ _state = {
 _stop = threading.Event()
 _thread: Optional[threading.Thread] = None
 _lock = threading.Lock()
-_last_loaded_upload_date = None
-_last_fresh_check_ts = 0.0
-_serverless_dirty = False
 
 
 def _client(uri: str):
@@ -88,14 +85,12 @@ def restore_if_missing() -> bool:
                     except OSError:
                         pass
             client.close()
+            global _last_remote_upload_date
+            _last_remote_upload_date = found[0].upload_date
             _state["restored"] = True
             _state["ok"] = True
             _state["last_error"] = ""
             _state["last_sync"] = datetime.now(timezone.utc).isoformat()
-            global _last_loaded_upload_date, _last_fresh_check_ts
-            import time as _t
-            _last_loaded_upload_date = getattr(found[0], "upload_date", None)
-            _last_fresh_check_ts = _t.monotonic()
             log.info("Restored database snapshot from MongoDB (%s bytes).", os.path.getsize(path))
             return True
         except Exception as exc:  # noqa: BLE001
@@ -232,18 +227,83 @@ def purge_and_compact_all_clusters() -> dict:
 
 _pending_sync = False
 _sync_thread_lock = threading.Lock()
+_IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
+_last_remote_upload_date = None
+_last_fresh_check_ts = 0.0
+
+
+def is_dirty() -> bool:
+    return bool(_pending_sync)
+
+
+def flush_if_dirty() -> None:
+    """Synchronously flush dirty SQLite writes to MongoDB before a serverless response exits."""
+    global _pending_sync
+    if not _pending_sync or not MONGODB_URIS:
+        return
+    _pending_sync = False
+    try:
+        sync_now()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Serverless MongoDB flush error: %s", exc)
+
+
+def refresh_from_mongo_if_newer(min_interval_sec: float = 12.0) -> bool:
+    """On Vercel warm containers, pull a newer snapshot if another lambda wrote to MongoDB."""
+    import time as _time
+    global _last_remote_upload_date, _last_fresh_check_ts
+    if not _IS_VERCEL or not MONGODB_URIS or _pending_sync:
+        return False
+    now = _time.monotonic()
+    if (now - _last_fresh_check_ts) < min_interval_sec:
+        return False
+    _last_fresh_check_ts = now
+    try:
+        client = _client(MONGODB_URIS[0])
+        try:
+            bucket = _bucket(client)
+            found = list(bucket.find({"filename": SNAPSHOT_NAME}).sort("uploadDate", -1).limit(1))
+            if not found:
+                return False
+            latest = found[0]
+            if _last_remote_upload_date is not None and latest.upload_date <= _last_remote_upload_date:
+                return False
+            path = _db_path()
+            tmp_dir = os.path.dirname(path)
+            os.makedirs(tmp_dir, exist_ok=True)
+            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite3", dir=tmp_dir)
+            tmp.close()
+            with open(tmp.name, "wb") as out:
+                out.write(latest.read())
+            import shutil
+            with _lock:
+                shutil.move(tmp.name, path)
+                for ext in ("-wal", "-shm"):
+                    wpath = path + ext
+                    if os.path.exists(wpath):
+                        try:
+                            os.unlink(wpath)
+                        except OSError:
+                            pass
+            _last_remote_upload_date = latest.upload_date
+            return True
+        finally:
+            client.close()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("MongoDB freshness check skipped: %s", exc)
+        return False
 
 
 def trigger_sync_async() -> None:
-    """Trigger an immediate background snapshot and upload to MongoDB (or mark dirty on Vercel)."""
-    global _pending_sync, _serverless_dirty
+    """Trigger snapshot upload (async thread on persistent hosts; deferred sync flush on Vercel)."""
+    global _pending_sync
     if not MONGODB_URIS:
-        return
-    if IS_VERCEL:
-        _serverless_dirty = True
         return
 
     _pending_sync = True
+    if _IS_VERCEL:
+        # Vercel freezes background threads after HTTP response; flushed cleanly in after_request!
+        return
 
     def _debounced_worker():
         global _pending_sync
@@ -258,75 +318,6 @@ def trigger_sync_async() -> None:
     if _sync_thread_lock.acquire(blocking=False):
         _sync_thread_lock.release()
         threading.Thread(target=_debounced_worker, daemon=True, name="mongo-instant-sync").start()
-
-
-def flush_if_dirty_sync() -> None:
-    """On Vercel serverless, flush any SQLite writes synchronously before returning HTTP response."""
-    global _serverless_dirty, _last_loaded_upload_date, _last_fresh_check_ts
-    if not IS_VERCEL or not _serverless_dirty or not MONGODB_URIS:
-        return
-    _serverless_dirty = False
-    try:
-        res = sync_now()
-        if res.get("ok"):
-            import time as _t
-            _last_loaded_upload_date = datetime.now(timezone.utc)
-            _last_fresh_check_ts = _t.monotonic()
-    except Exception as exc:
-        log.warning("Serverless MongoDB flush failed: %s", exc)
-
-
-def refresh_if_stale_on_serverless(max_age_sec: float = 8.0) -> bool:
-    """On Vercel serverless, hot-swap local /tmp SQLite if another instance uploaded a newer snapshot."""
-    global _last_loaded_upload_date, _last_fresh_check_ts
-    if not IS_VERCEL or not MONGODB_URIS:
-        return False
-    import time as _t
-    now_m = _t.monotonic()
-    path = _db_path()
-    if not os.path.isfile(path) or os.path.getsize(path) == 0:
-        return restore_if_missing()
-    if (now_m - _last_fresh_check_ts) < max_age_sec:
-        return False
-    _last_fresh_check_ts = now_m
-    try:
-        client = _client(MONGODB_URIS[0])
-        try:
-            files_col = client[MONGODB_DB_NAME][f"{BUCKET}.files"]
-            latest = files_col.find_one({"filename": SNAPSHOT_NAME}, sort=[("uploadDate", -1)], projection={"uploadDate": 1})
-            if not latest:
-                return False
-            remote_dt = latest.get("uploadDate")
-            if _last_loaded_upload_date is not None and remote_dt is not None:
-                r_naive = remote_dt.replace(tzinfo=None) if getattr(remote_dt, "tzinfo", None) else remote_dt
-                l_naive = _last_loaded_upload_date.replace(tzinfo=None) if getattr(_last_loaded_upload_date, "tzinfo", None) else _last_loaded_upload_date
-                if r_naive <= l_naive:
-                    return False
-            bucket = _bucket(client)
-            grid_out = bucket.get(latest["_id"])
-            tmp_dir = os.path.dirname(path)
-            os.makedirs(tmp_dir, exist_ok=True)
-            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite3", dir=tmp_dir)
-            tmp.close()
-            with open(tmp.name, "wb") as out:
-                out.write(grid_out.read())
-            import shutil
-            with _lock:
-                shutil.move(tmp.name, path)
-                for ext in ("-wal", "-shm"):
-                    wp = path + ext
-                    if os.path.exists(wp):
-                        try:
-                            os.unlink(wp)
-                        except OSError:
-                            pass
-            _last_loaded_upload_date = remote_dt
-            return True
-        finally:
-            client.close()
-    except Exception as exc:
-        log.warning("Serverless freshness check failed: %s", exc)
-        return False
 
 
 def _loop(interval: int) -> None:

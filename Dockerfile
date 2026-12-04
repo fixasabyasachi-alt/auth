@@ -13,7 +13,7 @@ WORKDIR /app
 
 COPY --chown=user:user requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r /app/requirements.txt
+    pip install --no-cache-dir -r /app/requirements.txt gunicorn>=21.2.0 discord.py>=2.3.2
 
 COPY --chown=user:user . /app
 RUN mkdir -p /app/data/uploads && chown -R user:user /app/data

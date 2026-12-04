@@ -25,28 +25,8 @@ except ImportError:
                         val = val[1:-1]
                     os.environ[key] = val
 
-# ── Runtime Environment Detection ─────────────────────────────────────────────
-IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
-
-# ── MongoDB (primary + up to 3 mirror/backup clusters) ───────────────────────
-def _load_mongodb_uris():
-    """MONGODB_URI_1..4 or comma separated MONGODB_URIS."""
-    uris = []
-    for i in range(1, 5):
-        val = (os.environ.get(f"MONGODB_URI_{i}") or "").strip()
-        if val:
-            uris.append(val)
-    if not uris:
-        raw = (os.environ.get("MONGODB_URIS") or "").strip()
-        if raw:
-            uris = [u.strip() for u in raw.split(",") if u.strip()]
-    return uris
-
-MONGODB_URIS = _load_mongodb_uris()
-MONGODB_DB_NAME = os.environ.get("MONGODB_DB_NAME", "elite_auth")
-MONGODB_MIRROR_WRITES = os.environ.get("MONGODB_MIRROR_WRITES", "1") not in ("0", "false", "False")
-
-# ── Flask Secrets & Writable Storage Dir ──────────────────────────────────────
+# ── Flask Secrets & Runtime Paths ─────────────────────────────────────────────
+IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
 _DATA_DIR = "/tmp/elite_auth_data" if IS_VERCEL else os.path.join(os.path.dirname(__file__), "data")
 os.makedirs(_DATA_DIR, exist_ok=True)
 _SECRET_KEY_FILE = os.path.join(_DATA_DIR, ".secret_key")
@@ -55,9 +35,15 @@ def _get_or_create_secret_key():
     env_key = (os.environ.get("SECRET_KEY") or "").strip()
     if env_key:
         return env_key
-    if IS_VERCEL and MONGODB_URIS:
+    if IS_VERCEL:
         import hashlib
-        return hashlib.sha256(("elite-auth-vercel-session:" + MONGODB_URIS[0]).encode("utf-8")).hexdigest()
+        seed = (
+            os.environ.get("MONGODB_URI_1")
+            or os.environ.get("MONGODB_URIS")
+            or os.environ.get("VERCEL_PROJECT_ID")
+            or "elite-auth-vercel-fallback-key"
+        )
+        return hashlib.sha256(f"elite-auth-secret::{seed}".encode("utf-8")).hexdigest()
     if os.path.isfile(_SECRET_KEY_FILE):
         with open(_SECRET_KEY_FILE, encoding="utf-8") as f:
             key = f.read().strip()
@@ -77,12 +63,30 @@ SESSION_COOKIE_SAMESITE = os.environ.get("SESSION_COOKIE_SAMESITE", "Lax")
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "5000"))
 
-# ── Database Path (local SQLite synced with MongoDB Atlas GridFS) ────────────
+# ── Database Path (SQLite backed by MongoDB Atlas GridFS) ────────────────────
 AUTH_DB_PATH = (
     os.path.join(_DATA_DIR, "syndex_auth.sqlite3")
     if IS_VERCEL
     else os.environ.get("AUTH_DB_PATH", os.path.join(_DATA_DIR, "syndex_auth.sqlite3"))
 )
+
+# ── MongoDB (primary + up to 3 mirror/backup clusters) ───────────────────────
+def _load_mongodb_uris():
+    """MONGODB_URI_1..4 or comma separated MONGODB_URIS."""
+    uris = []
+    for i in range(1, 5):
+        val = (os.environ.get(f"MONGODB_URI_{i}") or "").strip()
+        if val:
+            uris.append(val)
+    if not uris:
+        raw = (os.environ.get("MONGODB_URIS") or "").strip()
+        if raw:
+            uris = [u.strip() for u in raw.split(",") if u.strip()]
+    return uris
+
+MONGODB_URIS = _load_mongodb_uris()
+MONGODB_DB_NAME = os.environ.get("MONGODB_DB_NAME", "elite_auth")
+MONGODB_MIRROR_WRITES = os.environ.get("MONGODB_MIRROR_WRITES", "1") not in ("0", "false", "False")
 
 # ── Frontend / CORS (Vercel frontend -> Render backend) ──────────────────────
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:2011").rstrip("/")
@@ -102,10 +106,9 @@ PUBLIC_BASE_URL = (os.environ.get("PUBLIC_BASE_URL") or "").rstrip("/")
 # ── Built-in store ───────────────────────────────────────────────────────────
 
 # ── Upload Storage Folder (DLLs, EXEs, Files) ─────────────────────────────────
-UPLOAD_FOLDER = (
-    os.path.join(_DATA_DIR, "uploads")
-    if IS_VERCEL
-    else os.environ.get("UPLOAD_FOLDER", os.path.join(_DATA_DIR, "uploads"))
+UPLOAD_FOLDER = os.environ.get(
+    "UPLOAD_FOLDER",
+    os.path.join(_DATA_DIR, "uploads"),
 )
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 

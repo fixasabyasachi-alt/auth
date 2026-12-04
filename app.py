@@ -14,7 +14,7 @@ from werkzeug.serving import WSGIRequestHandler
 from config import (
     SECRET_KEY, SESSION_COOKIE_HTTPONLY, SESSION_COOKIE_SAMESITE,
     SESSION_COOKIE_SECURE, HOST, PORT, UPLOAD_FOLDER, CORS_ORIGINS,
-    ENABLE_VERIFY_GATE, TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY, IS_VERCEL,
+    ENABLE_VERIFY_GATE, TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY,
 )
 from database import db
 from services import webhook_service
@@ -67,22 +67,24 @@ def create_app():
     # Register all modular routes
     register_blueprints(app)
 
-    if IS_VERCEL:
-        @app.before_request
-        def _vercel_sync_before():
-            if not request.path.startswith("/static/"):
-                try:
-                    from services import mongo_persistence
-                    mongo_persistence.refresh_if_stale_on_serverless(max_age_sec=8.0)
-                except Exception:
-                    pass
+    _is_vercel = bool(os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
+
+    @app.before_request
+    def _vercel_sync_pull():
+        if _is_vercel and not request.path.startswith("/static/") and request.path != "/health":
+            try:
+                from services import mongo_persistence
+                mongo_persistence.refresh_from_mongo_if_newer(12.0)
+            except Exception:
+                pass
 
     @app.after_request
     def add_headers(response):
-        if IS_VERCEL and not request.path.startswith("/static/"):
+        if _is_vercel:
             try:
                 from services import mongo_persistence
-                mongo_persistence.flush_if_dirty_sync()
+                if mongo_persistence.is_dirty():
+                    mongo_persistence.flush_if_dirty()
             except Exception:
                 pass
         if request.path.startswith("/static/"):
@@ -752,7 +754,7 @@ def create_app():
         except Exception as e:
             print(f"[Warning] Database initialization error: {e}")
 
-        if not IS_VERCEL:
+        if not _is_vercel:
             try:
                 from services import mongo_persistence
                 mongo_persistence.start_background_sync()
@@ -761,7 +763,7 @@ def create_app():
 
             try:
                 # Keepalive self-ping loop (persistent container hosts only)
-                import threading, time, requests
+                import threading, requests
                 def _keepalive_loop():
                     time.sleep(15)
                     urls = ["https://www.eliteauth.online/health"]
