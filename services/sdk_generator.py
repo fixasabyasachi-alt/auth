@@ -1416,47 +1416,115 @@ namespace KeyAuth
 """
     },
     "java": {
-        "Elite.java": """package elite.auth;
- 
+        "Elite.java": r"""package elite.auth;
+
+// =====================================================
+// Elite.java — ELITE Auth SDK (Java 11+) — ELITE SHIELD v2.5
+// Zero-Plaintext-Secret HMAC-SHA256 Challenge-Response
+// Anti-JDWP/Agent + Native Process/Hosts/Driver Shield + Proxy Bypass
+// =====================================================
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.lang.management.ManagementFactory;
+import java.net.InetAddress;
+import java.net.ProxySelector;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
-import java.net.http.*;
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
-import java.util.Map;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.UUID;
- 
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
 public class api {
     private final String baseUrl;
-    private final HttpClient client = HttpClient.newHttpClient();
+    private final String secret;
+    // Strict Anti-MITM HttpClient: bypasses system/Fiddler/Burp/HTTP Debugger proxies
+    private final HttpClient client = HttpClient.newBuilder()
+        .proxy(ProxySelector.of(null))
+        .connectTimeout(Duration.ofSeconds(10))
+        .build();
+    private final SecureRandom secureRandom = new SecureRandom();
+
     public String name;
     public String ownerid;
     public String version;
-    private String sessionid;
+    private String sessionid = "";
     private boolean initialized = false;
- 
+    private volatile boolean antiCrackEnabled = true;
+    private volatile boolean watchdogStarted = false;
+    private volatile String lastUsername = "";
+    private volatile String lastKey = "";
+
+    private final List<String> crackerSignatures = new CopyOnWriteArrayList<>(Arrays.asList(
+        "ida", "ida64", "idaq", "idaq64", "idaw", "idaw64", "idag", "idag64",
+        "x64dbg", "x32dbg", "x96dbg", "ollydbg", "windbg", "immunitydebugger",
+        "ghidra", "radare2", "cutter", "binaryninja",
+        "cheatengine", "cheatengine-x86_64", "cheatengine-i386", "ceserver",
+        "processhacker", "systeminformer", "procmon", "procmon64", "procexp",
+        "procexp64", "apimonitor", "dnspy", "ilspy", "dotpeek", "justdecompile",
+        "scylla", "scylla_x64", "scylla_x86", "lordpe", "pe-bear", "pestudio",
+        "detectiteasy", "hxd", "reclass", "extremeinjector", "xenos",
+        "httpdebugger", "httpdebuggerui", "httpdebuggerpro", "httpdebuggersvc",
+        "fiddler", "fiddlereverywhere", "charles", "wireshark", "tshark", "burpsuite",
+        "mitmproxy", "mitmdump", "proxifier", "proxyman", "reqable", "rawcap",
+        "networkminer", "keyauthemu", "keyauthcrack", "authbypass",
+        "titanhide", "hyperhide", "scyllahide", "sharpod", "sbiectrl", "sandboxierpcss",
+        "frida", "frida-server", "ghinjector", "ksdumper", "megadumper",
+        "recaf", "jbytemod", "bytecodeviewer", "jadx"
+    ));
+    private final List<String> kernelDriverDevices = new CopyOnWriteArrayList<>(Arrays.asList(
+        "\\\\.\\TitanHide", "\\\\.\\ScyllaHide", "\\\\.\\HyperHide", "\\\\.\\SharpOD",
+        "\\\\.\\KProcessHacker2", "\\\\.\\KProcessHacker3", "\\\\.\\DBKProcList64",
+        "\\\\.\\CEDRIVER73", "\\\\.\\HttpDebuggerDrv", "\\\\.\\PROCMON24"
+    ));
+
     public api(String name, String ownerid, String version) {
-        this(name, ownerid, version, "https://auth.excheatsofficial.xyz");
+        this(name, ownerid, version, "https://auth.excheatsofficial.xyz", "YOUR_APP_SECRET_HERE");
     }
- 
+
     public api(String name, String ownerid, String version, String baseUrl) {
-        if (ownerid.length() != 10) {
+        this(name, ownerid, version, baseUrl, "YOUR_APP_SECRET_HERE");
+    }
+
+    public api(String name, String ownerid, String version, String baseUrl, String appSecret) {
+        if (ownerid == null || ownerid.length() != 10) {
             throw new IllegalArgumentException("Invalid OwnerID — must be 10 chars");
         }
         this.name = name;
         this.ownerid = ownerid;
         this.version = version;
         this.baseUrl = baseUrl.replaceAll("/$", "");
+        String cleaned = (appSecret == null) ? "" : appSecret.trim();
+        this.secret = cleaned.equals("YOUR_APP_" + "SECRET_HERE") ? "" : cleaned;
     }
- 
+
     public static class SubscriptionData {
         public String subscription = "";
         public String expiry = "";
         public String timeleft = "";
     }
- 
+
     public static class UserDataClass {
         public String username = "";
         public String ip = "";
@@ -1465,64 +1533,335 @@ public class api {
         public String lastlogin = "";
         public List<SubscriptionData> subscriptions = new ArrayList<>();
     }
- 
+
     public static class ResponseClass {
         public boolean success = false;
         public String message = "";
     }
- 
+
     public static class AppDataClass {
         public String numUsers = "";
         public String numOnlineUsers = "";
         public String numKeys = "";
         public String version = "";
     }
- 
+
     public UserDataClass user_data = new UserDataClass();
     public ResponseClass response = new ResponseClass();
     public AppDataClass app_data = new AppDataClass();
- 
-    private String req(Map<String, String> params) {
+
+    // ── Cryptographic Helpers (HMAC-SHA256 & Anti-Replay) ──
+    private String generateNonce() {
+        byte[] buf = new byte[16];
+        secureRandom.nextBytes(buf);
+        return toHex(buf);
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(String.format("%02x", b & 0xff));
+        }
+        return sb.toString();
+    }
+
+    private static String sha256Hex(String input) {
         try {
-            var sb = new StringBuilder();
-            for (var e : params.entrySet()) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return toHex(md.digest(input.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private static String hmacSha256Hex(String key, String message) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            return toHex(mac.doFinal(message.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private String getHardenedHwid() {
+        StringBuilder sb = new StringBuilder();
+        sb.append(System.getProperty("os.name", "")).append("|");
+        sb.append(System.getProperty("os.arch", "")).append("|");
+        sb.append(System.getProperty("user.name", "")).append("|");
+        try {
+            sb.append(InetAddress.getLocalHost().getHostName()).append("|");
+        } catch (Exception ignored) {}
+        if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) {
+            try {
+                Process p = new ProcessBuilder("reg", "query",
+                    "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography", "/v", "MachineGuid")
+                    .redirectErrorStream(true).start();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+                    String ln;
+                    while ((ln = br.readLine()) != null) {
+                        if (ln.contains("MachineGuid")) {
+                            sb.append(ln.trim());
+                            break;
+                        }
+                    }
+                }
+                p.waitFor();
+            } catch (Exception ignored) {}
+        }
+        return sha256Hex(sb.toString()).substring(0, 32).toUpperCase(Locale.ROOT);
+    }
+
+    // ── Anti-Crack, Anti-JDWP, Anti-Agent & Auto-Blacklist Shield ──
+    private void reportCrackAndTerminate(String detectedTool, String detectionType, String username, String key) {
+        try {
+            Map<String, String> payload = new LinkedHashMap<>();
+            payload.put("type", "anticrack");
+            payload.put("name", name);
+            payload.put("ownerid", ownerid);
+            payload.put("sessionid", sessionid != null ? sessionid : "");
+            payload.put("hwid", getHardenedHwid());
+            payload.put("username", (username != null && !username.isEmpty()) ? username
+                : (!lastUsername.isEmpty() ? lastUsername : user_data.username));
+            payload.put("key", (key != null && !key.isEmpty()) ? key : lastKey);
+            payload.put("detected_tool", detectedTool);
+            payload.put("detection_type", detectionType);
+            reqRaw(payload);
+        } catch (Exception ignored) {}
+        System.err.println("[ELITE SHIELD] Security violation: cracking/debugging/tampering detected ("
+            + detectedTool + "). HWID and license key permanently blacklisted.");
+        Runtime.getRuntime().halt(1);
+    }
+
+    public void scanAntiCrack() {
+        scanAntiCrack("", "");
+    }
+
+    public void scanAntiCrack(String username, String key) {
+        if (!antiCrackEnabled) return;
+        try {
+            // 1. JVM Debugger / JavaAgent / Bytecode Instrumentation Detection
+            for (String arg : ManagementFactory.getRuntimeMXBean().getInputArguments()) {
+                String low = arg.toLowerCase(Locale.ROOT);
+                if (low.contains("jdwp") || low.contains("-xdebug") || low.contains("-javaagent:") || low.contains("xrunjdwp")) {
+                    reportCrackAndTerminate("jvm_debugger_or_agent:" + arg, "debugger", username, key);
+                }
+            }
+
+            // 2. MITM Proxy System Properties & Env Check
+            for (String prop : new String[]{"http.proxyHost", "https.proxyHost"}) {
+                String pv = System.getProperty(prop, "").toLowerCase(Locale.ROOT);
+                if (!pv.isEmpty() && (pv.contains("127.0.0.1") || pv.contains("localhost") || pv.contains("fiddler") || pv.contains("burp"))) {
+                    reportCrackAndTerminate("mitm_prop:" + prop, "mitm", username, key);
+                }
+            }
+            for (String envK : new String[]{"HTTP_PROXY", "HTTPS_PROXY"}) {
+                String ev = System.getenv(envK);
+                if (ev != null) {
+                    String lv = ev.toLowerCase(Locale.ROOT);
+                    if (lv.contains("127.0.0.1") || lv.contains("localhost") || lv.contains("fiddler") || lv.contains("charles") || lv.contains("burp") || lv.contains("mitm")) {
+                        reportCrackAndTerminate("mitm_env:" + envK, "mitm", username, key);
+                    }
+                }
+            }
+
+            // 3. Hosts File Tampering Check
+            boolean isWin = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+            String hostsPath = isWin ? "C:\\Windows\\System32\\drivers\\etc\\hosts" : "/etc/hosts";
+            try {
+                String authHost = URI.create(baseUrl).getHost();
+                if (authHost != null && Files.exists(Paths.get(hostsPath))) {
+                    String target = authHost.toLowerCase(Locale.ROOT);
+                    for (String rawLine : Files.readAllLines(Paths.get(hostsPath), StandardCharsets.UTF_8)) {
+                        String clean = rawLine.split("#", 2)[0].trim().toLowerCase(Locale.ROOT);
+                        if (clean.contains(target)) {
+                            reportCrackAndTerminate("hosts_tamper:" + target, "hosts", username, key);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            // 4. Kernel Anti-Debug / Cheat / HTTP Debugger Drivers (Windows)
+            if (isWin) {
+                for (String drv : kernelDriverDevices) {
+                    try {
+                        if (new File(drv).exists()) {
+                            reportCrackAndTerminate("kernel_driver:" + drv, "driver", username, key);
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
+
+            // 5. Native Process Scan via Java ProcessHandle API
+            ProcessHandle.allProcesses().forEach(ph -> {
+                ph.info().command().ifPresent(cmd -> {
+                    String base = Paths.get(cmd).getFileName().toString().toLowerCase(Locale.ROOT);
+                    if (base.endsWith(".exe")) base = base.substring(0, base.length() - 4);
+                    for (String sigRaw : crackerSignatures) {
+                        String sig = sigRaw.trim().toLowerCase(Locale.ROOT).replace(".exe", "");
+                        if (sig.isEmpty()) continue;
+                        if ((sig.length() < 3 && base.equals(sig))
+                                || (sig.length() >= 3 && (base.equals(sig) || base.contains(sig)))) {
+                            reportCrackAndTerminate(base, "process", username, key);
+                        }
+                    }
+                });
+            });
+        } catch (Exception ignored) {}
+    }
+
+    private void startAntiCrackWatchdog() {
+        if (watchdogStarted || !antiCrackEnabled) return;
+        watchdogStarted = true;
+        Thread t = new Thread(() -> {
+            while (true) {
+                try {
+                    Thread.sleep(3000);
+                    scanAntiCrack();
+                } catch (InterruptedException e) {
+                    break;
+                }
+            }
+        }, "elite-shield-watchdog");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void parseJsonStringArray(String raw, String fieldName, List<String> dest, boolean lower) {
+        String needle = "\"" + fieldName + "\":[";
+        int pos = raw.indexOf(needle);
+        if (pos == -1) return;
+        int start = pos + needle.length();
+        int end = raw.indexOf(']', start);
+        if (end == -1) return;
+        String arr = raw.substring(start, end);
+        int q1 = 0;
+        while ((q1 = arr.indexOf('"', q1)) != -1) {
+            int q2 = arr.indexOf('"', q1 + 1);
+            if (q2 == -1) break;
+            String val = arr.substring(q1 + 1, q2);
+            if (lower) val = val.toLowerCase(Locale.ROOT);
+            if (!val.isEmpty() && !dest.contains(val)) dest.add(val);
+            q1 = q2 + 1;
+        }
+    }
+
+    private void verifyResponseSignature(String raw, String sentNonce, String expectedMode) {
+        if (raw == null || raw.isEmpty() || raw.equals("Syndex_Invalid") || raw.equals("KeyAuth_Invalid")) return;
+        String respNonce = jsonVal(raw, "nonce");
+        String serverTs = jsonVal(raw, "server_ts");
+        String sig = jsonVal(raw, "sig");
+        String sigMode = jsonVal(raw, "sig_mode");
+
+        if (sig.isEmpty() || serverTs.isEmpty() || !respNonce.equals(sentNonce)) {
+            reportCrackAndTerminate("response_tamper:missing_or_mismatched_sig", "mitm", "", "");
+        }
+        try {
+            long srvTs = Long.parseLong(serverTs);
+            long nowTs = Instant.now().getEpochSecond();
+            if (Math.abs(nowTs - srvTs) > 300) {
+                reportCrackAndTerminate("response_tamper:expired_server_ts", "mitm", "", "");
+            }
+        } catch (Exception e) {
+            reportCrackAndTerminate("response_tamper:bad_server_ts", "mitm", "", "");
+        }
+
+        String sigKey;
+        if ("v2".equals(expectedMode)) {
+            if (!"v2".equals(sigMode)) {
+                reportCrackAndTerminate("response_tamper:sig_downgrade", "mitm", "", "");
+            }
+            sigKey = secret + ":" + sentNonce;
+        } else {
+            sigKey = "EA2:" + ownerid + ":" + name + ":" + sentNonce;
+        }
+
+        String okBit = "true".equals(jsonVal(raw, "success")) ? "1" : "0";
+        String respSess = jsonVal(raw, "sessionid");
+        String respOid = jsonVal(raw, "ownerid");
+        String respUser = "";
+        int infoPos = raw.indexOf("\"info\":");
+        if (infoPos != -1) {
+            respUser = jsonVal(raw.substring(infoPos), "username");
+        }
+        String sigMsg = okBit + "|" + respSess + "|" + respOid + "|" + sentNonce + "|" + serverTs + "|" + respUser;
+        String expectedSig = hmacSha256Hex(sigKey, sigMsg);
+        if (!MessageDigest.isEqual(sig.getBytes(StandardCharsets.UTF_8), expectedSig.getBytes(StandardCharsets.UTF_8))) {
+            reportCrackAndTerminate("response_tamper:invalid_hmac_sig", "mitm", "", "");
+        }
+    }
+
+    private String reqRaw(Map<String, String> params) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            for (Map.Entry<String, String> e : params.entrySet()) {
                 if (sb.length() > 0) sb.append("&");
                 sb.append(URLEncoder.encode(e.getKey(), StandardCharsets.UTF_8)).append("=")
-                  .append(URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8));
+                  .append(URLEncoder.encode(e.getValue() == null ? "" : e.getValue(), StandardCharsets.UTF_8));
             }
-            var req = HttpRequest.newBuilder().uri(URI.create(baseUrl + "/"))
+            HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/"))
+                .timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/x-www-form-urlencoded")
-                .POST(HttpRequest.BodyPublishers.ofString(sb.toString())).build();
-            return client.send(req, HttpResponse.BodyHandlers.ofString()).body();
+                .POST(HttpRequest.BodyPublishers.ofString(sb.toString()))
+                .build();
+            return client.send(request, HttpResponse.BodyHandlers.ofString()).body();
         } catch (Exception e) {
             response.success = false;
             response.message = "Connection failed: " + e.getMessage();
-            return "{\"success\":false,\"message\":\"Connection failed\"}";
+            return "";
         }
     }
- 
+
+    private String reqAuth(Map<String, String> params) {
+        Map<String, String> body = new LinkedHashMap<>(params);
+        String sentNonce = generateNonce();
+        String tsStr = String.valueOf(Instant.now().getEpochSecond());
+        String expectedMode = "v1";
+        body.put("nonce", sentNonce);
+        body.put("ts", tsStr);
+        if (!secret.isEmpty()) {
+            expectedMode = "v2";
+            body.put("sig_mode", "v2");
+            // Zero-Plaintext-Secret Proof: secret NEVER crosses the wire in plaintext
+            body.put("client_proof", hmacSha256Hex(secret, sentNonce + "|" + tsStr + "|" + ownerid + "|" + name));
+        } else {
+            body.put("sig_mode", "v1");
+        }
+        String raw = reqRaw(body);
+        if (!raw.isEmpty()) {
+            verifyResponseSignature(raw, sentNonce, expectedMode);
+        }
+        return raw;
+    }
+
     private void checkInit() {
         if (!initialized) {
             throw new IllegalStateException("Call init() first");
         }
     }
- 
+
     private String jsonVal(String json, String key) {
         int idx = json.indexOf("\"" + key + "\"");
         if (idx == -1) return "";
-        int start = json.indexOf(":", idx) + 1;
+        int colon = json.indexOf(":", idx);
+        if (colon == -1) return "";
+        int start = colon + 1;
         while (start < json.length() && (json.charAt(start) == ' ' || json.charAt(start) == '\t')) start++;
+        if (start >= json.length()) return "";
         int end;
         if (json.charAt(start) == '"') {
             start++;
             end = json.indexOf('"', start);
         } else {
             end = json.indexOf(',', start);
-            if (end == -1) end = json.indexOf('}', start);
+            int brace = json.indexOf('}', start);
+            if (end == -1 || (brace != -1 && brace < end)) end = brace;
         }
+        if (end == -1) return "";
         return json.substring(start, end).replace("\"", "").trim();
     }
- 
+
     private void parseSubscriptions(String raw) {
         user_data.subscriptions.clear();
         int subPos = raw.indexOf("\"subscriptions\":[");
@@ -1545,56 +1884,66 @@ public class api {
             }
         }
     }
- 
+
     public void init() {
-        Map<String, String> data = Map.of(
-            "type", "init",
-            "ver", version,
-            "name", name,
-            "ownerid", ownerid
-        );
-        String raw = req(data);
-        if (raw.equals("Syndex_Invalid")) {
+        scanAntiCrack();
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "init");
+        data.put("ver", version);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+        data.put("hwid", getHardenedHwid());
+
+        String raw = reqAuth(data);
+        if (raw.equals("Syndex_Invalid") || raw.equals("KeyAuth_Invalid")) {
             response.success = false;
             response.message = "Application not found";
             throw new SecurityException("Application not found");
         }
+        if (raw.isEmpty()) return;
+
         String resOwner = jsonVal(raw, "ownerid");
         String resSuccess = jsonVal(raw, "success");
- 
+
         if (resOwner.equals(ownerid) || resSuccess.equals("false")) {
             response.success = resSuccess.equals("true");
             response.message = jsonVal(raw, "message");
             if (response.success) {
                 sessionid = jsonVal(raw, "sessionid");
                 initialized = true;
-                
                 app_data.numUsers = jsonVal(raw, "numUsers");
                 app_data.numOnlineUsers = jsonVal(raw, "numOnlineUsers");
                 app_data.numKeys = jsonVal(raw, "numKeys");
                 app_data.version = jsonVal(raw, "version");
+                if ("false".equals(jsonVal(raw, "enabled"))) antiCrackEnabled = false;
+                parseJsonStringArray(raw, "signatures", crackerSignatures, true);
+                parseJsonStringArray(raw, "kernelDrivers", kernelDriverDevices, false);
+                scanAntiCrack();
+                startAntiCrackWatchdog();
             }
         } else {
             throw new SecurityException("OwnerID mismatch or security error");
         }
     }
- 
+
     public void login(String username, String pass) {
         checkInit();
-        String hwid = UUID.randomUUID().toString();
-        Map<String, String> data = Map.of(
-            "type", "login",
-            "username", username,
-            "pass", pass,
-            "hwid", hwid,
-            "sessionid", sessionid,
-            "name", name,
-            "ownerid", ownerid
-        );
-        String raw = req(data);
+        lastUsername = username;
+        scanAntiCrack(username, "");
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "login");
+        data.put("username", username);
+        data.put("pass", pass);
+        data.put("hwid", getHardenedHwid());
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+
+        String raw = reqAuth(data);
+        if (raw.isEmpty()) return;
         String resOwner = jsonVal(raw, "ownerid");
         String resSuccess = jsonVal(raw, "success");
- 
+
         if (resOwner.equals(ownerid) || resSuccess.equals("false")) {
             response.success = resSuccess.equals("true");
             response.message = jsonVal(raw, "message");
@@ -1610,29 +1959,65 @@ public class api {
             throw new SecurityException("OwnerID mismatch or security error");
         }
     }
- 
+
+    public void license(String key) {
+        checkInit();
+        lastKey = key;
+        scanAntiCrack("", key);
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "license");
+        data.put("key", key);
+        data.put("hwid", getHardenedHwid());
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+
+        String raw = reqAuth(data);
+        if (raw.isEmpty()) return;
+        String resOwner = jsonVal(raw, "ownerid");
+        String resSuccess = jsonVal(raw, "success");
+
+        if (resOwner.equals(ownerid) || resSuccess.equals("false")) {
+            response.success = resSuccess.equals("true");
+            response.message = jsonVal(raw, "message");
+            if (response.success) {
+                user_data.username = jsonVal(raw, "username");
+                user_data.ip = jsonVal(raw, "ip");
+                user_data.hwid = jsonVal(raw, "hwid");
+                user_data.createdate = jsonVal(raw, "createdate");
+                user_data.lastlogin = jsonVal(raw, "lastlogin");
+                parseSubscriptions(raw);
+            }
+        } else {
+            throw new SecurityException("OwnerID mismatch or security error");
+        }
+    }
+
     public void register(String username, String pass, String key) {
         register(username, pass, key, "");
     }
- 
+
     public void register(String username, String pass, String key, String email) {
         checkInit();
-        String hwid = UUID.randomUUID().toString();
-        Map<String, String> data = Map.of(
-            "type", "register",
-            "username", username,
-            "pass", pass,
-            "key", key,
-            "email", email,
-            "hwid", hwid,
-            "sessionid", sessionid,
-            "name", name,
-            "ownerid", ownerid
-        );
-        String raw = req(data);
+        lastUsername = username;
+        lastKey = key;
+        scanAntiCrack(username, key);
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "register");
+        data.put("username", username);
+        data.put("pass", pass);
+        data.put("key", key);
+        data.put("email", email);
+        data.put("hwid", getHardenedHwid());
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+
+        String raw = reqAuth(data);
+        if (raw.isEmpty()) return;
         String resOwner = jsonVal(raw, "ownerid");
         String resSuccess = jsonVal(raw, "success");
- 
+
         if (resOwner.equals(ownerid) || resSuccess.equals("false")) {
             response.success = resSuccess.equals("true");
             response.message = jsonVal(raw, "message");
@@ -1648,28 +2033,28 @@ public class api {
             throw new SecurityException("OwnerID mismatch or security error");
         }
     }
- 
+
     public void logout() {
         checkInit();
-        req(Map.of(
-            "type", "logout",
-            "sessionid", sessionid,
-            "name", name,
-            "ownerid", ownerid
-        ));
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "logout");
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+        reqRaw(data);
     }
- 
+
     public void web_login() {
         checkInit();
-        String hwid = UUID.randomUUID().toString();
+        scanAntiCrack();
+        String hwid = getHardenedHwid();
         try {
             if (java.awt.Desktop.isDesktopSupported()) {
-                java.awt.Desktop.getDesktop().browse(new java.net.URI("https://auth.excheatsofficial.xyz/weblogin?session=" + sessionid));
+                java.awt.Desktop.getDesktop().browse(new URI(baseUrl + "/weblogin?session=" + sessionid));
             }
-            
-            try (java.net.ServerSocket server = new java.net.ServerSocket(1337)) {
-                java.net.Socket socket = server.accept();
-                java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream()));
+            try (ServerSocket server = new ServerSocket(1337)) {
+                Socket socket = server.accept();
+                BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream()));
                 String line = reader.readLine();
                 if (line != null && line.contains("GET /handshake")) {
                     String path = line.split(" ")[1];
@@ -1677,31 +2062,30 @@ public class api {
                     Map<String, String> queryParams = new HashMap<>();
                     for (String param : query.split("&")) {
                         String[] pair = param.split("=");
-                        if (pair.length > 1) {
-                            queryParams.put(pair[0], pair[1]);
-                        }
+                        if (pair.length > 1) queryParams.put(pair[0], pair[1]);
                     }
                     String user = queryParams.getOrDefault("user", "");
                     String token = queryParams.getOrDefault("token", "");
-                    
-                    java.io.OutputStream out = socket.getOutputStream();
+
+                    OutputStream out = socket.getOutputStream();
                     String html = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body><h1>Authentication Complete. You can close this window.</h1></body></html>";
                     out.write(html.getBytes(StandardCharsets.UTF_8));
                     out.flush();
-                    
-                    Map<String, String> data = Map.of(
-                        "type", "login",
-                        "username", user,
-                        "token", token,
-                        "hwid", hwid,
-                        "sessionid", sessionid,
-                        "name", name,
-                        "ownerid", ownerid
-                    );
-                    String raw = req(data);
+
+                    Map<String, String> data = new LinkedHashMap<>();
+                    data.put("type", "login");
+                    data.put("username", user);
+                    data.put("token", token);
+                    data.put("hwid", hwid);
+                    data.put("sessionid", sessionid);
+                    data.put("name", name);
+                    data.put("ownerid", ownerid);
+
+                    String raw = reqAuth(data);
+                    if (raw.isEmpty()) return;
                     String resOwner = jsonVal(raw, "ownerid");
                     String resSuccess = jsonVal(raw, "success");
- 
+
                     if (resOwner.equals(ownerid) || resSuccess.equals("false")) {
                         response.success = resSuccess.equals("true");
                         response.message = jsonVal(raw, "message");
@@ -1723,21 +2107,22 @@ public class api {
             response.message = "Web login failed: " + e.getMessage();
         }
     }
- 
+
     public void forgot(String username, String email) {
         checkInit();
-        Map<String, String> data = Map.of(
-            "type", "forgot",
-            "username", username,
-            "email", email,
-            "sessionid", sessionid,
-            "name", name,
-            "ownerid", ownerid
-        );
-        String raw = req(data);
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "forgot");
+        data.put("username", username);
+        data.put("email", email);
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+
+        String raw = reqAuth(data);
+        if (raw.isEmpty()) return;
         String resOwner = jsonVal(raw, "ownerid");
         String resSuccess = jsonVal(raw, "success");
- 
+
         if (resOwner.equals(ownerid) || resSuccess.equals("false")) {
             response.success = resSuccess.equals("true");
             response.message = jsonVal(raw, "message");
@@ -1745,7 +2130,7 @@ public class api {
             throw new SecurityException("OwnerID mismatch or security error");
         }
     }
- 
+
     public String expirydaysleft(String type, int sub) {
         checkInit();
         if (sub >= user_data.subscriptions.size()) return "0";
@@ -1754,14 +2139,14 @@ public class api {
             long nowSec = System.currentTimeMillis() / 1000;
             long diff = expirySec - nowSec;
             if (diff < 0) return "0";
-            
-            String t = type.toLowerCase();
+
+            String t = type.toLowerCase(Locale.ROOT);
             if (t.equals("months")) {
-                return String.valueOf(diff / (30 * 24 * 3600));
+                return String.valueOf(diff / (30L * 24 * 3600));
             } else if (t.equals("days")) {
-                return String.valueOf(diff / (24 * 3600));
+                return String.valueOf(diff / (24L * 3600));
             } else if (t.equals("hours")) {
-                return String.valueOf(diff / 3600);
+                return String.valueOf(diff / 3600L);
             }
             return "0";
         } catch (Exception e) {
@@ -2770,38 +3155,267 @@ namespace elite {
 """
     },
     "lua": {
-        "elite.lua": """local Elite = {}
+        "elite.lua": r"""-- =====================================================
+-- elite.lua — ELITE Auth SDK (Lua 5.1–5.4 / LuaJIT) — ELITE SHIELD v2.5
+-- Pure-Lua FIPS 180-4 SHA-256 + RFC 2104 HMAC-SHA256 (Zero Crypto Deps)
+-- Zero-Plaintext-Secret Challenge-Response + Anti-Debug/Anti-Crack/Anti-MITM
+-- =====================================================
+
+local Elite = {}
 Elite.__index = Elite
- 
-function Elite.new(base_url)
+
+-- ── Pure-Lua 32-bit Bitwise & SHA-256 / HMAC-SHA256 ──
+local MOD32 = 4294967296
+local function u32(x) return x % MOD32 end
+
+local function band(a, b)
+    local r, bit = 0, 1
+    a, b = u32(a), u32(b)
+    while a > 0 and b > 0 do
+        if (a % 2 == 1) and (b % 2 == 1) then r = r + bit end
+        a = math.floor(a / 2)
+        b = math.floor(b / 2)
+        bit = bit * 2
+    end
+    return r
+end
+
+local function bxor(a, b)
+    local r, bit = 0, 1
+    a, b = u32(a), u32(b)
+    while a > 0 or b > 0 do
+        if (a % 2) ~= (b % 2) then r = r + bit end
+        a = math.floor(a / 2)
+        b = math.floor(b / 2)
+        bit = bit * 2
+    end
+    return r
+end
+
+local function bnot(a) return (MOD32 - 1) - u32(a) end
+local function rshift(a, n) return math.floor(u32(a) / (2 ^ n)) end
+local function rrotate(a, n)
+    a = u32(a)
+    local d = 2 ^ n
+    return u32(math.floor(a / d) + (a % d) * (MOD32 / d))
+end
+
+local SHA256_K = {
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+}
+
+local function sha256_raw(msg)
+    local len = #msg
+    local bitlen_hi = math.floor(len / 536870912)
+    local bitlen_lo = (len * 8) % MOD32
+    local pad_len = (55 - len) % 64
+    msg = msg .. "\128" .. string.rep("\0", pad_len)
+        .. string.char(
+            math.floor(bitlen_hi / 16777216) % 256,
+            math.floor(bitlen_hi / 65536) % 256,
+            math.floor(bitlen_hi / 256) % 256,
+            bitlen_hi % 256,
+            math.floor(bitlen_lo / 16777216) % 256,
+            math.floor(bitlen_lo / 65536) % 256,
+            math.floor(bitlen_lo / 256) % 256,
+            bitlen_lo % 256
+        )
+
+    local H = {
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+    }
+    local w = {}
+    for chunk = 1, #msg, 64 do
+        for i = 0, 15 do
+            local p = chunk + i * 4
+            local b1, b2, b3, b4 = msg:byte(p, p + 3)
+            w[i + 1] = b1 * 16777216 + b2 * 65536 + b3 * 256 + b4
+        end
+        for i = 17, 64 do
+            local v15, v2 = w[i - 15], w[i - 2]
+            local s0 = bxor(bxor(rrotate(v15, 7), rrotate(v15, 18)), rshift(v15, 3))
+            local s1 = bxor(bxor(rrotate(v2, 17), rrotate(v2, 19)), rshift(v2, 10))
+            w[i] = u32(w[i - 16] + s0 + w[i - 7] + s1)
+        end
+        local a, b, c, d, e, f, g, h = H[1], H[2], H[3], H[4], H[5], H[6], H[7], H[8]
+        for i = 1, 64 do
+            local S1 = bxor(bxor(rrotate(e, 6), rrotate(e, 11)), rrotate(e, 25))
+            local ch = bxor(band(e, f), band(bnot(e), g))
+            local t1 = u32(h + S1 + ch + SHA256_K[i] + w[i])
+            local S0 = bxor(bxor(rrotate(a, 2), rrotate(a, 13)), rrotate(a, 22))
+            local maj = bxor(bxor(band(a, b), band(a, c)), band(b, c))
+            local t2 = u32(S0 + maj)
+            h, g, f, e = g, f, e, u32(d + t1)
+            d, c, b, a = c, b, a, u32(t1 + t2)
+        end
+        H[1] = u32(H[1] + a); H[2] = u32(H[2] + b); H[3] = u32(H[3] + c); H[4] = u32(H[4] + d)
+        H[5] = u32(H[5] + e); H[6] = u32(H[6] + f); H[7] = u32(H[7] + g); H[8] = u32(H[8] + h)
+    end
+    local out = {}
+    for i = 1, 8 do
+        local v = H[i]
+        out[#out + 1] = string.char(
+            math.floor(v / 16777216) % 256,
+            math.floor(v / 65536) % 256,
+            math.floor(v / 256) % 256,
+            v % 256
+        )
+    end
+    return table.concat(out)
+end
+
+local function to_hex(raw)
+    return (raw:gsub(".", function(c) return string.format("%02x", c:byte()) end))
+end
+
+local function sha256_hex(msg) return to_hex(sha256_raw(msg)) end
+
+local function hmac_sha256_hex(key, msg)
+    if #key > 64 then key = sha256_raw(key) end
+    if #key < 64 then key = key .. string.rep("\0", 64 - #key) end
+    local ipad, opad = {}, {}
+    for i = 1, 64 do
+        local kb = key:byte(i)
+        ipad[i] = string.char(bxor(kb, 0x36))
+        opad[i] = string.char(bxor(kb, 0x5c))
+    end
+    local inner = sha256_raw(table.concat(ipad) .. msg)
+    return to_hex(sha256_raw(table.concat(opad) .. inner))
+end
+
+local function const_eq(a, b)
+    if type(a) ~= "string" or type(b) ~= "string" or #a ~= #b then return false end
+    local diff = 0
+    for i = 1, #a do
+        diff = bxor(diff, bxor(a:byte(i), b:byte(i)))
+    end
+    return diff == 0
+end
+
+local function url_encode(s)
+    s = tostring(s or "")
+    s = s:gsub("\n", "\r\n")
+    return (s:gsub("([^%w%-_%.~])", function(c) return string.format("%%%02X", c:byte()) end))
+end
+
+local _nonce_seq = 0
+local function generate_nonce()
+    _nonce_seq = _nonce_seq + 1
+    local seed = tostring(os.time()) .. "|" .. tostring(os.clock()) .. "|" .. tostring(_nonce_seq) .. "|" .. tostring(math.random(1, 2147483647)) .. "|" .. tostring({})
+    return sha256_hex(seed):sub(1, 32)
+end
+
+local DEFAULT_CRACKER_PROCS = {
+    "ida", "ida64", "idaq", "idaq64", "idaw", "idaw64", "idag", "idag64",
+    "x64dbg", "x32dbg", "x96dbg", "ollydbg", "windbg", "immunitydebugger",
+    "ghidra", "radare2", "cutter", "binaryninja",
+    "cheatengine", "cheatengine-x86_64", "cheatengine-i386", "ceserver",
+    "processhacker", "systeminformer", "procmon", "procmon64", "procexp",
+    "procexp64", "apimonitor", "dnspy", "ilspy", "dotpeek", "justdecompile",
+    "scylla", "scylla_x64", "scylla_x86", "lordpe", "pe-bear", "pestudio",
+    "detectiteasy", "hxd", "reclass", "extremeinjector", "xenos",
+    "httpdebugger", "httpdebuggerui", "httpdebuggerpro", "httpdebuggersvc",
+    "fiddler", "fiddlereverywhere", "charles", "wireshark", "tshark", "burpsuite",
+    "mitmproxy", "mitmdump", "proxifier", "proxyman", "reqable", "rawcap",
+    "networkminer", "keyauthemu", "keyauthcrack", "authbypass",
+    "titanhide", "hyperhide", "scyllahide", "sharpod", "sbiectrl", "sandboxierpcss",
+    "frida", "frida-server", "ghinjector", "ksdumper", "megadumper"
+}
+
+function Elite.new(base_url, secret)
+    math.randomseed(os.time() + math.floor(os.clock() * 100000))
+    local raw_secret = secret
+    if raw_secret == nil then raw_secret = "YOUR_APP_SECRET_HERE" end
+    raw_secret = tostring(raw_secret):gsub("^%s*(.-)%s*$", "%1")
+    if raw_secret == ("YOUR_APP_" .. "SECRET_HERE") then raw_secret = "" end
+
+    local sigs = {}
+    for _, v in ipairs(DEFAULT_CRACKER_PROCS) do sigs[#sigs + 1] = v end
+
     local self = setmetatable({
-        base_url = (base_url or "https://auth.excheatsofficial.xyz"):gsub("/$",""),
+        base_url = (base_url or "https://auth.excheatsofficial.xyz"):gsub("/$", ""),
+        secret = raw_secret,
         user_data = { username = "", ip = "", hwid = "", createdate = "", lastlogin = "", subscriptions = {} },
         response = { success = false, message = "" },
         app_data = { numUsers = "", numOnlineUsers = "", numKeys = "", version = "" },
-        sessionid = nil,
-        initialized = false
+        sessionid = "",
+        initialized = false,
+        anti_crack_enabled = true,
+        cracker_signatures = sigs,
+        last_username = "",
+        last_key = ""
     }, Elite)
     return self
 end
- 
-function SynDexAuth:jsonVal(json, key)
-    local pattern = '"' .. key .. '"%s*:%s*"?([^",}]+)"?'
-    local val = json:match(pattern)
-    if val then return val:gsub('"', ''):gsub('^%s*(.-)%s*$', '%1') end
+
+function Elite:get_hwid()
+    local is_win = package.config:sub(1, 1) == "\\"
+    local parts = {}
+    if is_win then
+        parts[#parts + 1] = os.getenv("COMPUTERNAME") or ""
+        parts[#parts + 1] = os.getenv("USERNAME") or ""
+        parts[#parts + 1] = os.getenv("PROCESSOR_IDENTIFIER") or ""
+        local p = io.popen('reg query "HKLM\\SOFTWARE\\Microsoft\\Cryptography" /v MachineGuid 2>nul')
+        if p then
+            local out = p:read("*a") or ""
+            p:close()
+            local mg = out:match("MachineGuid%s+REG_SZ%s+(%S+)")
+            if mg then parts[#parts + 1] = mg end
+        end
+    else
+        parts[#parts + 1] = os.getenv("HOSTNAME") or os.getenv("USER") or "unix"
+    end
+    local raw = table.concat(parts, "|")
+    if raw == "" then raw = "lua_hwid" end
+    return sha256_hex(raw):sub(1, 32):upper()
+end
+
+function Elite:jsonVal(json, key)
+    if type(json) ~= "string" then return "" end
+    local s_val = json:match('"' .. key .. '"%s*:%s*"([^"]*)"')
+    if s_val ~= nil then return s_val end
+    local p_val = json:match('"' .. key .. '"%s*:%s*([^,%}%]%s]+)')
+    if p_val ~= nil then return p_val end
     return ""
 end
- 
-function SynDexAuth:post(params)
+
+function Elite:parseSignatures(raw)
+    local arr = raw:match('"signatures"%s*:%s*%[(.-)%]')
+    if not arr then return end
+    local seen = {}
+    for _, v in ipairs(self.cracker_signatures) do seen[v:lower()] = true end
+    for item in arr:gmatch('"([^"]+)"') do
+        local low = item:lower()
+        if low ~= "" and not seen[low] then
+            seen[low] = true
+            self.cracker_signatures[#self.cracker_signatures + 1] = low
+        end
+    end
+end
+
+function Elite:postRaw(params)
     local parts = {}
-    for k, v in pairs(params) do table.insert(parts, k.."="..tostring(v)) end
+    for k, v in pairs(params) do
+        parts[#parts + 1] = url_encode(k) .. "=" .. url_encode(v)
+    end
     local body = table.concat(parts, "&")
-    local http = require("socket.http")
     local ltn12 = require("ltn12")
     local resp = {}
-    
-    local ok, code, headers, status = http.request{
-        url = self.base_url.."/",
+    local is_https = self.base_url:lower():sub(1, 8) == "https://"
+    local ok_ssl, https = pcall(require, "ssl.https")
+    local http = require("socket.http")
+    local req_fn = (is_https and ok_ssl and https) and https.request or http.request
+
+    local req_tbl = {
+        url = self.base_url .. "/",
         method = "POST",
         headers = {
             ["content-type"] = "application/x-www-form-urlencoded",
@@ -2810,35 +3424,199 @@ function SynDexAuth:post(params)
         source = ltn12.source.string(body),
         sink = ltn12.sink.table(resp)
     }
-    
+    if is_https and ok_ssl and https then
+        req_tbl.protocol = "tlsv1_2"
+        req_tbl.verify = "peer"
+    end
+
+    local ok = req_fn(req_tbl)
     if not ok then
         self.response.success = false
         self.response.message = "Connection failed"
-        return '{"success":false,"message":"Connection failed"}'
+        return ""
     end
     return table.concat(resp)
 end
- 
-function SynDexAuth:checkInit()
+
+function Elite:triggerAntiCrack(detected_tool, detection_type, username, key)
+    pcall(function()
+        self:postRaw({
+            type = "anticrack",
+            name = self.name or "",
+            ownerid = self.ownerid or "",
+            sessionid = self.sessionid or "",
+            hwid = self:get_hwid(),
+            username = (username and username ~= "") and username or ((self.last_username ~= "") and self.last_username or self.user_data.username),
+            key = (key and key ~= "") and key or self.last_key,
+            detected_tool = detected_tool,
+            detection_type = detection_type or "process"
+        })
+    end)
+    io.stderr:write("[ELITE SHIELD] Security violation: cracking/debugging/tampering detected (" .. tostring(detected_tool) .. "). HWID and license key permanently blacklisted.\n")
+    os.exit(1)
+end
+
+function Elite:scanAntiCrack(username, key)
+    if not self.anti_crack_enabled then return end
+    -- 1. Active Lua debugger / hook detection
+    if debug and debug.gethook and debug.gethook() ~= nil then
+        self:triggerAntiCrack("LuaDebugHook", "debugger", username, key)
+    end
+
+    -- 2. MITM proxy environment variables
+    for _, env_k in ipairs({ "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "SSL_CERT_FILE" }) do
+        local v = os.getenv(env_k)
+        if v and v ~= "" then
+            local lv = v:lower()
+            if lv:find("127.0.0.1", 1, true) or lv:find("localhost", 1, true) or lv:find("fiddler", 1, true)
+                or lv:find("charles", 1, true) or lv:find("burp", 1, true) or lv:find("mitm", 1, true) then
+                self:triggerAntiCrack("mitm_env:" .. env_k, "mitm", username, key)
+            end
+        end
+    end
+
+    -- 3. Hosts file tampering check
+    local is_win = package.config:sub(1, 1) == "\\"
+    local auth_host = self.base_url:match("^https?://([^/:]+)")
+    if auth_host then
+        auth_host = auth_host:lower()
+        local hosts_path = is_win and "C:\\Windows\\System32\\drivers\\etc\\hosts" or "/etc/hosts"
+        local hf = io.open(hosts_path, "r")
+        if hf then
+            for line in hf:lines() do
+                local clean = line:gsub("#.*$", ""):lower()
+                if clean:find(auth_host, 1, true) then
+                    hf:close()
+                    self:triggerAntiCrack("hosts_tamper:" .. auth_host, "hosts", username, key)
+                end
+            end
+            hf:close()
+        end
+    end
+
+    -- 4. Running process scan against built-in + server-synced cracker signatures
+    local cmd = is_win and "tasklist /FO CSV /NH 2>nul" or "ps -eo comm= 2>/dev/null"
+    local p = io.popen(cmd)
+    if p then
+        local out = p:read("*a") or ""
+        p:close()
+        for line in out:gmatch("[^\r\n]+") do
+            local pname = is_win and (line:match('^"([^"]+)"') or "") or line:gsub("^%s*(.-)%s*$", "%1")
+            pname = pname:lower():gsub("%.exe$", "")
+            if pname ~= "" then
+                for _, sig_raw in ipairs(self.cracker_signatures) do
+                    local sig = sig_raw:lower():gsub("%.exe$", "")
+                    if sig ~= "" then
+                        if (#sig < 3 and pname == sig) or (#sig >= 3 and (pname == sig or pname:find(sig, 1, true))) then
+                            self:triggerAntiCrack(pname, "process", username, key)
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+function Elite:verifyResponseSignature(raw, sent_nonce, expected_mode)
+    if raw == "" or raw == "Syndex_Invalid" or raw == "KeyAuth_Invalid" then return end
+    local resp_nonce = self:jsonVal(raw, "nonce")
+    local server_ts = self:jsonVal(raw, "server_ts")
+    local sig = self:jsonVal(raw, "sig")
+    local sig_mode = self:jsonVal(raw, "sig_mode")
+
+    if sig == "" or server_ts == "" or resp_nonce ~= sent_nonce then
+        self:triggerAntiCrack("response_tamper:missing_or_mismatched_sig", "mitm")
+    end
+    local srv_ts_num = tonumber(server_ts)
+    if not srv_ts_num or math.abs(os.time() - srv_ts_num) > 300 then
+        self:triggerAntiCrack("response_tamper:expired_server_ts", "mitm")
+    end
+
+    local sig_key
+    if expected_mode == "v2" then
+        if sig_mode ~= "v2" then
+            self:triggerAntiCrack("response_tamper:sig_downgrade", "mitm")
+        end
+        sig_key = self.secret .. ":" .. sent_nonce
+    else
+        sig_key = "EA2:" .. self.ownerid .. ":" .. self.name .. ":" .. sent_nonce
+    end
+
+    local ok_bit = (self:jsonVal(raw, "success") == "true") and "1" or "0"
+    local resp_sess = self:jsonVal(raw, "sessionid")
+    local resp_oid = self:jsonVal(raw, "ownerid")
+    local resp_user = ""
+    local info_pos = raw:find('"info"%s*:')
+    if info_pos then
+        resp_user = self:jsonVal(raw:sub(info_pos), "username")
+    end
+    local sig_msg = ok_bit .. "|" .. resp_sess .. "|" .. resp_oid .. "|" .. sent_nonce .. "|" .. server_ts .. "|" .. resp_user
+    local expected_sig = hmac_sha256_hex(sig_key, sig_msg)
+    if not const_eq(sig, expected_sig) then
+        self:triggerAntiCrack("response_tamper:invalid_hmac_sig", "mitm")
+    end
+end
+
+function Elite:postAuth(params)
+    local sent_nonce = generate_nonce()
+    local ts_str = tostring(os.time())
+    local expected_mode = "v1"
+    params.nonce = sent_nonce
+    params.ts = ts_str
+    if self.secret ~= "" then
+        expected_mode = "v2"
+        params.sig_mode = "v2"
+        -- Zero-Plaintext-Secret Proof: secret NEVER crosses the wire in plaintext
+        params.client_proof = hmac_sha256_hex(self.secret, sent_nonce .. "|" .. ts_str .. "|" .. self.ownerid .. "|" .. self.name)
+    else
+        params.sig_mode = "v1"
+    end
+    local raw = self:postRaw(params)
+    if raw ~= "" then
+        self:verifyResponseSignature(raw, sent_nonce, expected_mode)
+    end
+    return raw
+end
+
+function Elite:checkInit()
     if not self.initialized then
         error("Call init() first")
     end
 end
- 
-function SynDexAuth:init(name, ownerid, ver)
+
+function Elite:parseSubscriptions(raw)
+    self.user_data.subscriptions = {}
+    local sub_arr = raw:match('"subscriptions"%s*:%s*%[(.-)%]')
+    if sub_arr then
+        for obj_str in sub_arr:gmatch("{(.-)}") do
+            table.insert(self.user_data.subscriptions, {
+                subscription = self:jsonVal(obj_str, "subscription"),
+                expiry = self:jsonVal(obj_str, "expiry"),
+                timeleft = self:jsonVal(obj_str, "timeleft")
+            })
+        end
+    end
+end
+
+function Elite:init(name, ownerid, ver)
+    if #tostring(ownerid or "") ~= 10 then
+        error("Invalid OwnerID - must be 10 characters")
+    end
     self.name = name
     self.ownerid = ownerid
     self.version = ver or "1.0"
-    
-    local raw = self:post({type="init", name=name, ownerid=ownerid, ver=self.version})
-    if raw == "Syndex_Invalid" then
+    self:scanAntiCrack()
+
+    local raw = self:postAuth({ type = "init", name = name, ownerid = ownerid, ver = self.version, hwid = self:get_hwid() })
+    if raw == "Syndex_Invalid" or raw == "KeyAuth_Invalid" then
         self.response.success = false
         self.response.message = "Application not found"
         error("Application not found")
     end
+    if raw == "" then return end
+
     local resOwner = self:jsonVal(raw, "ownerid")
     local resSuccess = self:jsonVal(raw, "success")
-    
     if resOwner == ownerid or resSuccess == "false" then
         self.response.success = (resSuccess == "true")
         self.response.message = self:jsonVal(raw, "message")
@@ -2849,26 +3627,31 @@ function SynDexAuth:init(name, ownerid, ver)
             self.app_data.numOnlineUsers = self:jsonVal(raw, "numOnlineUsers")
             self.app_data.numKeys = self:jsonVal(raw, "numKeys")
             self.app_data.version = self:jsonVal(raw, "version")
+            if self:jsonVal(raw, "enabled") == "false" then self.anti_crack_enabled = false end
+            self:parseSignatures(raw)
+            self:scanAntiCrack()
         end
     else
         error("OwnerID mismatch or security error")
     end
 end
- 
-function SynDexAuth:login(username, password)
+
+function Elite:login(username, password)
     self:checkInit()
-    local raw = self:post({
+    self.last_username = username
+    self:scanAntiCrack(username)
+    local raw = self:postAuth({
         type = "login",
         name = self.name,
         ownerid = self.ownerid,
         username = username,
         pass = password,
-        hwid = "lua_hwid",
+        hwid = self:get_hwid(),
         sessionid = self.sessionid
     })
+    if raw == "" then return end
     local resOwner = self:jsonVal(raw, "ownerid")
     local resSuccess = self:jsonVal(raw, "success")
-    
     if resOwner == self.ownerid or resSuccess == "false" then
         self.response.success = (resSuccess == "true")
         self.response.message = self:jsonVal(raw, "message")
@@ -2878,40 +3661,62 @@ function SynDexAuth:login(username, password)
             self.user_data.hwid = self:jsonVal(raw, "hwid")
             self.user_data.createdate = self:jsonVal(raw, "createdate")
             self.user_data.lastlogin = self:jsonVal(raw, "lastlogin")
-            
-            self.user_data.subscriptions = {}
-            local sub_arr = raw:match('"subscriptions"%s*:%s*%[(.-)%]')
-            if sub_arr then
-                for obj_str in sub_arr:gmatch("{(.-)}") do
-                    local sub_data = {
-                        subscription = self:jsonVal(obj_str, "subscription"),
-                        expiry = self:jsonVal(obj_str, "expiry"),
-                        timeleft = self:jsonVal(obj_str, "timeleft")
-                    }
-                    table.insert(self.user_data.subscriptions, sub_data)
-                end
-            end
+            self:parseSubscriptions(raw)
         end
     else
         error("OwnerID mismatch or security error")
     end
 end
- 
-function SynDexAuth:register(username, password, key)
+
+function Elite:license(key)
     self:checkInit()
-    local raw = self:post({
+    self.last_key = key
+    self:scanAntiCrack("", key)
+    local raw = self:postAuth({
+        type = "license",
+        name = self.name,
+        ownerid = self.ownerid,
+        key = key,
+        hwid = self:get_hwid(),
+        sessionid = self.sessionid
+    })
+    if raw == "" then return end
+    local resOwner = self:jsonVal(raw, "ownerid")
+    local resSuccess = self:jsonVal(raw, "success")
+    if resOwner == self.ownerid or resSuccess == "false" then
+        self.response.success = (resSuccess == "true")
+        self.response.message = self:jsonVal(raw, "message")
+        if self.response.success then
+            self.user_data.username = self:jsonVal(raw, "username")
+            self.user_data.ip = self:jsonVal(raw, "ip")
+            self.user_data.hwid = self:jsonVal(raw, "hwid")
+            self.user_data.createdate = self:jsonVal(raw, "createdate")
+            self.user_data.lastlogin = self:jsonVal(raw, "lastlogin")
+            self:parseSubscriptions(raw)
+        end
+    else
+        error("OwnerID mismatch or security error")
+    end
+end
+
+function Elite:register(username, password, key)
+    self:checkInit()
+    self.last_username = username
+    self.last_key = key
+    self:scanAntiCrack(username, key)
+    local raw = self:postAuth({
         type = "register",
         name = self.name,
         ownerid = self.ownerid,
         username = username,
         pass = password,
         key = key,
-        hwid = "lua_hwid",
+        hwid = self:get_hwid(),
         sessionid = self.sessionid
     })
+    if raw == "" then return end
     local resOwner = self:jsonVal(raw, "ownerid")
     local resSuccess = self:jsonVal(raw, "success")
-    
     if resOwner == self.ownerid or resSuccess == "false" then
         self.response.success = (resSuccess == "true")
         self.response.message = self:jsonVal(raw, "message")
@@ -2921,44 +3726,33 @@ function SynDexAuth:register(username, password, key)
             self.user_data.hwid = self:jsonVal(raw, "hwid")
             self.user_data.createdate = self:jsonVal(raw, "createdate")
             self.user_data.lastlogin = self:jsonVal(raw, "lastlogin")
-            
-            self.user_data.subscriptions = {}
-            local sub_arr = raw:match('"subscriptions"%s*:%s*%[(.-)%]')
-            if sub_arr then
-                for obj_str in sub_arr:gmatch("{(.-)}") do
-                    local sub_data = {
-                        subscription = self:jsonVal(obj_str, "subscription"),
-                        expiry = self:jsonVal(obj_str, "expiry"),
-                        timeleft = self:jsonVal(obj_str, "timeleft")
-                    }
-                    table.insert(self.user_data.subscriptions, sub_data)
-                end
-            end
+            self:parseSubscriptions(raw)
         end
     else
         error("OwnerID mismatch or security error")
     end
 end
- 
-function SynDexAuth:logout()
+
+function Elite:logout()
     self:checkInit()
-    self:post({type="logout", name=self.name, ownerid=self.ownerid, sessionid=self.sessionid})
+    self:postRaw({ type = "logout", name = self.name, ownerid = self.ownerid, sessionid = self.sessionid })
 end
- 
-function SynDexAuth:web_login()
+
+function Elite:web_login()
     self:checkInit()
-    local url = "https://auth.excheatsofficial.xyz/weblogin?session=" .. self.sessionid
-    local os_name = package.config:sub(1,1) == "\" and "windows" or "unix"
-    if os_name == "windows" then
+    self:scanAntiCrack()
+    local url = self.base_url .. "/weblogin?session=" .. self.sessionid
+    local is_win = package.config:sub(1, 1) == "\\"
+    if is_win then
         os.execute('start "" "' .. url .. '"')
     else
         os.execute('open "' .. url .. '" || xdg-open "' .. url .. '"')
     end
-    
+
     local socket = require("socket")
     local server = socket.bind("localhost", 1337)
     if not server then return end
-    
+
     server:settimeout(60)
     local client = server:accept()
     if client then
@@ -2969,47 +3763,37 @@ function SynDexAuth:web_login()
             local query = path:match("%?(.*)$") or ""
             local user = query:match("user=([^&]+)") or ""
             local token = query:match("token=([^&]+)") or ""
-            
+
             local html = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body><h1>Authentication Complete. You can close this window.</h1></body></html>"
             client:send(html)
             client:close()
-            
-            local raw = self:post({
+
+            local raw = self:postAuth({
                 type = "login",
                 name = self.name,
                 ownerid = self.ownerid,
                 username = user,
                 token = token,
-                hwid = "lua_hwid",
+                hwid = self:get_hwid(),
                 sessionid = self.sessionid
             })
-            local resOwner = self:jsonVal(raw, "ownerid")
-            local resSuccess = self:jsonVal(raw, "success")
-            if resOwner == self.ownerid or resSuccess == "false" then
-                self.response.success = (resSuccess == "true")
-                self.response.message = self:jsonVal(raw, "message")
-                if self.response.success then
-                    self.user_data.username = self:jsonVal(raw, "username")
-                    self.user_data.ip = self:jsonVal(raw, "ip")
-                    self.user_data.hwid = self:jsonVal(raw, "hwid")
-                    self.user_data.createdate = self:jsonVal(raw, "createdate")
-                    self.user_data.lastlogin = self:jsonVal(raw, "lastlogin")
-                    
-                    self.user_data.subscriptions = {}
-                    local sub_arr = raw:match('"subscriptions"%s*:%s*%[(.-)%]')
-                    if sub_arr then
-                        for obj_str in sub_arr:gmatch("{(.-)}") do
-                            local sub_data = {
-                                subscription = self:jsonVal(obj_str, "subscription"),
-                                expiry = self:jsonVal(obj_str, "expiry"),
-                                timeleft = self:jsonVal(obj_str, "timeleft")
-                            }
-                            table.insert(self.user_data.subscriptions, sub_data)
-                        end
+            if raw ~= "" then
+                local resOwner = self:jsonVal(raw, "ownerid")
+                local resSuccess = self:jsonVal(raw, "success")
+                if resOwner == self.ownerid or resSuccess == "false" then
+                    self.response.success = (resSuccess == "true")
+                    self.response.message = self:jsonVal(raw, "message")
+                    if self.response.success then
+                        self.user_data.username = self:jsonVal(raw, "username")
+                        self.user_data.ip = self:jsonVal(raw, "ip")
+                        self.user_data.hwid = self:jsonVal(raw, "hwid")
+                        self.user_data.createdate = self:jsonVal(raw, "createdate")
+                        self.user_data.lastlogin = self:jsonVal(raw, "lastlogin")
+                        self:parseSubscriptions(raw)
                     end
+                else
+                    error("OwnerID mismatch or security error")
                 end
-            else
-                error("OwnerID mismatch or security error")
             end
         else
             client:close()
@@ -3017,10 +3801,10 @@ function SynDexAuth:web_login()
     end
     server:close()
 end
- 
-function SynDexAuth:forgot(username, email)
+
+function Elite:forgot(username, email)
     self:checkInit()
-    local raw = self:post({
+    local raw = self:postAuth({
         type = "forgot",
         name = self.name,
         ownerid = self.ownerid,
@@ -3028,6 +3812,7 @@ function SynDexAuth:forgot(username, email)
         email = email,
         sessionid = self.sessionid
     })
+    if raw == "" then return end
     local resOwner = self:jsonVal(raw, "ownerid")
     local resSuccess = self:jsonVal(raw, "success")
     if resOwner == self.ownerid or resSuccess == "false" then
@@ -3037,19 +3822,16 @@ function SynDexAuth:forgot(username, email)
         error("OwnerID mismatch or security error")
     end
 end
- 
-function SynDexAuth:expirydaysleft(type, sub)
+
+function Elite:expirydaysleft(unit, sub)
     self:checkInit()
     local sub_idx = tonumber(sub) or 1
     local subscription = self.user_data.subscriptions[sub_idx]
     if not subscription then return "0" end
-    
     local expiry_sec = tonumber(subscription.expiry) or 0
-    local now_sec = os.time()
-    local diff = expiry_sec - now_sec
+    local diff = expiry_sec - os.time()
     if diff < 0 then return "0" end
-    
-    local t = type:lower()
+    local t = tostring(unit or "days"):lower()
     if t == "months" then
         return tostring(math.floor(diff / (30 * 24 * 3600)))
     elseif t == "days" then
@@ -3059,25 +3841,58 @@ function SynDexAuth:expirydaysleft(type, sub)
     end
     return "0"
 end
- 
-return SynDexAuth
+
+return Elite
 """
     },
     "powershell": {
-        "Elite.psm1": """
-<#
+        "Elite.psm1": r"""<#
 .SYNOPSIS
-    ELITE Auth SDK for PowerShell.
+    ELITE Auth SDK for PowerShell - ELITE SHIELD v2.5.
 .DESCRIPTION
-    Thin wrapper around the ELITE Auth API.
+    Zero-Plaintext-Secret HMAC-SHA256 Challenge-Response + Strict Anti-MITM TLS/Proxy Bypass
+    + Native Win32 Anti-Debug, Kernel Driver, Hosts, Process & Window Shield.
 #>
 
-$script:ApiBase    = "https://auth.excheatsofficial.xyz"
-$script:OwnerID    = "YOUR_OWNER_ID_HERE"
-$script:AppName    = "YOUR_APP_NAME_HERE"
-$script:AppVersion = "1.0"
-$script:SessionID  = $null
+$script:ApiBase     = "https://auth.excheatsofficial.xyz"
+$script:OwnerID     = "YOUR_OWNER_ID_HERE"
+$script:AppName     = "YOUR_APP_NAME_HERE"
+$script:AppVersion  = "1.0"
+$script:RawSecret   = "YOUR_APP_SECRET_HERE"
+$script:AppSecret   = if ($script:RawSecret -eq ("YOUR_APP_" + "SECRET_HERE")) { "" } else { $script:RawSecret.Trim() }
+$script:SessionID   = ""
 $script:Initialized = $false
+$script:AntiCrackEnabled = $true
+$script:LastUsername = ""
+$script:LastKey      = ""
+
+$script:CrackerSignatures = [System.Collections.Generic.List[string]]@(
+    "ida", "ida64", "idaq", "idaq64", "idaw", "idaw64", "idag", "idag64",
+    "x64dbg", "x32dbg", "x96dbg", "ollydbg", "windbg", "immunitydebugger",
+    "ghidra", "radare2", "cutter", "binaryninja",
+    "cheatengine", "cheatengine-x86_64", "cheatengine-i386", "ceserver",
+    "processhacker", "systeminformer", "procmon", "procmon64", "procexp",
+    "procexp64", "apimonitor", "dnspy", "ilspy", "dotpeek", "justdecompile",
+    "scylla", "scylla_x64", "scylla_x86", "lordpe", "pe-bear", "pestudio",
+    "detectiteasy", "hxd", "reclass", "extremeinjector", "xenos",
+    "httpdebugger", "httpdebuggerui", "httpdebuggerpro", "httpdebuggersvc",
+    "fiddler", "fiddlereverywhere", "charles", "wireshark", "tshark", "burpsuite",
+    "mitmproxy", "mitmdump", "proxifier", "proxyman", "reqable", "rawcap",
+    "networkminer", "keyauthemu", "keyauthcrack", "authbypass",
+    "titanhide", "hyperhide", "scyllahide", "sharpod", "sbiectrl", "sandboxierpcss",
+    "frida", "frida-server", "ghinjector", "ksdumper", "megadumper"
+)
+$script:WindowKeywords = [System.Collections.Generic.List[string]]@(
+    "ida -", "ida pro", "x64dbg", "x32dbg", "ollydbg", "cheat engine",
+    "http debugger", "fiddler", "wireshark", "process hacker",
+    "system informer", "dnspy", "ghidra", "burp suite", "scylla",
+    "charles proxy", "mitmproxy", "reqable", "proxyman"
+)
+$script:KernelDrivers = [System.Collections.Generic.List[string]]@(
+    "\\.\TitanHide", "\\.\ScyllaHide", "\\.\HyperHide", "\\.\SharpOD",
+    "\\.\KProcessHacker2", "\\.\KProcessHacker3", "\\.\DBKProcList64",
+    "\\.\CEDRIVER73", "\\.\HttpDebuggerDrv", "\\.\PROCMON24"
+)
 
 $script:UserData = [PSCustomObject]@{
     Username      = ""
@@ -3100,105 +3915,363 @@ $script:AppData = [PSCustomObject]@{
     Version        = ""
 }
 
-function Get-HWID {
+# Native Win32 Anti-Debug & Kernel Driver Bridge
+if (-not ("EliteShieldNative" -as [type])) {
     try {
-        $uuid = (Get-WmiObject -Class Win32_ComputerSystemProduct -ErrorAction Stop).UUID
-        return $uuid
-    } catch {
-        return [System.Environment]::MachineName
+        $nativeSrc = @'
+using System;
+using System.Runtime.InteropServices;
+public static class EliteShieldNative {
+    [DllImport("kernel32.dll")] public static extern bool IsDebuggerPresent();
+    [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll")] public static extern bool CheckRemoteDebuggerPresent(IntPtr hProcess, ref bool isDebuggerPresent);
+    [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    public static extern IntPtr CreateFile(string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+    [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr hObject);
+}
+'@
+        Add-Type -TypeDefinition $nativeSrc -ErrorAction SilentlyContinue
+    } catch {}
+}
+
+function Get-EliteNonce {
+    $bytes = New-Object byte[] 16
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $rng.GetBytes($bytes)
+    $rng.Dispose()
+    return ([System.BitConverter]::ToString($bytes).Replace("-", "").ToLowerInvariant())
+}
+
+function Get-EliteHmacSha256Hex {
+    param([string]$Key, [string]$Message)
+    $hmac = New-Object System.Security.Cryptography.HMACSHA256(,[System.Text.Encoding]::UTF8.GetBytes($Key))
+    try {
+        $hash = $hmac.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Message))
+        return ([System.BitConverter]::ToString($hash).Replace("-", "").ToLowerInvariant())
+    } finally {
+        $hmac.Dispose()
     }
 }
 
-function Invoke-SynDexRequest {
+function Test-EliteConstantTimeEqual {
+    param([string]$A, [string]$B)
+    if ($null -eq $A -or $null -eq $B -or $A.Length -ne $B.Length) { return $false }
+    $diff = 0
+    for ($i = 0; $i -lt $A.Length; $i++) {
+        $diff = $diff -bor ([int][char]$A[$i] -bxor [int][char]$B[$i])
+    }
+    return ($diff -eq 0)
+}
+
+function Get-HWID {
+    $parts = @()
+    try {
+        $mg = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Cryptography" -Name "MachineGuid" -ErrorAction Stop).MachineGuid
+        if ($mg) { $parts += $mg }
+    } catch {}
+    try {
+        $uuid = (Get-CimInstance -ClassName Win32_ComputerSystemProduct -ErrorAction Stop).UUID
+        if ($uuid) { $parts += $uuid }
+    } catch {}
+    try {
+        $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        if ($sid) { $parts += $sid }
+    } catch {}
+    if ($parts.Count -eq 0) { $parts += [System.Environment]::MachineName }
+    $raw = ($parts -join "|")
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $h = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($raw))
+        return ([System.BitConverter]::ToString($h).Replace("-", "").Substring(0, 32).ToUpperInvariant())
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+function Invoke-EliteRawPost {
     param([hashtable]$Body)
-    # Validate owner ID to prevent API tampering
-    if ($script:OwnerID.Length -ne 10) {
-        Write-Error "Invalid OwnerID — must be exactly 10 characters."
-        return $null
+    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+    [System.Net.ServicePointManager]::ServerCertificateValidationCallback = {
+        param($senderObj, $cert, $chain, $sslErrors)
+        if ($sslErrors -ne [System.Net.Security.SslPolicyErrors]::None -or $null -eq $cert) { return $false }
+        $issuer = ($cert.Issuer + " " + $cert.Subject).ToLowerInvariant()
+        foreach ($m in @("fiddler", "charles", "burp", "portswigger", "http debugger", "mitmproxy", "proxyman", "reqable", "do_not_trust")) {
+            if ($issuer.Contains($m)) {
+                [System.Environment]::Exit(1)
+                return $false
+            }
+        }
+        return $true
     }
     $encoded = ($Body.GetEnumerator() | ForEach-Object {
-        [uri]::EscapeDataString($_.Key) + "=" + [uri]::EscapeDataString($_.Value)
+        [uri]::EscapeDataString([string]$_.Key) + "=" + [uri]::EscapeDataString([string]$_.Value)
     }) -join "&"
+    $wc = New-Object System.Net.WebClient
     try {
-        $resp = Invoke-RestMethod -Uri $script:ApiBase -Method Post             -ContentType "application/x-www-form-urlencoded"             -Body $encoded -ErrorAction Stop
-        return $resp
+        # Completely bypass Windows/Fiddler/HTTP Debugger/Burp system proxies
+        $wc.Proxy = $null
+        $wc.Encoding = [System.Text.Encoding]::UTF8
+        $wc.Headers.Add("Content-Type", "application/x-www-form-urlencoded")
+        $url = $script:ApiBase.TrimEnd("/") + "/"
+        return $wc.UploadString($url, "POST", $encoded)
     } catch {
         return $null
+    } finally {
+        $wc.Dispose()
     }
 }
 
-function Initialize-SynDex {
-    <#
-    .SYNOPSIS Initialise the SDK and verify application status. #>
+function Invoke-EliteTriggerAntiCrack {
+    param([string]$DetectedTool, [string]$DetectionType = "process", [string]$Username = "", [string]$Key = "")
+    try {
+        $u = if ($Username) { $Username } elseif ($script:LastUsername) { $script:LastUsername } else { $script:UserData.Username }
+        $k = if ($Key) { $Key } else { $script:LastKey }
+        $null = Invoke-EliteRawPost -Body @{
+            type           = "anticrack"
+            name           = $script:AppName
+            ownerid        = $script:OwnerID
+            sessionid      = $script:SessionID
+            hwid           = (Get-HWID)
+            username       = $u
+            key            = $k
+            detected_tool  = $DetectedTool
+            detection_type = $DetectionType
+        }
+    } catch {}
+    Write-Error "[ELITE SHIELD] Security violation: cracking/debugging/tampering detected ($DetectedTool). HWID and license key permanently blacklisted."
+    [System.Environment]::Exit(1)
+}
+
+function Test-EliteAntiCrack {
+    param([string]$Username = "", [string]$Key = "")
+    if (-not $script:AntiCrackEnabled) { return }
+    # 1. Managed + Native + Remote Debugger Checks
+    if ([System.Diagnostics.Debugger]::IsAttached) {
+        Invoke-EliteTriggerAntiCrack -DetectedTool "ManagedDebugger" -DetectionType "debugger" -Username $Username -Key $Key
+    }
+    if ("EliteShieldNative" -as [type]) {
+        try {
+            $remoteDbg = $false
+            [void][EliteShieldNative]::CheckRemoteDebuggerPresent([EliteShieldNative]::GetCurrentProcess(), [ref]$remoteDbg)
+            if ([EliteShieldNative]::IsDebuggerPresent() -or $remoteDbg) {
+                Invoke-EliteTriggerAntiCrack -DetectedTool "IsDebuggerPresent" -DetectionType "debugger" -Username $Username -Key $Key
+            }
+            $invalid = [IntPtr]::new(-1)
+            foreach ($drv in $script:KernelDrivers) {
+                $h = [EliteShieldNative]::CreateFile($drv, [uint32]0x80000000, [uint32]3, [IntPtr]::Zero, [uint32]3, [uint32]0, [IntPtr]::Zero)
+                if ($h -ne [IntPtr]::Zero -and $h -ne $invalid) {
+                    [void][EliteShieldNative]::CloseHandle($h)
+                    Invoke-EliteTriggerAntiCrack -DetectedTool ("kernel_driver:" + $drv) -DetectionType "driver" -Username $Username -Key $Key
+                }
+            }
+        } catch {}
+    }
+
+    # 2. Windows Hosts File Tamper Check
+    try {
+        $hostsPath = Join-Path $env:SystemRoot "System32\drivers\etc\hosts"
+        $authHost = ([uri]$script:ApiBase).Host.ToLowerInvariant()
+        if ($authHost -and (Test-Path $hostsPath)) {
+            foreach ($line in Get-Content -Path $hostsPath -ErrorAction SilentlyContinue) {
+                $clean = ($line -split "#", 2)[0].Trim().ToLowerInvariant()
+                if ($clean.Contains($authHost)) {
+                    Invoke-EliteTriggerAntiCrack -DetectedTool ("hosts_tamper:" + $authHost) -DetectionType "hosts" -Username $Username -Key $Key
+                }
+            }
+        }
+    } catch {}
+
+    # 3. Running Process & Window Title Scan
+    try {
+        foreach ($p in Get-Process -ErrorAction SilentlyContinue) {
+            $pname = ($p.ProcessName + "").ToLowerInvariant()
+            foreach ($sigRaw in $script:CrackerSignatures) {
+                $sig = ($sigRaw + "").Trim().ToLowerInvariant().Replace(".exe", "")
+                if (-not $sig) { continue }
+                if (($sig.Length -lt 3 -and $pname -eq $sig) -or ($sig.Length -ge 3 -and ($pname -eq $sig -or $pname.Contains($sig)))) {
+                    Invoke-EliteTriggerAntiCrack -DetectedTool $p.ProcessName -DetectionType "process" -Username $Username -Key $Key
+                }
+            }
+            $title = ($p.MainWindowTitle + "").ToLowerInvariant()
+            if ($title) {
+                foreach ($kw in $script:WindowKeywords) {
+                    if ($kw -and $title.Contains($kw.ToLowerInvariant())) {
+                        Invoke-EliteTriggerAntiCrack -DetectedTool $p.MainWindowTitle -DetectionType "window" -Username $Username -Key $Key
+                    }
+                }
+            }
+        }
+    } catch {}
+}
+
+function Invoke-EliteRequest {
+    param([hashtable]$Body)
+    if ($script:OwnerID.Length -ne 10) {
+        Write-Error "[ELITE SHIELD] Invalid OwnerID - must be exactly 10 characters."
+        return $null
+    }
+    $sentNonce = Get-EliteNonce
+    $tsStr = [string][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $expectedMode = "v1"
+    $payload = @{}
+    foreach ($k in $Body.Keys) { $payload[$k] = $Body[$k] }
+    $payload["nonce"] = $sentNonce
+    $payload["ts"] = $tsStr
+    if ($script:AppSecret) {
+        $expectedMode = "v2"
+        $payload["sig_mode"] = "v2"
+        # Zero-Plaintext-Secret Proof: secret NEVER crosses the wire in plaintext
+        $payload["client_proof"] = Get-EliteHmacSha256Hex -Key $script:AppSecret -Message "$sentNonce|$tsStr|$($script:OwnerID)|$($script:AppName)"
+    } else {
+        $payload["sig_mode"] = "v1"
+    }
+
+    $raw = Invoke-EliteRawPost -Body $payload
+    if ([string]::IsNullOrEmpty($raw)) { return $null }
+    if ($raw -eq "Syndex_Invalid" -or $raw -eq "KeyAuth_Invalid") { return "KeyAuth_Invalid" }
+
+    try { $resp = $raw | ConvertFrom-Json } catch { return $null }
+
+    # Cryptographic HMAC-SHA256 Response Signature & Anti-Replay Verification
+    $respNonce = [string]$resp.nonce
+    $serverTs  = [string]$resp.server_ts
+    $sig       = [string]$resp.sig
+    $sigMode   = [string]$resp.sig_mode
+    if (-not $sig -or -not $serverTs -or $respNonce -ne $sentNonce) {
+        Invoke-EliteTriggerAntiCrack -DetectedTool "response_tamper:missing_or_mismatched_sig" -DetectionType "mitm"
+    }
+    $srvTsNum = 0L
+    $nowTs = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    if (-not [long]::TryParse($serverTs, [ref]$srvTsNum) -or [Math]::Abs($nowTs - $srvTsNum) -gt 300) {
+        Invoke-EliteTriggerAntiCrack -DetectedTool "response_tamper:expired_server_ts" -DetectionType "mitm"
+    }
+    if ($expectedMode -eq "v2") {
+        if ($sigMode -ne "v2") {
+            Invoke-EliteTriggerAntiCrack -DetectedTool "response_tamper:sig_downgrade" -DetectionType "mitm"
+        }
+        $sigKey = "$($script:AppSecret):$sentNonce"
+    } else {
+        $sigKey = "EA2:$($script:OwnerID):$($script:AppName):$sentNonce"
+    }
+    $okBit = if ($resp.success -eq $true) { "1" } else { "0" }
+    $respSess = if ($resp.sessionid) { [string]$resp.sessionid } else { "" }
+    $respOid  = if ($resp.ownerid) { [string]$resp.ownerid } else { "" }
+    $respUser = if ($resp.info -and $resp.info.username) { [string]$resp.info.username } else { "" }
+    $sigMsg = "$okBit|$respSess|$respOid|$sentNonce|$serverTs|$respUser"
+    $expectedSig = Get-EliteHmacSha256Hex -Key $sigKey -Message $sigMsg
+    if (-not (Test-EliteConstantTimeEqual -A $sig -B $expectedSig)) {
+        Invoke-EliteTriggerAntiCrack -DetectedTool "response_tamper:invalid_hmac_sig" -DetectionType "mitm"
+    }
+    return $resp
+}
+
+function Initialize-Elite {
     [CmdletBinding()]
     param()
+    Test-EliteAntiCrack
     if ($script:OwnerID.Length -ne 10) {
-        Write-Error "[SynDex] Invalid OwnerID."
-        return
+        Write-Error "[ELITE SHIELD] Invalid OwnerID."
+        return $false
     }
-    $body = @{
-        type      = "init"
-        ver       = $script:AppVersion
-        name      = $script:AppName
-        ownerid   = $script:OwnerID
+    $resp = Invoke-EliteRequest -Body @{
+        type    = "init"
+        ver     = $script:AppVersion
+        name    = $script:AppName
+        ownerid = $script:OwnerID
+        hwid    = (Get-HWID)
     }
-    $resp = Invoke-SynDexRequest -Body $body
-    if ($null -eq $resp -or $resp -eq "Syndex_Invalid") {
-        Write-Error "[SynDex] Init failed — server unreachable or invalid response."
-        return
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") {
+        Write-Error "[ELITE SHIELD] Init failed - server unreachable or application not found."
+        return $false
     }
-    $script:SessionID   = $resp.sessionid
-    $script:AppData.NumUsers       = $resp.appinfo.numUsers
-    $script:AppData.NumOnlineUsers = $resp.appinfo.numOnlineUsers
-    $script:AppData.NumKeys        = $resp.appinfo.numKeys
-    $script:AppData.Version        = $resp.appinfo.ver
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    if (-not $script:Response.Success) {
+        Write-Error "[ELITE SHIELD] Init failed: $($script:Response.Message)"
+        return $false
+    }
+    $script:SessionID = [string]$resp.sessionid
+    $script:AppData.NumUsers       = [string]$resp.appinfo.numUsers
+    $script:AppData.NumOnlineUsers = [string]$resp.appinfo.numOnlineUsers
+    $script:AppData.NumKeys        = [string]$resp.appinfo.numKeys
+    $script:AppData.Version        = [string]$resp.appinfo.version
+    if ($resp.appinfo -and $resp.appinfo.antiCrack) {
+        $ac = $resp.appinfo.antiCrack
+        $script:AntiCrackEnabled = [bool]$ac.enabled
+        foreach ($s in $ac.signatures) { if ($s -and -not $script:CrackerSignatures.Contains($s)) { $script:CrackerSignatures.Add($s) } }
+        foreach ($w in $ac.windowKeywords) { if ($w -and -not $script:WindowKeywords.Contains($w)) { $script:WindowKeywords.Add($w) } }
+        foreach ($d in $ac.kernelDrivers) { if ($d -and -not $script:KernelDrivers.Contains($d)) { $script:KernelDrivers.Add($d) } }
+    }
     $script:Initialized = $true
-    Write-Host "[SynDex] Initialized. Session: $($script:SessionID)"
+    Test-EliteAntiCrack
+    return $true
 }
 
-function Invoke-SynDexLogin {
-    <#
-    .SYNOPSIS Log in with username and password. #>
+function Invoke-EliteLogin {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Username,
         [Parameter(Mandatory)][string]$Password
     )
-    if (-not $script:Initialized) {
-        Write-Error "[SynDex] Call Initialize-SynDex first."; return $false
-    }
-    $hwid = Get-HWID
-    $body = @{
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return $false }
+    $script:LastUsername = $Username
+    Test-EliteAntiCrack -Username $Username
+    $resp = Invoke-EliteRequest -Body @{
         type      = "login"
         username  = $Username
         pass      = $Password
-        hwid      = $hwid
+        hwid      = (Get-HWID)
         sessionid = $script:SessionID
         name      = $script:AppName
         ownerid   = $script:OwnerID
     }
-    $resp = Invoke-SynDexRequest -Body $body
-    if ($null -eq $resp -or $resp -eq "Syndex_Invalid") {
-        $script:Response.Success = $false
-        $script:Response.Message = "Invalid server response."
-        return $false
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") {
+        $script:Response.Success = $false; $script:Response.Message = "Invalid server response."; return $false
     }
-    $script:Response.Success = $resp.success -eq $true
-    $script:Response.Message = $resp.message
-    if ($script:Response.Success) {
-        $script:UserData.Username   = $resp.info.username
-        $script:UserData.IP         = $resp.info.ip
-        $script:UserData.HWID       = $resp.info.hwid
-        $script:UserData.CreateDate = $resp.info.createdate
-        $script:UserData.LastLogin  = $resp.info.lastlogin
-        $script:UserData.Subscriptions = $resp.info.subscriptions
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    if ($script:Response.Success -and $resp.info) {
+        $script:UserData.Username      = [string]$resp.info.username
+        $script:UserData.IP            = [string]$resp.info.ip
+        $script:UserData.HWID          = [string]$resp.info.hwid
+        $script:UserData.CreateDate    = [string]$resp.info.createdate
+        $script:UserData.LastLogin     = [string]$resp.info.lastlogin
+        $script:UserData.Subscriptions = @($resp.info.subscriptions)
     }
     return $script:Response.Success
 }
 
-function Invoke-SynDexRegister {
-    <#
-    .SYNOPSIS Register a new user account with a licence key. #>
+function Invoke-EliteLicense {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$LicenseKey)
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return $false }
+    $script:LastKey = $LicenseKey
+    Test-EliteAntiCrack -Key $LicenseKey
+    $resp = Invoke-EliteRequest -Body @{
+        type      = "license"
+        key       = $LicenseKey
+        hwid      = (Get-HWID)
+        sessionid = $script:SessionID
+        name      = $script:AppName
+        ownerid   = $script:OwnerID
+    }
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") {
+        $script:Response.Success = $false; $script:Response.Message = "Invalid server response."; return $false
+    }
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    if ($script:Response.Success -and $resp.info) {
+        $script:UserData.Username      = [string]$resp.info.username
+        $script:UserData.IP            = [string]$resp.info.ip
+        $script:UserData.HWID          = [string]$resp.info.hwid
+        $script:UserData.CreateDate    = [string]$resp.info.createdate
+        $script:UserData.LastLogin     = [string]$resp.info.lastlogin
+        $script:UserData.Subscriptions = @($resp.info.subscriptions)
+    }
+    return $script:Response.Success
+}
+
+function Invoke-EliteRegister {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Username,
@@ -3206,94 +4279,103 @@ function Invoke-SynDexRegister {
         [Parameter(Mandatory)][string]$LicenseKey,
         [string]$Email = ""
     )
-    if (-not $script:Initialized) {
-        Write-Error "[SynDex] Call Initialize-SynDex first."; return $false
-    }
-    $hwid = Get-HWID
-    $body = @{
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return $false }
+    $script:LastUsername = $Username
+    $script:LastKey = $LicenseKey
+    Test-EliteAntiCrack -Username $Username -Key $LicenseKey
+    $resp = Invoke-EliteRequest -Body @{
         type      = "register"
         username  = $Username
         pass      = $Password
         key       = $LicenseKey
         email     = $Email
-        hwid      = $hwid
+        hwid      = (Get-HWID)
         sessionid = $script:SessionID
         name      = $script:AppName
         ownerid   = $script:OwnerID
     }
-    $resp = Invoke-SynDexRequest -Body $body
-    if ($null -eq $resp -or $resp -eq "Syndex_Invalid") {
-        $script:Response.Success = $false
-        $script:Response.Message = "Invalid server response."
-        return $false
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") {
+        $script:Response.Success = $false; $script:Response.Message = "Invalid server response."; return $false
     }
-    $script:Response.Success = $resp.success -eq $true
-    $script:Response.Message = $resp.message
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    if ($script:Response.Success -and $resp.info) {
+        $script:UserData.Username      = [string]$resp.info.username
+        $script:UserData.IP            = [string]$resp.info.ip
+        $script:UserData.HWID          = [string]$resp.info.hwid
+        $script:UserData.CreateDate    = [string]$resp.info.createdate
+        $script:UserData.LastLogin     = [string]$resp.info.lastlogin
+        $script:UserData.Subscriptions = @($resp.info.subscriptions)
+    }
     return $script:Response.Success
 }
 
-function Invoke-SynDexWebLogin {
-    <#
-    .SYNOPSIS Open a browser-based OAuth login and catch the callback on port 1337. #>
+function Invoke-EliteLogout {
     [CmdletBinding()]
     param()
-    if (-not $script:Initialized) {
-        Write-Error "[SynDex] Call Initialize-SynDex first."; return $false
+    if (-not $script:Initialized) { return }
+    $null = Invoke-EliteRawPost -Body @{
+        type      = "logout"
+        sessionid = $script:SessionID
+        name      = $script:AppName
+        ownerid   = $script:OwnerID
     }
+}
+
+function Invoke-EliteWebLogin {
+    [CmdletBinding()]
+    param()
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return $false }
+    Test-EliteAntiCrack
     $listener = [System.Net.HttpListener]::new()
-    $listener.Prefixes.Add("http://localhost:1337/")
+    $listener.Prefixes.Add("http://localhost:1337/handshake/")
     $listener.Start()
-    $loginUrl = "https://syndex.me/user/login?callback=http://localhost:1337/"
-    Start-Process $loginUrl
-    Write-Host "[SynDex] Browser opened. Waiting for OAuth callback on port 1337..."
-    $ctx   = $listener.GetContext()
+    Start-Process ($script:ApiBase.TrimEnd("/") + "/weblogin?session=" + $script:SessionID)
+    $ctx = $listener.GetContext()
     $query = $ctx.Request.QueryString
-    $listener.Stop()
+    $user = $query["user"]
     $token = $query["token"]
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes("<html><body><h1>Authentication Complete. You can close this window.</h1></body></html>")
+    $ctx.Response.ContentType = "text/html"
+    $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+    $ctx.Response.Close()
+    $listener.Stop()
     if (-not $token) {
-        $script:Response.Success = $false
-        $script:Response.Message = "No token in OAuth callback."
-        return $false
+        $script:Response.Success = $false; $script:Response.Message = "No token in OAuth callback."; return $false
     }
-    $body = @{
-        type      = "web_login"
+    $resp = Invoke-EliteRequest -Body @{
+        type      = "login"
+        username  = $user
         token     = $token
         hwid      = (Get-HWID)
         sessionid = $script:SessionID
         name      = $script:AppName
         ownerid   = $script:OwnerID
     }
-    $resp = Invoke-SynDexRequest -Body $body
-    if ($null -eq $resp -or $resp -eq "Syndex_Invalid") {
-        $script:Response.Success = $false
-        $script:Response.Message = "Invalid server response."
-        return $false
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") {
+        $script:Response.Success = $false; $script:Response.Message = "Invalid server response."; return $false
     }
-    $script:Response.Success = $resp.success -eq $true
-    $script:Response.Message = $resp.message
-    if ($script:Response.Success) {
-        $script:UserData.Username   = $resp.info.username
-        $script:UserData.IP         = $resp.info.ip
-        $script:UserData.HWID       = $resp.info.hwid
-        $script:UserData.CreateDate = $resp.info.createdate
-        $script:UserData.LastLogin  = $resp.info.lastlogin
-        $script:UserData.Subscriptions = $resp.info.subscriptions
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    if ($script:Response.Success -and $resp.info) {
+        $script:UserData.Username      = [string]$resp.info.username
+        $script:UserData.IP            = [string]$resp.info.ip
+        $script:UserData.HWID          = [string]$resp.info.hwid
+        $script:UserData.CreateDate    = [string]$resp.info.createdate
+        $script:UserData.LastLogin     = [string]$resp.info.lastlogin
+        $script:UserData.Subscriptions = @($resp.info.subscriptions)
     }
     return $script:Response.Success
 }
 
-function Invoke-SynDexForgot {
-    <#
-    .SYNOPSIS Trigger a password-reset e-mail. #>
+function Invoke-EliteForgot {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Username,
         [Parameter(Mandatory)][string]$Email
     )
-    if (-not $script:Initialized) {
-        Write-Error "[SynDex] Call Initialize-SynDex first."; return $false
-    }
-    $body = @{
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return $false }
+    $resp = Invoke-EliteRequest -Body @{
         type      = "forgot"
         username  = $Username
         email     = $Email
@@ -3301,35 +4383,36 @@ function Invoke-SynDexForgot {
         name      = $script:AppName
         ownerid   = $script:OwnerID
     }
-    $resp = Invoke-SynDexRequest -Body $body
-    if ($null -eq $resp -or $resp -eq "Syndex_Invalid") {
-        $script:Response.Success = $false
-        $script:Response.Message = "Invalid server response."
-        return $false
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") {
+        $script:Response.Success = $false; $script:Response.Message = "Invalid server response."; return $false
     }
-    $script:Response.Success = $resp.success -eq $true
-    $script:Response.Message = $resp.message
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
     return $script:Response.Success
 }
 
 function Get-ExpiryDaysLeft {
-    <#
-    .SYNOPSIS Return days left for a specific subscription. #>
     [CmdletBinding()]
     param(
-        [string]$SubName  = "days",
+        [string]$SubName  = "default",
         [int]   $SubIndex = 1
     )
     if ($script:UserData.Subscriptions.Count -eq 0) { return 0 }
     $sub = $script:UserData.Subscriptions | Where-Object { $_.subscription -eq $SubName } | Select-Object -First 1
     if ($null -eq $sub) { $sub = $script:UserData.Subscriptions[$SubIndex - 1] }
     if ($null -eq $sub) { return 0 }
-    $expiry = [datetime]::Parse($sub.expiry)
-    return [int]($expiry - [datetime]::UtcNow).TotalDays
+    $expSec = 0L
+    if ([long]::TryParse([string]$sub.expiry, [ref]$expSec) -and $expSec -gt 0) {
+        $diff = $expSec - [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        if ($diff -lt 0) { return 0 }
+        return [int][Math]::Floor($diff / 86400)
+    }
+    return 0
 }
 
-Export-ModuleMember -Function Initialize-Elite, Invoke-EliteLogin, Invoke-EliteRegister, `
-    Invoke-EliteWebLogin, Invoke-EliteForgot, Get-ExpiryDaysLeft
+Set-Alias -Name Initialize-SynDex -Value Initialize-Elite
+Export-ModuleMember -Function Initialize-Elite, Invoke-EliteLogin, Invoke-EliteLicense, Invoke-EliteRegister, `
+    Invoke-EliteLogout, Invoke-EliteWebLogin, Invoke-EliteForgot, Get-ExpiryDaysLeft, Test-EliteAntiCrack -Alias Initialize-SynDex
 """
     }
 }
