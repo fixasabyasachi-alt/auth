@@ -8193,13 +8193,14 @@ async function apDiscordBotPage() {
   const conf = data.config || {};
   const status = data.status || {};
   const logs = data.logs || [];
+  const interactionsUrl = data.interactions_url || (apGetServerUrl() + '/api/discord/interactions/' + (AP_USER?.id || 1));
 
   const isOnline = status.status === 'online';
   const isStarting = status.status === 'starting';
 
   let statusBadge = '<span class="ap-badge ap-badge-gray" style="padding:5px 12px; font-size:12px; font-weight:700;">🔴 Offline</span>';
   if (isOnline) {
-    statusBadge = `<span class="ap-badge ap-badge-green" style="padding:5px 12px; font-size:12px; font-weight:700;">🟢 Online as ${apEsc(status.bot_user || 'Bot')}</span>`;
+    statusBadge = `<span class="ap-badge ap-badge-green" style="padding:5px 12px; font-size:12px; font-weight:700;">🟢 ${status.mode === 'serverless' ? '24/7 Serverless Active' : 'Online'} (${apEsc(status.bot_user || 'Bot')})</span>`;
   } else if (isStarting) {
     statusBadge = '<span class="ap-badge ap-badge-blue" style="padding:5px 12px; font-size:12px; font-weight:700;">🟡 Connecting...</span>';
   } else if (status.status === 'error') {
@@ -8257,6 +8258,21 @@ async function apDiscordBotPage() {
             <span><strong>Connection Error:</strong> ${apEsc(status.error_message)}</span>
           </div>
         ` : ''}
+
+        <!-- 24/7 Lifetime Free Vercel Interactions Endpoint Box -->
+        <div style="margin-top:18px; padding:14px 16px; border-radius:12px; background:rgba(88,101,242,0.12); border:1px solid rgba(88,101,242,0.38);">
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+            <div>
+              <div style="font-size:12.5px; font-weight:800; color:#a5b4fc;">⚡ 24/7 Serverless Interactions Endpoint URL (Zero Render · Lifetime Free)</div>
+              <div style="font-size:11.5px; color:#cbd5e1; margin-top:3px;">1) Save your Bot Token below first (auto-syncs all 10 slash commands &amp; Public Key). 2) Paste this URL in <strong>Discord Developer Portal → General Information → Interactions Endpoint URL</strong> &amp; Save:</div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" style="background:rgba(88,101,242,0.35); border:1px solid rgba(129,140,248,0.6);" onclick="apCopy('${apAttr(interactionsUrl)}')">Copy Endpoint URL</button>
+              <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apSyncDiscordCommands(this)">↻ Sync Slash Commands</button>
+            </div>
+          </div>
+          <div style="margin-top:8px; padding:8px 12px; border-radius:8px; background:rgba(0,0,0,0.45); font-family:var(--ap-mono); font-size:12px; color:#e2e8f0; word-break:break-all;">${apEsc(interactionsUrl)}</div>
+        </div>
       </div>
 
       <!-- Main Config Grid -->
@@ -8304,6 +8320,17 @@ async function apDiscordBotPage() {
               <div style="font-size:11.5px; color:#94a3b8; margin-top:5px; line-height:1.4;">
                 ${conf.has_token ? '🔒 Token is safely saved and hidden for security. To update or replace, paste a new token here and save.' : 'From Developer Portal &rarr; Bot &rarr; Reset Token. Make sure to toggle ON <strong>Message Content Intent</strong>.'}
               </div>
+            </div>
+
+            <!-- Discord Application Public Key (Auto-filled on Save) -->
+            <div style="margin-bottom:20px;">
+              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:7px;">
+                <label style="font-size:13px; font-weight:700; color:#f1f5f9; display:flex; align-items:center; gap:6px;">
+                  Discord Public Key <span class="ap-badge ap-badge-blue" style="font-size:10.5px; padding:2px 8px;">Auto-Detected</span>
+                </label>
+                <span style="font-size:11px; color:#64748b;">Auto-fetched from Bot Token</span>
+              </div>
+              <input type="text" class="ap-input" id="bot-input-pubkey" value="${apAttr(conf.public_key || '')}" placeholder="Auto-filled when you save Bot Token (or paste from General Information)" style="font-family:var(--ap-mono); font-size:12px;"/>
             </div>
 
             <!-- Allowed Server ID (Guild ID) -->
@@ -8513,6 +8540,7 @@ async function apSaveDiscordBotConfig(e) {
 
   const payload = {
     bot_token: tokenVal,
+    public_key: (document.getElementById('bot-input-pubkey')?.value || '').trim(),
     guild_id: (document.getElementById('bot-input-guild')?.value || '').trim(),
     role_id: (document.getElementById('bot-input-role')?.value || '').trim(),
     channel_id: (document.getElementById('bot-input-channel')?.value || '').trim(),
@@ -8524,7 +8552,7 @@ async function apSaveDiscordBotConfig(e) {
   const res = await apFetch('/discord-bot', 'POST', payload);
 
   if (res && res.success) {
-    apToast('Discord bot configuration saved successfully!', 'success');
+    apToast(res.message || 'Discord bot configuration saved successfully!', 'success');
     await apDiscordBotPage();
   } else {
     apToast(res?.message || 'Failed to save configuration', 'error');
@@ -8532,6 +8560,18 @@ async function apSaveDiscordBotConfig(e) {
       btn.disabled = false;
       btn.innerHTML = 'Save Configuration';
     }
+  }
+}
+
+async function apSyncDiscordCommands(btnEl) {
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = 'Syncing...'; }
+  const res = await apFetch('/discord-bot/sync-commands', 'POST', {});
+  if (res && res.success) {
+    apToast(res.message || 'Slash commands synced!', 'success');
+    await apDiscordBotPage();
+  } else {
+    apToast(res?.message || 'Sync failed — save a valid Bot Token first.', 'error');
+    if (btnEl) { btnEl.disabled = false; btnEl.textContent = '↻ Sync Slash Commands'; }
   }
 }
 

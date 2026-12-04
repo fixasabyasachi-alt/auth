@@ -155,6 +155,9 @@ def init_db() -> None:
         _ensure_column(conn, "license_keys", "application_id", "INTEGER DEFAULT 0")
         _ensure_column(conn, "app_team_members", "assigned_app_ids", "TEXT DEFAULT ''")
         _ensure_column(conn, "discord_bot_config", "channel_id", "TEXT DEFAULT ''")
+        _ensure_column(conn, "discord_bot_config", "public_key", "TEXT DEFAULT ''")
+        _ensure_column(conn, "discord_bot_config", "application_id", "TEXT DEFAULT ''")
+        _ensure_column(conn, "discord_bot_config", "bot_name", "TEXT DEFAULT ''")
         _ensure_column(conn, "webhooks", "application_id", "INTEGER DEFAULT 0")
         _ensure_column(conn, "applications", "download_link", "TEXT DEFAULT ''")
         _ensure_column(conn, "applications", "paused", "INTEGER DEFAULT 0")
@@ -1555,8 +1558,9 @@ def get_discord_bot_config(owner_user_id: int) -> dict:
         ).fetchone()
         if row:
             d = dict(row)
-            if "channel_id" not in d or d["channel_id"] is None:
-                d["channel_id"] = ""
+            for col in ("channel_id", "public_key", "application_id", "bot_name"):
+                if col not in d or d[col] is None:
+                    d[col] = ""
             return d
         return {
             "owner_user_id": owner_user_id,
@@ -1564,12 +1568,33 @@ def get_discord_bot_config(owner_user_id: int) -> dict:
             "guild_id": "",
             "role_id": "",
             "channel_id": "",
+            "public_key": "",
+            "application_id": "",
+            "bot_name": "",
             "bot_prefix": "!",
             "is_enabled": 0,
             "activity_status": "ELITE AUTH v2.0",
             "created_at": ts_display(),
             "updated_at": ts_display(),
         }
+
+
+def get_discord_bot_config_by_app_id(application_id: str) -> Optional[dict]:
+    aid = (application_id or "").strip()
+    if not aid:
+        return None
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM discord_bot_config WHERE application_id=? LIMIT 1",
+            (aid,),
+        ).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        for col in ("channel_id", "public_key", "application_id", "bot_name"):
+            if col not in d or d[col] is None:
+                d[col] = ""
+        return d
 
 
 def save_discord_bot_config(
@@ -1582,28 +1607,35 @@ def save_discord_bot_config(
     bot_prefix: str = "!",
     is_enabled: int = 0,
     activity_status: str = "ELITE AUTH v2.0",
+    public_key: Optional[str] = None,
+    application_id: Optional[str] = None,
+    bot_name: Optional[str] = None,
 ) -> dict:
     with get_conn() as conn:
         existing = conn.execute(
-            "SELECT id FROM discord_bot_config WHERE owner_user_id=?",
+            "SELECT * FROM discord_bot_config WHERE owner_user_id=?",
             (owner_user_id,),
         ).fetchone()
+        old = dict(existing) if existing else {}
+        pk = (old.get("public_key") or "") if public_key is None else (public_key or "").strip()
+        aid = (old.get("application_id") or "") if application_id is None else (application_id or "").strip()
+        bname = (old.get("bot_name") or "") if bot_name is None else (bot_name or "").strip()
         now = ts_display()
         if existing:
             conn.execute(
                 """UPDATE discord_bot_config SET
                    bot_token=?, guild_id=?, role_id=?, channel_id=?, bot_prefix=?,
-                   is_enabled=?, activity_status=?, updated_at=?
+                   is_enabled=?, activity_status=?, public_key=?, application_id=?, bot_name=?, updated_at=?
                    WHERE owner_user_id=?""",
-                (bot_token, guild_id, role_id, channel_id, bot_prefix, is_enabled, activity_status, now, owner_user_id),
+                (bot_token, guild_id, role_id, channel_id, bot_prefix, is_enabled, activity_status, pk, aid, bname, now, owner_user_id),
             )
         else:
             conn.execute(
                 """INSERT INTO discord_bot_config (
                    owner_user_id, bot_token, guild_id, role_id, channel_id, bot_prefix,
-                   is_enabled, activity_status, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (owner_user_id, bot_token, guild_id, role_id, channel_id, bot_prefix, is_enabled, activity_status, now, now),
+                   is_enabled, activity_status, public_key, application_id, bot_name, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (owner_user_id, bot_token, guild_id, role_id, channel_id, bot_prefix, is_enabled, activity_status, pk, aid, bname, now, now),
             )
     notify_db_write()
     return get_discord_bot_config(owner_user_id)
