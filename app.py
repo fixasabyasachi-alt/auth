@@ -409,7 +409,9 @@ def create_app():
             r = jsonify(out)
             r.headers["X-Content-Type-Options"] = "nosniff"
             r.headers["X-Frame-Options"] = "DENY"
-            r.headers["X-Auth-Protection"] = "ELITE-SHIELD-V2.5"
+            r.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+            r.headers["Pragma"] = "no-cache"
+            r.headers["X-Auth-Protection"] = "ELITE-SHIELD-V3.0"
             return r
 
         app_row = db.find_app_by_ownerid_and_name(ownerid, name) if (name and ownerid) else None
@@ -490,12 +492,64 @@ def create_app():
         elif secret and app_secret and secret.strip() != app_secret:
             return resp(False, message="Invalid application secret")
 
+        def _mint_session_token(aid: int, hw: str) -> str:
+            import hashlib as _hl, hmac as _hm
+            rnd = secrets.token_hex(8)
+            ts_hex = format(int(now_ts), "x")
+            hw_h = _hl.sha256((hw or "").encode("utf-8")).hexdigest()[:10]
+            key = (_resolved_app_secret or ownerid).encode("utf-8")
+            mac = _hm.new(key, f"{rnd}|{ts_hex}|{aid}|{hw_h}".encode("utf-8"), _hl.sha256).hexdigest()[:16]
+            return f"es3_{rnd}_{ts_hex}_{mac}"
+
+        def _verify_session_token(tok: str, aid: int, hw: str) -> bool:
+            if not tok:
+                return False
+            if tok.startswith("es3_"):
+                parts = tok.split("_")
+                if len(parts) != 4:
+                    return False
+                _, rnd, ts_hex, mac = parts
+                try:
+                    issued_ts = int(ts_hex, 16)
+                except ValueError:
+                    return False
+                if abs(now_ts - issued_ts) > 86400:
+                    return False
+                import hashlib as _hl, hmac as _hm
+                hw_h = _hl.sha256((hw or "").encode("utf-8")).hexdigest()[:10]
+                key = (_resolved_app_secret or ownerid).encode("utf-8")
+                expected_mac = _hm.new(key, f"{rnd}|{ts_hex}|{aid}|{hw_h}".encode("utf-8"), _hl.sha256).hexdigest()[:16]
+                if _hm.compare_digest(mac, expected_mac):
+                    return True
+                # Fallback if client did not send hwid on check
+                if not hw:
+                    sess_meta = _KEYAUTH_SESSIONS.get(tok)
+                    if sess_meta and int(sess_meta.get("app_id", 0)) == aid:
+                        return True
+                return False
+            sess_meta = _KEYAUTH_SESSIONS.get(tok)
+            return bool(sess_meta and int(sess_meta.get("app_id", 0)) == aid)
+
         # ── 1. Init / Handshake
         if typ == "init":
             ver = (data.get("ver") or data.get("version") or "").strip()
             app_ver = (app_row.get("version") or "").strip()
             if app_ver and ver and app_ver != ver:
                 return resp(False, message=f"Invalid version. Current: {app_ver}")
+
+            # Optional Binary SHA-256 Integrity Check (blocks patched .exe/.dll loaders)
+            expected_bin_hash = (app_row.get("hash_check") or app_row.get("binary_hash") or "").strip().lower()
+            client_bin_hash = (data.get("hash") or "").strip().lower()
+            if expected_bin_hash and client_bin_hash and client_bin_hash != expected_bin_hash:
+                from services import anti_crack
+                anti_crack.handle_crack_detection(
+                    app_row=app_row,
+                    detected_tool=f"binary_hash_mismatch:{client_bin_hash[:16]}",
+                    detection_type="tamper",
+                    hwid=(data.get("hwid") or "").strip(),
+                    ip=client_ip,
+                )
+                return resp(False, message="Binary integrity verification failed (patched executable blocked)")
 
             with db.get_conn() as conn:
                 num_users = conn.execute(
@@ -522,13 +576,16 @@ def create_app():
                     "signatures": ac_cfg["signatures"],
                     "windowKeywords": ac_cfg["window_keywords"],
                     "kernelDrivers": ac_cfg.get("kernel_drivers", []),
+                    "injectedModules": ac_cfg.get("injected_modules", []),
                 },
             }
-            session_token = f"sess_{secrets.token_hex(20)}"
+            init_hwid = (data.get("hwid") or "").strip()
+            session_token = _mint_session_token(int(app_row["id"]), init_hwid)
             _KEYAUTH_SESSIONS[session_token] = {
                 "app_id": app_row["id"],
                 "created_at": now_ts,
-                "ip": client_ip
+                "ip": client_ip,
+                "hwid": init_hwid,
             }
             if len(_KEYAUTH_SESSIONS) > 5000:
                 expired_keys = [k for k, v in _KEYAUTH_SESSIONS.items() if now_ts - v.get("created_at", 0) > 86400]
@@ -754,9 +811,24 @@ def create_app():
         if typ == "logout":
             return resp(True, message="Logged out")
 
-        # ── 7. Heartbeat & Session Checks
+        # ── 7. Authenticated Session Heartbeat & Live Revocation Check (ELITE SHIELD v3.0)
         if typ in ("check", "checksession"):
-            return resp(True, message="Session is valid")
+            sess_tok = (data.get("sessionid") or "").strip()
+            chk_hwid = (data.get("hwid") or "").strip()
+            if not _verify_session_token(sess_tok, int(app_row["id"]), chk_hwid):
+                return resp(False, message="Session invalid, expired, or HWID-mismatched")
+            chk_user = (data.get("username") or data.get("user") or "").strip()
+            if chk_user:
+                cred = db.get_credential_by_username(int(app_row["id"]), chk_user)
+                if not cred:
+                    return resp(False, message="Session terminated: account removed")
+                if not int(cred.get("active") or 0):
+                    return resp(False, message="Session terminated: account paused")
+                if cred.get("banned"):
+                    return resp(False, message="Session terminated: account banned")
+                if db.is_expired(cred.get("expires_at")):
+                    return resp(False, message="Session terminated: subscription expired")
+            return resp(True, message="Session is valid", sessionid=sess_tok)
 
         if typ == "checkblacklist":
             return resp(True, message="Client is not blacklisted")
@@ -765,13 +837,17 @@ def create_app():
             return resp(True, message="Pong")
 
         if typ in ("var", "getvar"):
+            sess_tok = (data.get("sessionid") or "").strip()
+            var_hwid = (data.get("hwid") or "").strip()
+            if sess_tok and not _verify_session_token(sess_tok, int(app_row["id"]), var_hwid):
+                return resp(False, message="Invalid or forged session token")
             if not owner_sub.get("variables_active"):
                 return resp(False, message="Variables require Developer or Seller Plan.")
             varid = (data.get("varid") or data.get("var") or "").strip()
             vrow = db.get_app_variable_by_name(int(app_row["id"]), varid) if varid else None
             if not vrow:
                 return resp(False, message="Variable not found")
-            return resp(True, message=vrow["var_value"], info={"response": vrow["var_value"], "var": varid})
+            return resp(True, message=vrow["var_value"], sessionid=sess_tok, info={"response": vrow["var_value"], "var": varid})
 
         if typ == "log":
             return resp(True, message="Logged")

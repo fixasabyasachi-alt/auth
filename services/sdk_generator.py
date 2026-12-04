@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import secrets
 import zipfile
 
 try:
@@ -22,7 +23,7 @@ def _apply_base_url(content: str, base_url: str | None) -> str:
 
 SDK_TEMPLATES: dict[str, dict[str, str]] = {
     "python": {
-        "elite.py": r'''"""ELITE Auth SDK for Python — ELITE SHIELD v2.5 (HMAC-SHA256 Zero-Secret Challenge-Response + Anti-Crack/Anti-Debug/Anti-MITM)."""
+        "elite.py": r'''"""ELITE Auth SDK for Python — ELITE SHIELD v3.0 (XOR-Obfuscated Secret + HMAC-SHA256 Zero-Secret Challenge-Response + Inline Hook/NtQuery/Injected-DLL/Heartbeat Shield)."""
 import requests
 import hashlib
 import hmac
@@ -37,6 +38,14 @@ import time
 import urllib.parse
 
 class api:
+    _EMBEDDED_SECRET_MASKED = [YOUR_APP_SECRET_XOR_BYTES]
+    _EMBEDDED_SECRET_KEY = [YOUR_APP_SECRET_XOR_KEY]
+    _DEFAULT_INJECTED_MODULES = [
+        "scyllahide", "titanhide", "hyperhide", "sharpod", "hooklibrary",
+        "frida-agent", "frida-gadget", "httpdebugger", "vehdebug",
+        "speedhack-i386", "speedhack-x86_64", "sbiedll", "wpespy",
+        "api_log", "dir_watch", "snxhk", "vmcheck",
+    ]
     _DEFAULT_CRACKER_PROCS = [
         "ida", "ida64", "idaq", "idaq64", "idaw", "idaw64", "idag", "idag64",
         "x64dbg", "x32dbg", "x96dbg", "ollydbg", "windbg", "immunitydebugger",
@@ -65,13 +74,24 @@ class api:
         r"\\.\CEDRIVER73", r"\\.\HttpDebuggerDrv", r"\\.\PROCMON24",
     ]
 
+    @classmethod
+    def _decode_embedded_secret(cls) -> str:
+        try:
+            if not cls._EMBEDDED_SECRET_MASKED or not cls._EMBEDDED_SECRET_KEY:
+                return ""
+            klen = len(cls._EMBEDDED_SECRET_KEY)
+            raw = bytes(b ^ cls._EMBEDDED_SECRET_KEY[i % klen] for i, b in enumerate(cls._EMBEDDED_SECRET_MASKED))
+            return raw.decode("utf-8", errors="ignore").strip()
+        except Exception:
+            return ""
+
     def __init__(
         self,
         name: str,
         ownerid: str,
         version: str,
         base_url: str = "https://auth.excheatsofficial.xyz",
-        secret: str = "YOUR_APP_SECRET_HERE",
+        secret: str = "",
     ):
         if len(ownerid) != 10:
             print("Invalid OwnerID — must be 10 chars")
@@ -81,7 +101,7 @@ class api:
         self.version = version
         self.base_url = base_url.rstrip("/")
         raw_secret = (secret or "").strip()
-        self.secret = "" if raw_secret in ("", "YOUR_APP_" + "SECRET_HERE") else raw_secret
+        self.secret = raw_secret if raw_secret else self._decode_embedded_secret()
         self.sessionid = None
         self.initialized = False
         self._anti_crack_enabled = True
@@ -89,6 +109,7 @@ class api:
         self._cracker_signatures = list(self._DEFAULT_CRACKER_PROCS)
         self._window_keywords = list(self._DEFAULT_WINDOW_KEYWORDS)
         self._kernel_drivers = list(self._DEFAULT_KERNEL_DRIVERS)
+        self._injected_modules = list(self._DEFAULT_INJECTED_MODULES)
         self._last_username = ""
         self._last_key = ""
         self._watchdog_started = False
@@ -211,15 +232,81 @@ class api:
 
         # 3. Native Windows debugger, remote debugger, kernel driver devices, window titles & hosts tamper
         if platform.system() == "Windows":
+            # 3. Native Windows debugger, remote debugger, NtQueryInformationProcess, inline API hook, injected DLL & driver checks
             try:
                 k32 = ctypes.windll.kernel32
+                ntdll = ctypes.windll.ntdll
                 k32.GetCurrentProcess.restype = ctypes.c_void_p
+                k32.GetCurrentProcessId.restype = ctypes.c_uint32
                 k32.CheckRemoteDebuggerPresent.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_bool)]
                 if k32.IsDebuggerPresent():
                     self._trigger_anti_crack("IsDebuggerPresent", "debugger", username, key)
                 remote_dbg = ctypes.c_bool(False)
                 if k32.CheckRemoteDebuggerPresent(k32.GetCurrentProcess(), ctypes.byref(remote_dbg)) and remote_dbg.value:
                     self._trigger_anti_crack("CheckRemoteDebuggerPresent", "debugger", username, key)
+
+                # NtQueryInformationProcess(ProcessDebugPort=0x7 & ProcessDebugFlags=0x1F)
+                ntdll.NtQueryInformationProcess.argtypes = [
+                    ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong)
+                ]
+                dbg_port = ctypes.c_void_p(0)
+                if ntdll.NtQueryInformationProcess(k32.GetCurrentProcess(), 0x7, ctypes.byref(dbg_port), ctypes.sizeof(dbg_port), None) == 0:
+                    if dbg_port.value:
+                        self._trigger_anti_crack("NtQuery_ProcessDebugPort", "debugger", username, key)
+                dbg_flags = ctypes.c_uint32(1)
+                if ntdll.NtQueryInformationProcess(k32.GetCurrentProcess(), 0x1F, ctypes.byref(dbg_flags), ctypes.sizeof(dbg_flags), None) == 0:
+                    if dbg_flags.value == 0:
+                        self._trigger_anti_crack("NtQuery_ProcessDebugFlags", "debugger", username, key)
+
+                # Inline API Hook / INT3 Software Breakpoint detector (blocks ScyllaHide, Frida, x64dbg detours)
+                k32.GetModuleHandleA.restype = ctypes.c_void_p
+                k32.GetModuleHandleA.argtypes = [ctypes.c_char_p]
+                k32.GetProcAddress.restype = ctypes.c_void_p
+                k32.GetProcAddress.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+                for mod_name, fn_name in (
+                    (b"ntdll.dll", b"NtSetInformationThread"),
+                    (b"ntdll.dll", b"NtQueryInformationProcess"),
+                    (b"kernel32.dll", b"IsDebuggerPresent"),
+                ):
+                    hm = k32.GetModuleHandleA(mod_name)
+                    addr = k32.GetProcAddress(hm, fn_name) if hm else None
+                    if addr:
+                        b0 = ctypes.c_ubyte.from_address(addr).value
+                        if b0 in (0xCC, 0xE9, 0xEB):
+                            self._trigger_anti_crack(f"api_hook:{fn_name.decode()}", "hook", username, key)
+
+                # Loaded / Injected Cracker & Sandboxie DLL Scanner inside current process
+                class _MODULEENTRY32W(ctypes.Structure):
+                    _fields_ = [
+                        ("dwSize", ctypes.c_uint32), ("th32ModuleID", ctypes.c_uint32),
+                        ("th32ProcessID", ctypes.c_uint32), ("GlblcntUsage", ctypes.c_uint32),
+                        ("ProccntUsage", ctypes.c_uint32), ("modBaseAddr", ctypes.c_void_p),
+                        ("modBaseSize", ctypes.c_uint32), ("hModule", ctypes.c_void_p),
+                        ("szModule", ctypes.c_wchar * 256), ("szExePath", ctypes.c_wchar * 260),
+                    ]
+                k32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+                k32.CreateToolhelp32Snapshot.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+                k32.Module32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_MODULEENTRY32W)]
+                k32.Module32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_MODULEENTRY32W)]
+                k32.CloseHandle.argtypes = [ctypes.c_void_p]
+                snap = k32.CreateToolhelp32Snapshot(0x00000018, k32.GetCurrentProcessId())
+                inv_h = ctypes.c_void_p(-1).value
+                if snap and snap != inv_h and snap != -1:
+                    try:
+                        me = _MODULEENTRY32W()
+                        me.dwSize = ctypes.sizeof(_MODULEENTRY32W)
+                        mods_low = [m.lower() for m in self._injected_modules if m]
+                        if k32.Module32FirstW(snap, ctypes.byref(me)):
+                            while True:
+                                mname = (me.szModule or "").lower()
+                                for bad_m in mods_low:
+                                    if bad_m in mname:
+                                        k32.CloseHandle(snap)
+                                        self._trigger_anti_crack("injected_dll:" + me.szModule, "injection", username, key)
+                                if not k32.Module32NextW(snap, ctypes.byref(me)):
+                                    break
+                    finally:
+                        k32.CloseHandle(snap)
             except Exception:
                 pass
 
@@ -315,15 +402,37 @@ class api:
         except Exception:
             pass
 
+    def _get_binary_hash(self) -> str:
+        try:
+            target = sys.executable if getattr(sys, "frozen", False) else os.path.abspath(sys.argv[0] or __file__)
+            if target and os.path.isfile(target):
+                h = hashlib.sha256()
+                with open(target, "rb") as f:
+                    for chunk in iter(lambda: f.read(65536), b""):
+                        h.update(chunk)
+                return h.hexdigest()
+        except Exception:
+            pass
+        return ""
+
     def _start_anti_crack_watchdog(self):
         if self._watchdog_started or not self._anti_crack_enabled:
             return
         self._watchdog_started = True
         def _loop():
             self._hide_thread_from_debugger()
+            ticks = 0
             while True:
                 time.sleep(3)
                 self._scan_anti_crack()
+                ticks += 1
+                if ticks % 15 == 0 and self.initialized and self.sessionid:
+                    try:
+                        if not self.check():
+                            print("[ELITE SHIELD] Live session revoked or expired. Terminating.")
+                            os._exit(1)
+                    except Exception:
+                        pass
         threading.Thread(target=_loop, daemon=True).start()
 
     def _verify_response_sig(self, res: dict, sent_nonce: str, expected_mode: str):
@@ -407,6 +516,7 @@ class api:
             "name": self.name,
             "ownerid": self.ownerid,
             "hwid": self._get_hwid(),
+            "hash": self._get_binary_hash(),
         }
         res = self._req(data, verify_sig=True)
         if res in ("Syndex_Invalid", "KeyAuth_Invalid"):
@@ -434,11 +544,50 @@ class api:
                             self._window_keywords = list(dict.fromkeys(self._window_keywords + [str(w) for w in ac["windowKeywords"]]))
                         if isinstance(ac.get("kernelDrivers"), list) and ac["kernelDrivers"]:
                             self._kernel_drivers = list(dict.fromkeys(self._kernel_drivers + [str(d) for d in ac["kernelDrivers"]]))
+                        if isinstance(ac.get("injectedModules"), list) and ac["injectedModules"]:
+                            self._injected_modules = list(dict.fromkeys(self._injected_modules + [str(m) for m in ac["injectedModules"]]))
                     self._scan_anti_crack()
                     self._start_anti_crack_watchdog()
             else:
                 print("Security error: OwnerID mismatch")
                 sys.exit(1)
+
+    def check(self) -> bool:
+        """Live authenticated session heartbeat (detects mid-session ban/pause/expiry/forged token)."""
+        self._check_init()
+        data = {
+            "type": "check",
+            "sessionid": self.sessionid,
+            "name": self.name,
+            "ownerid": self.ownerid,
+            "hwid": self._get_hwid(),
+            "username": self.user_data.username or self._last_username,
+        }
+        res = self._req(data, verify_sig=True)
+        if isinstance(res, dict):
+            self.response.success = bool(res.get("success", False))
+            self.response.message = res.get("message", "")
+            return self.response.success
+        return False
+
+    def var(self, varid: str) -> str:
+        """Fetch server-side protected variable (only delivered to valid authenticated sessions)."""
+        self._check_init()
+        data = {
+            "type": "var",
+            "varid": varid,
+            "sessionid": self.sessionid,
+            "name": self.name,
+            "ownerid": self.ownerid,
+            "hwid": self._get_hwid(),
+        }
+        res = self._req(data, verify_sig=True)
+        if isinstance(res, dict):
+            self.response.success = bool(res.get("success", False))
+            self.response.message = res.get("message", "")
+            if self.response.success:
+                return str(res.get("message") or "")
+        return ""
 
     def login(self, username: str, password: str):
         self._check_init()
@@ -640,8 +789,9 @@ class api:
     },
     "csharp": {
         "KeyAuth.cs": r"""// =====================================================
-// KeyAuth.cs — ELITE Auth SDK (.NET) — ELITE SHIELD v2.5
-// Zero-Plaintext-Secret HMAC-SHA256 Challenge-Response
+// KeyAuth.cs — ELITE Auth SDK (.NET) — ELITE SHIELD v3.0
+// XOR-Obfuscated Runtime Secret + Zero-Plaintext-Secret HMAC-SHA256
+// NtQueryInformationProcess + Inline API Hook + Injected DLL + Live Heartbeat
 // Strict Anti-MITM TLS + Kernel Driver / Anti-Debug Shield
 // Usage: using Elite.Auth; (or using KeyAuth;)
 // =====================================================
@@ -652,6 +802,7 @@ using System.Collections.Specialized;
 using System.Text;
 using System.Net;
 using System.IO;
+using System.Reflection;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Diagnostics;
@@ -684,11 +835,21 @@ namespace Elite.Auth
         private static extern ushort GlobalFindAtom(string lpString);
         [DllImport("ntdll.dll", SetLastError = true)]
         private static extern int NtSetInformationThread(IntPtr threadHandle, int threadInformationClass, IntPtr threadInformation, int threadInformationLength);
+        [DllImport("ntdll.dll", SetLastError = true)]
+        private static extern int NtQueryInformationProcess(IntPtr processHandle, int processInformationClass, ref IntPtr processInformation, int processInformationLength, out int returnLength);
+        [DllImport("ntdll.dll", SetLastError = true, EntryPoint = "NtQueryInformationProcess")]
+        private static extern int NtQueryInformationProcessUint(IntPtr processHandle, int processInformationClass, ref uint processInformation, int processInformationLength, out int returnLength);
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi, SetLastError = true)]
+        private static extern IntPtr GetModuleHandle(string lpModuleName);
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true, SetLastError = true)]
+        private static extern IntPtr GetProcAddress(IntPtr hModule, string procName);
         [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
         private static extern IntPtr CreateFile(string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr hObject);
 
+        private static readonly byte[] EMBEDDED_SECRET_MASKED = new byte[] { YOUR_APP_SECRET_XOR_BYTES };
+        private static readonly byte[] EMBEDDED_SECRET_KEY = new byte[] { YOUR_APP_SECRET_XOR_KEY };
         private static readonly IntPtr INVALID_HANDLE_VALUE = new IntPtr(-1);
         private static readonly string[] MITM_CERT_MARKERS = new[]
         {
@@ -732,9 +893,47 @@ namespace Elite.Auth
             @"\\.\KProcessHacker2", @"\\.\KProcessHacker3", @"\\.\DBKProcList64",
             @"\\.\CEDRIVER73", @"\\.\HttpDebuggerDrv", @"\\.\PROCMON24"
         };
+        private readonly List<string> injectedModules = new List<string>
+        {
+            "scyllahide", "titanhide", "hyperhide", "sharpod", "hooklibrary",
+            "frida-agent", "frida-gadget", "httpdebugger", "vehdebug",
+            "speedhack-i386", "speedhack-x86_64", "sbiedll", "wpespy",
+            "api_log", "dir_watch", "snxhk", "vmcheck"
+        };
 
-        /// <summary>Initialize ELITE AUTH app credentials (ELITE SHIELD v2.5)</summary>
-        public api(string name, string ownerid, string version, string secret = "YOUR_APP_SECRET_HERE", string apiUrl = "https://auth.excheatsofficial.xyz/")
+        private static string DecodeEmbeddedSecret()
+        {
+            if (EMBEDDED_SECRET_MASKED == null || EMBEDDED_SECRET_MASKED.Length == 0 || EMBEDDED_SECRET_KEY == null || EMBEDDED_SECRET_KEY.Length == 0)
+                return "";
+            byte[] plain = new byte[EMBEDDED_SECRET_MASKED.Length];
+            for (int i = 0; i < plain.Length; i++)
+                plain[i] = (byte)(EMBEDDED_SECRET_MASKED[i] ^ EMBEDDED_SECRET_KEY[i % EMBEDDED_SECRET_KEY.Length]);
+            return Encoding.UTF8.GetString(plain).Trim();
+        }
+
+        private static string GetBinaryHash()
+        {
+            try
+            {
+                string path = Assembly.GetEntryAssembly()?.Location ?? Process.GetCurrentProcess().MainModule?.FileName;
+                if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                {
+                    using (var sha = SHA256.Create())
+                    using (var fs = File.OpenRead(path))
+                    {
+                        byte[] h = sha.ComputeHash(fs);
+                        var sb = new StringBuilder(64);
+                        foreach (byte b in h) sb.Append(b.ToString("x2"));
+                        return sb.ToString();
+                    }
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        /// <summary>Initialize ELITE AUTH app credentials (ELITE SHIELD v3.0)</summary>
+        public api(string name, string ownerid, string version, string secret = "", string apiUrl = "https://auth.excheatsofficial.xyz/")
         {
             if (ownerid.Length != 10)
             {
@@ -745,7 +944,7 @@ namespace Elite.Auth
             this.ownerid = ownerid;
             this.version = version;
             string cleanedSecret = (secret ?? "").Trim();
-            this.secret = (cleanedSecret == ("YOUR_APP_" + "SECRET_HERE")) ? "" : cleanedSecret;
+            this.secret = string.IsNullOrEmpty(cleanedSecret) ? DecodeEmbeddedSecret() : cleanedSecret;
             if (!string.IsNullOrWhiteSpace(apiUrl))
             {
                 this.endpointUrl = apiUrl.EndsWith("/") ? apiUrl : (apiUrl + "/");
@@ -887,13 +1086,61 @@ namespace Elite.Auth
             if (!antiCrackEnabled) return;
             try
             {
-                // 1. Managed + Native + Remote debugger checks
+                // 1. Managed + Native + Remote + NtQueryInformationProcess debugger checks
                 bool remoteDbg = false;
                 CheckRemoteDebuggerPresent(GetCurrentProcess(), ref remoteDbg);
                 if (Debugger.IsAttached || IsDebuggerPresent() || remoteDbg)
                 {
                     ReportCrackAndTerminate("DebuggerAttached", "debugger", username, key);
                 }
+                IntPtr dbgPort = IntPtr.Zero;
+                int retLen;
+                if (NtQueryInformationProcess(GetCurrentProcess(), 0x7, ref dbgPort, IntPtr.Size, out retLen) == 0 && dbgPort != IntPtr.Zero)
+                {
+                    ReportCrackAndTerminate("NtQuery_ProcessDebugPort", "debugger", username, key);
+                }
+                uint dbgFlags = 1;
+                if (NtQueryInformationProcessUint(GetCurrentProcess(), 0x1F, ref dbgFlags, sizeof(uint), out retLen) == 0 && dbgFlags == 0)
+                {
+                    ReportCrackAndTerminate("NtQuery_ProcessDebugFlags", "debugger", username, key);
+                }
+
+                // 1b. Inline API Hook / INT3 Software Breakpoint Scanner (catches ScyllaHide, Frida, x64dbg detours)
+                string[,] hookTargets = new string[,] {
+                    { "ntdll.dll", "NtSetInformationThread" },
+                    { "ntdll.dll", "NtQueryInformationProcess" },
+                    { "kernel32.dll", "IsDebuggerPresent" }
+                };
+                for (int hi = 0; hi < hookTargets.GetLength(0); hi++)
+                {
+                    IntPtr hMod = GetModuleHandle(hookTargets[hi, 0]);
+                    IntPtr fnAddr = (hMod != IntPtr.Zero) ? GetProcAddress(hMod, hookTargets[hi, 1]) : IntPtr.Zero;
+                    if (fnAddr != IntPtr.Zero)
+                    {
+                        byte b0 = Marshal.ReadByte(fnAddr);
+                        if (b0 == 0xCC || b0 == 0xE9 || b0 == 0xEB)
+                        {
+                            ReportCrackAndTerminate("api_hook:" + hookTargets[hi, 1], "hook", username, key);
+                        }
+                    }
+                }
+
+                // 1c. Injected Cracker / Sandboxie DLL Scanner inside current process
+                try
+                {
+                    foreach (ProcessModule pm in Process.GetCurrentProcess().Modules)
+                    {
+                        string mname = (pm.ModuleName ?? "").ToLowerInvariant();
+                        foreach (string badMod in injectedModules)
+                        {
+                            if (!string.IsNullOrEmpty(badMod) && mname.Contains(badMod.ToLowerInvariant()))
+                            {
+                                ReportCrackAndTerminate("injected_dll:" + pm.ModuleName, "injection", username, key);
+                            }
+                        }
+                    }
+                }
+                catch { }
 
                 // 2. Anti-Single-Step Timing Trap
                 var sw = Stopwatch.StartNew();
@@ -977,10 +1224,23 @@ namespace Elite.Auth
             Thread t = new Thread(() =>
             {
                 HideCurrentThreadFromDebugger();
+                int ticks = 0;
                 while (true)
                 {
                     Thread.Sleep(3000);
                     ScanAntiCrack();
+                    ticks++;
+                    if (ticks % 15 == 0 && initialized && !string.IsNullOrEmpty(sessionid))
+                    {
+                        try
+                        {
+                            if (!check())
+                            {
+                                TerminateProcess(GetCurrentProcess(), 1);
+                            }
+                        }
+                        catch { }
+                    }
                 }
             });
             t.IsBackground = true;
@@ -1025,6 +1285,7 @@ namespace Elite.Auth
             [DataMember(IsRequired = false)] public List<string> signatures { get; set; }
             [DataMember(IsRequired = false)] public List<string> windowKeywords { get; set; }
             [DataMember(IsRequired = false)] public List<string> kernelDrivers { get; set; }
+            [DataMember(IsRequired = false)] public List<string> injectedModules { get; set; }
         }
 
         [DataContract]
@@ -1061,7 +1322,8 @@ namespace Elite.Auth
                 ["ver"]     = version,
                 ["name"]    = name,
                 ["ownerid"] = ownerid,
-                ["hwid"]    = GetHardenedHwid()
+                ["hwid"]    = GetHardenedHwid(),
+                ["hash"]    = GetBinaryHash()
             };
             string sentNonce, expectedMode;
             var resp = req(vals, true, out sentNonce, out expectedMode);
@@ -1102,6 +1364,12 @@ namespace Elite.Auth
                                 if (!string.IsNullOrWhiteSpace(drv) && !kernelDriverDevices.Contains(drv))
                                     kernelDriverDevices.Add(drv);
                         }
+                        if (json.appinfo.antiCrack.injectedModules != null)
+                        {
+                            foreach (var mod in json.appinfo.antiCrack.injectedModules)
+                                if (!string.IsNullOrWhiteSpace(mod) && !injectedModules.Contains(mod))
+                                    injectedModules.Add(mod);
+                        }
                     }
                     ScanAntiCrack();
                     StartAntiCrackWatchdog();
@@ -1109,6 +1377,49 @@ namespace Elite.Auth
                 else { error("Init failed: " + response.message); TerminateProcess(GetCurrentProcess(), 1); }
             }
             else { error("Owner ID mismatch. Please verify your ownerid."); TerminateProcess(GetCurrentProcess(), 1); }
+        }
+
+        // ── Live Authenticated Heartbeat & Protected Server Variable ─
+        public bool check()
+        {
+            CheckInit();
+            var vals = new NameValueCollection
+            {
+                ["type"]      = "check",
+                ["sessionid"] = sessionid,
+                ["name"]      = name,
+                ["ownerid"]   = ownerid,
+                ["hwid"]      = GetHardenedHwid(),
+                ["username"]  = !string.IsNullOrEmpty(user_data.username) ? user_data.username : lastUsername
+            };
+            string sentNonce, expectedMode;
+            var resp = req(vals, true, out sentNonce, out expectedMode);
+            if (string.IsNullOrEmpty(resp)) return false;
+            var json = decoder.string_to_generic<ResponseStruct>(resp);
+            VerifyResponseSignature(json, sentNonce, expectedMode);
+            load_response(json);
+            return json.success;
+        }
+
+        public string var(string varid)
+        {
+            CheckInit();
+            var vals = new NameValueCollection
+            {
+                ["type"]      = "var",
+                ["varid"]     = varid,
+                ["sessionid"] = sessionid,
+                ["name"]      = name,
+                ["ownerid"]   = ownerid,
+                ["hwid"]      = GetHardenedHwid()
+            };
+            string sentNonce, expectedMode;
+            var resp = req(vals, true, out sentNonce, out expectedMode);
+            if (string.IsNullOrEmpty(resp)) return "";
+            var json = decoder.string_to_generic<ResponseStruct>(resp);
+            VerifyResponseSignature(json, sentNonce, expectedMode);
+            load_response(json);
+            return json.success ? (json.message ?? "") : "";
         }
 
         // ── Login ───────────────────────────────────────────
@@ -1410,7 +1721,7 @@ namespace KeyAuth
     public class api : Elite.Auth.api
     {
         public api(string name, string ownerid, string secret, string version, string apiUrl = "https://auth.excheatsofficial.xyz/")
-            : base(name, ownerid, version, string.IsNullOrWhiteSpace(secret) ? "YOUR_APP_SECRET_HERE" : secret, apiUrl) { }
+            : base(name, ownerid, version, secret ?? "", apiUrl) { }
     }
 }
 """
@@ -1419,9 +1730,9 @@ namespace KeyAuth
         "Elite.java": r"""package elite.auth;
 
 // =====================================================
-// Elite.java — ELITE Auth SDK (Java 11+) — ELITE SHIELD v2.5
-// Zero-Plaintext-Secret HMAC-SHA256 Challenge-Response
-// Anti-JDWP/Agent + Native Process/Hosts/Driver Shield + Proxy Bypass
+// Elite.java — ELITE Auth SDK (Java 11+) — ELITE SHIELD v3.0
+// XOR-Obfuscated Runtime Secret + Zero-Plaintext-Secret HMAC-SHA256
+// Anti-JDWP/Agent + Live Session Heartbeat + Native Process/Hosts/Driver Shield
 // =====================================================
 
 import java.io.BufferedReader;
@@ -1499,12 +1810,24 @@ public class api {
         "\\\\.\\CEDRIVER73", "\\\\.\\HttpDebuggerDrv", "\\\\.\\PROCMON24"
     ));
 
+    private static final int[] EMBEDDED_SECRET_MASKED = new int[]{ YOUR_APP_SECRET_XOR_BYTES };
+    private static final int[] EMBEDDED_SECRET_KEY = new int[]{ YOUR_APP_SECRET_XOR_KEY };
+
+    private static String decodeEmbeddedSecret() {
+        if (EMBEDDED_SECRET_MASKED.length == 0 || EMBEDDED_SECRET_KEY.length == 0) return "";
+        byte[] plain = new byte[EMBEDDED_SECRET_MASKED.length];
+        for (int i = 0; i < plain.length; i++) {
+            plain[i] = (byte) (EMBEDDED_SECRET_MASKED[i] ^ EMBEDDED_SECRET_KEY[i % EMBEDDED_SECRET_KEY.length]);
+        }
+        return new String(plain, StandardCharsets.UTF_8).trim();
+    }
+
     public api(String name, String ownerid, String version) {
-        this(name, ownerid, version, "https://auth.excheatsofficial.xyz", "YOUR_APP_SECRET_HERE");
+        this(name, ownerid, version, "https://auth.excheatsofficial.xyz", "");
     }
 
     public api(String name, String ownerid, String version, String baseUrl) {
-        this(name, ownerid, version, baseUrl, "YOUR_APP_SECRET_HERE");
+        this(name, ownerid, version, baseUrl, "");
     }
 
     public api(String name, String ownerid, String version, String baseUrl, String appSecret) {
@@ -1516,7 +1839,7 @@ public class api {
         this.version = version;
         this.baseUrl = baseUrl.replaceAll("/$", "");
         String cleaned = (appSecret == null) ? "" : appSecret.trim();
-        this.secret = cleaned.equals("YOUR_APP_" + "SECRET_HERE") ? "" : cleaned;
+        this.secret = cleaned.isEmpty() ? decodeEmbeddedSecret() : cleaned;
     }
 
     public static class SubscriptionData {
@@ -1714,17 +2037,56 @@ public class api {
         if (watchdogStarted || !antiCrackEnabled) return;
         watchdogStarted = true;
         Thread t = new Thread(() -> {
+            int ticks = 0;
             while (true) {
                 try {
                     Thread.sleep(3000);
                     scanAntiCrack();
+                    ticks++;
+                    if (ticks % 15 == 0 && initialized && sessionid != null && !sessionid.isEmpty()) {
+                        if (!check()) {
+                            Runtime.getRuntime().halt(1);
+                        }
+                    }
                 } catch (InterruptedException e) {
                     break;
-                }
+                } catch (Exception ignored) {}
             }
         }, "elite-shield-watchdog");
         t.setDaemon(true);
         t.start();
+    }
+
+    public boolean check() {
+        checkInit();
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "check");
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+        data.put("hwid", getHardenedHwid());
+        data.put("username", (user_data.username != null && !user_data.username.isEmpty()) ? user_data.username : lastUsername);
+        String raw = reqAuth(data);
+        if (raw.isEmpty()) return false;
+        response.success = "true".equals(jsonVal(raw, "success"));
+        response.message = jsonVal(raw, "message");
+        return response.success;
+    }
+
+    public String var(String varid) {
+        checkInit();
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "var");
+        data.put("varid", varid);
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+        data.put("hwid", getHardenedHwid());
+        String raw = reqAuth(data);
+        if (raw.isEmpty()) return "";
+        response.success = "true".equals(jsonVal(raw, "success"));
+        response.message = jsonVal(raw, "message");
+        return response.success ? response.message : "";
     }
 
     private void parseJsonStringArray(String raw, String fieldName, List<String> dest, boolean lower) {
@@ -2159,10 +2521,10 @@ public class api {
     "cpp": {
         "KeyAuth.hpp": r"""#pragma once
 // =====================================================
-// KeyAuth.hpp — ELITE C++ Client SDK (Single Header) — ELITE SHIELD v2.5
-// Zero-Plaintext-Secret HMAC-SHA256 Challenge-Response (Zero OpenSSL dependency)
-// Anti-Debug (NtSetInformationThread, HWBP DR0-DR3, Timing Trap) + Kernel Driver & Window Scan
-// Strict Anti-MITM TLS (libcurl VERIFYPEER/VERIFYHOST + Proxy Bypass) + Optional PE Header Erase
+// KeyAuth.hpp — ELITE C++ Client SDK (Single Header) — ELITE SHIELD v3.0
+// XOR-Obfuscated Runtime Secret + Zero-Plaintext-Secret HMAC-SHA256 (Zero OpenSSL)
+// NtQueryInformationProcess + Inline API Hook + HWBP DR0-DR3 + Injected DLL + Kernel Driver Shield
+// Live Session Heartbeat + Strict Anti-MITM TLS + Optional PE Header Erase
 // Server URL: https://auth.excheatsofficial.xyz/
 // =====================================================
 
@@ -2407,6 +2769,44 @@ private:
         "\\\\.\\KProcessHacker2", "\\\\.\\KProcessHacker3", "\\\\.\\DBKProcList64",
         "\\\\.\\CEDRIVER73", "\\\\.\\HttpDebuggerDrv", "\\\\.\\PROCMON24"
     };
+    std::vector<std::string> injectedModules = {
+        "scyllahide", "titanhide", "hyperhide", "sharpod", "hooklibrary",
+        "frida-agent", "frida-gadget", "httpdebugger", "vehdebug",
+        "speedhack-i386", "speedhack-x86_64", "sbiedll", "wpespy",
+        "api_log", "dir_watch", "snxhk", "vmcheck"
+    };
+
+    static std::string decodeEmbeddedSecret() {
+        const std::vector<uint8_t> masked = { YOUR_APP_SECRET_XOR_BYTES };
+        const std::vector<uint8_t> key = { YOUR_APP_SECRET_XOR_KEY };
+        if (masked.empty() || key.empty()) return "";
+        std::string out;
+        out.resize(masked.size());
+        for (size_t i = 0; i < masked.size(); ++i) {
+            out[i] = static_cast<char>(masked[i] ^ key[i % key.size()]);
+        }
+        return out;
+    }
+
+    static std::string getBinaryHash() {
+#ifdef _WIN32
+        char path[MAX_PATH] = {0};
+        if (GetModuleFileNameA(NULL, path, MAX_PATH) > 0) {
+            std::ifstream f(path, std::ios::binary);
+            if (f.is_open()) {
+                detail::Sha256 sha;
+                uint8_t buf[8192];
+                while (f.read(reinterpret_cast<char*>(buf), sizeof(buf)) || f.gcount() > 0) {
+                    sha.update(buf, static_cast<size_t>(f.gcount()));
+                }
+                uint8_t digest[32];
+                sha.final(digest);
+                return detail::toHex(digest, 32);
+            }
+        }
+#endif
+        return "";
+    }
 
     static std::string toLower(std::string s) {
         std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char)std::tolower(c); });
@@ -2532,11 +2932,72 @@ private:
     void scanAntiCrack(const std::string& username = "", const std::string& key = "") {
         if (!antiCrackEnabled) return;
 #ifdef _WIN32
-        // 1. Native + Remote Debugger Checks
+        // 1. Native + Remote + NtQueryInformationProcess Debugger Checks
         BOOL remoteDbg = FALSE;
         CheckRemoteDebuggerPresent(GetCurrentProcess(), &remoteDbg);
         if (IsDebuggerPresent() || remoteDbg) {
             reportCrackAndExit("IsDebuggerPresent", "debugger", username, key);
+        }
+        {
+            typedef long (NTAPI *pNtQueryInformationProcess)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+            HMODULE hNtdll = GetModuleHandleA("ntdll.dll");
+            if (hNtdll) {
+                auto fnQuery = reinterpret_cast<pNtQueryInformationProcess>(GetProcAddress(hNtdll, "NtQueryInformationProcess"));
+                if (fnQuery) {
+                    uintptr_t dbgPort = 0;
+                    if (fnQuery(GetCurrentProcess(), 0x7, &dbgPort, sizeof(dbgPort), NULL) == 0 && dbgPort != 0) {
+                        reportCrackAndExit("NtQuery_ProcessDebugPort", "debugger", username, key);
+                    }
+                    HANDLE dbgObj = NULL;
+                    if (fnQuery(GetCurrentProcess(), 0x1E, &dbgObj, sizeof(dbgObj), NULL) == 0 && dbgObj != NULL) {
+                        reportCrackAndExit("NtQuery_ProcessDebugObject", "debugger", username, key);
+                    }
+                    DWORD dbgFlags = 1;
+                    if (fnQuery(GetCurrentProcess(), 0x1F, &dbgFlags, sizeof(dbgFlags), NULL) == 0 && dbgFlags == 0) {
+                        reportCrackAndExit("NtQuery_ProcessDebugFlags", "debugger", username, key);
+                    }
+                }
+            }
+        }
+
+        // 1b. Inline API Hook / INT3 Software Breakpoint Scanner (catches ScyllaHide, Frida, x64dbg detours)
+        {
+            const char* hookTargets[3][2] = {
+                {"ntdll.dll", "NtSetInformationThread"},
+                {"ntdll.dll", "NtQueryInformationProcess"},
+                {"kernel32.dll", "IsDebuggerPresent"}
+            };
+            for (int hi = 0; hi < 3; ++hi) {
+                HMODULE hm = GetModuleHandleA(hookTargets[hi][0]);
+                FARPROC fp = hm ? GetProcAddress(hm, hookTargets[hi][1]) : NULL;
+                if (fp) {
+                    uint8_t b0 = *reinterpret_cast<const uint8_t*>(fp);
+                    if (b0 == 0xCC || b0 == 0xE9 || b0 == 0xEB) {
+                        reportCrackAndExit(std::string("api_hook:") + hookTargets[hi][1], "hook", username, key);
+                    }
+                }
+            }
+        }
+
+        // 1c. Injected Cracker / Sandboxie DLL Scanner inside current process
+        {
+            HANDLE msnap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId());
+            if (msnap != INVALID_HANDLE_VALUE) {
+                MODULEENTRY32 me;
+                me.dwSize = sizeof(MODULEENTRY32);
+                if (Module32First(msnap, &me)) {
+                    do {
+                        std::string mname = toLower(std::string(me.szModule));
+                        for (const auto& badMod : injectedModules) {
+                            if (!badMod.empty() && mname.find(toLower(badMod)) != std::string::npos) {
+                                CloseHandle(msnap);
+                                reportCrackAndExit(std::string("injected_dll:") + me.szModule, "injection", username, key);
+                            }
+                        }
+                    } while (Module32Next(msnap, &me));
+                }
+                CloseHandle(msnap);
+            }
         }
 
         // 2. Hardware Breakpoint Check (Debug Registers DR0-DR3)
@@ -2632,9 +3093,22 @@ private:
         watchdogStarted = true;
         std::thread([this]() {
             hideThreadFromDebugger();
+            int ticks = 0;
             while (true) {
                 std::this_thread::sleep_for(std::chrono::seconds(3));
                 this->scanAntiCrack();
+                ticks++;
+                if (ticks % 15 == 0 && this->initialized && !this->sessionid.empty()) {
+                    try {
+                        if (!this->check()) {
+#ifdef _WIN32
+                            ExitProcess(1);
+#else
+                            _exit(1);
+#endif
+                        }
+                    } catch (...) {}
+                }
             }
         }).detach();
     }
@@ -2801,7 +3275,7 @@ public:
         const std::string& ownerid,
         const std::string& version,
         const std::string& baseUrl = "https://auth.excheatsofficial.xyz",
-        const std::string& appSecret = "YOUR_APP_SECRET_HERE"
+        const std::string& appSecret = ""
     ) {
         if (ownerid.length() != 10) {
             throw std::invalid_argument("Invalid OwnerID - must be 10 characters");
@@ -2813,7 +3287,7 @@ public:
         if (!this->baseUrl.empty() && this->baseUrl.back() == '/') {
             this->baseUrl.pop_back();
         }
-        this->secret = (appSecret == (std::string("YOUR_APP_") + "SECRET_HERE")) ? "" : appSecret;
+        this->secret = appSecret.empty() ? decodeEmbeddedSecret() : appSecret;
     }
 
     // Optional Anti-Dump Helper: wipe in-memory PE header so Scylla/KsDumper cannot reconstruct binary
@@ -2836,7 +3310,8 @@ public:
             {"ver", version},
             {"name", name},
             {"ownerid", ownerid},
-            {"hwid", getHwid()}
+            {"hwid", getHwid()},
+            {"hash", getBinaryHash()}
         };
         std::string raw = reqAuth(data);
         if (raw == "Syndex_Invalid" || raw == "KeyAuth_Invalid") {
@@ -2862,12 +3337,45 @@ public:
                 parseJsonStringArray(raw, "signatures", crackerSignatures, true);
                 parseJsonStringArray(raw, "windowKeywords", crackerWindowKeywords, true);
                 parseJsonStringArray(raw, "kernelDrivers", kernelDriverDevices, false);
+                parseJsonStringArray(raw, "injectedModules", injectedModules, true);
                 scanAntiCrack();
                 startAntiCrackWatchdog();
             }
         } else {
             throw std::runtime_error("OwnerID mismatch or security error");
         }
+    }
+
+    bool check() {
+        checkInit();
+        std::map<std::string, std::string> data = {
+            {"type", "check"},
+            {"sessionid", sessionid},
+            {"name", name},
+            {"ownerid", ownerid},
+            {"hwid", getHwid()},
+            {"username", !user_data.username.empty() ? user_data.username : lastUsername}
+        };
+        std::string raw = reqAuth(data);
+        response.success = (jsonVal(raw, "success") == "true");
+        response.message = jsonVal(raw, "message");
+        return response.success;
+    }
+
+    std::string var(const std::string& varid) {
+        checkInit();
+        std::map<std::string, std::string> data = {
+            {"type", "var"},
+            {"varid", varid},
+            {"sessionid", sessionid},
+            {"name", name},
+            {"ownerid", ownerid},
+            {"hwid", getHwid()}
+        };
+        std::string raw = reqAuth(data);
+        response.success = (jsonVal(raw, "success") == "true");
+        response.message = jsonVal(raw, "message");
+        return response.success ? response.message : "";
     }
 
     void login(const std::string& username, const std::string& pass) {
@@ -3156,9 +3664,9 @@ namespace elite {
     },
     "lua": {
         "elite.lua": r"""-- =====================================================
--- elite.lua — ELITE Auth SDK (Lua 5.1–5.4 / LuaJIT) — ELITE SHIELD v2.5
--- Pure-Lua FIPS 180-4 SHA-256 + RFC 2104 HMAC-SHA256 (Zero Crypto Deps)
--- Zero-Plaintext-Secret Challenge-Response + Anti-Debug/Anti-Crack/Anti-MITM
+-- elite.lua — ELITE Auth SDK (Lua 5.1–5.4 / LuaJIT) — ELITE SHIELD v3.0
+-- XOR-Obfuscated Runtime Secret + Pure-Lua SHA-256 / HMAC-SHA256 (Zero Deps)
+-- Zero-Plaintext-Secret Challenge-Response + Live Heartbeat + Anti-Debug/Anti-MITM
 -- =====================================================
 
 local Elite = {}
@@ -3330,12 +3838,24 @@ local DEFAULT_CRACKER_PROCS = {
     "frida", "frida-server", "ghinjector", "ksdumper", "megadumper"
 }
 
+local EMBEDDED_SECRET_MASKED = { YOUR_APP_SECRET_XOR_BYTES }
+local EMBEDDED_SECRET_KEY = { YOUR_APP_SECRET_XOR_KEY }
+
+local function decode_embedded_secret()
+    if #EMBEDDED_SECRET_MASKED == 0 or #EMBEDDED_SECRET_KEY == 0 then return "" end
+    local out = {}
+    local klen = #EMBEDDED_SECRET_KEY
+    for i = 1, #EMBEDDED_SECRET_MASKED do
+        local k = EMBEDDED_SECRET_KEY[((i - 1) % klen) + 1]
+        out[i] = string.char(bxor(EMBEDDED_SECRET_MASKED[i], k))
+    end
+    return table.concat(out):gsub("^%s*(.-)%s*$", "%1")
+end
+
 function Elite.new(base_url, secret)
     math.randomseed(os.time() + math.floor(os.clock() * 100000))
-    local raw_secret = secret
-    if raw_secret == nil then raw_secret = "YOUR_APP_SECRET_HERE" end
-    raw_secret = tostring(raw_secret):gsub("^%s*(.-)%s*$", "%1")
-    if raw_secret == ("YOUR_APP_" .. "SECRET_HERE") then raw_secret = "" end
+    local raw_secret = tostring(secret or ""):gsub("^%s*(.-)%s*$", "%1")
+    if raw_secret == "" then raw_secret = decode_embedded_secret() end
 
     local sigs = {}
     for _, v in ipairs(DEFAULT_CRACKER_PROCS) do sigs[#sigs + 1] = v end
@@ -3738,6 +4258,39 @@ function Elite:logout()
     self:postRaw({ type = "logout", name = self.name, ownerid = self.ownerid, sessionid = self.sessionid })
 end
 
+function Elite:check()
+    self:checkInit()
+    local raw = self:postAuth({
+        type = "check",
+        name = self.name,
+        ownerid = self.ownerid,
+        sessionid = self.sessionid,
+        hwid = self:get_hwid(),
+        username = (self.user_data.username ~= "" and self.user_data.username) or self.last_username
+    })
+    if raw == "" then return false end
+    self.response.success = (self:jsonVal(raw, "success") == "true")
+    self.response.message = self:jsonVal(raw, "message")
+    return self.response.success
+end
+
+function Elite:var(varid)
+    self:checkInit()
+    local raw = self:postAuth({
+        type = "var",
+        varid = varid,
+        name = self.name,
+        ownerid = self.ownerid,
+        sessionid = self.sessionid,
+        hwid = self:get_hwid()
+    })
+    if raw == "" then return "" end
+    self.response.success = (self:jsonVal(raw, "success") == "true")
+    self.response.message = self:jsonVal(raw, "message")
+    if self.response.success then return self.response.message end
+    return ""
+end
+
 function Elite:web_login()
     self:checkInit()
     self:scanAntiCrack()
@@ -3848,18 +4401,26 @@ return Elite
     "powershell": {
         "Elite.psm1": r"""<#
 .SYNOPSIS
-    ELITE Auth SDK for PowerShell - ELITE SHIELD v2.5.
+    ELITE Auth SDK for PowerShell - ELITE SHIELD v3.0.
 .DESCRIPTION
-    Zero-Plaintext-Secret HMAC-SHA256 Challenge-Response + Strict Anti-MITM TLS/Proxy Bypass
-    + Native Win32 Anti-Debug, Kernel Driver, Hosts, Process & Window Shield.
+    XOR-Obfuscated Runtime Secret + Zero-Plaintext-Secret HMAC-SHA256 Challenge-Response
+    + Strict Anti-MITM TLS/Proxy Bypass + NtQuery/Injected-DLL/Kernel-Driver/Live-Heartbeat Shield.
 #>
 
 $script:ApiBase     = "https://auth.excheatsofficial.xyz"
 $script:OwnerID     = "YOUR_OWNER_ID_HERE"
 $script:AppName     = "YOUR_APP_NAME_HERE"
 $script:AppVersion  = "1.0"
-$script:RawSecret   = "YOUR_APP_SECRET_HERE"
-$script:AppSecret   = if ($script:RawSecret -eq ("YOUR_APP_" + "SECRET_HERE")) { "" } else { $script:RawSecret.Trim() }
+$script:SecretMasked = [byte[]]@(YOUR_APP_SECRET_XOR_BYTES)
+$script:SecretKey    = [byte[]]@(YOUR_APP_SECRET_XOR_KEY)
+$script:AppSecret    = ""
+if ($script:SecretMasked.Length -gt 0 -and $script:SecretKey.Length -gt 0) {
+    $plainBytes = New-Object byte[] $script:SecretMasked.Length
+    for ($i = 0; $i -lt $plainBytes.Length; $i++) {
+        $plainBytes[$i] = $script:SecretMasked[$i] -bxor $script:SecretKey[$i % $script:SecretKey.Length]
+    }
+    $script:AppSecret = [System.Text.Encoding]::UTF8.GetString($plainBytes).Trim()
+}
 $script:SessionID   = ""
 $script:Initialized = $false
 $script:AntiCrackEnabled = $true
@@ -3893,6 +4454,12 @@ $script:KernelDrivers = [System.Collections.Generic.List[string]]@(
     "\\.\KProcessHacker2", "\\.\KProcessHacker3", "\\.\DBKProcList64",
     "\\.\CEDRIVER73", "\\.\HttpDebuggerDrv", "\\.\PROCMON24"
 )
+$script:InjectedModules = [System.Collections.Generic.List[string]]@(
+    "scyllahide", "titanhide", "hyperhide", "sharpod", "hooklibrary",
+    "frida-agent", "frida-gadget", "httpdebugger", "vehdebug",
+    "speedhack-i386", "speedhack-x86_64", "sbiedll", "wpespy",
+    "api_log", "dir_watch", "snxhk", "vmcheck"
+)
 
 $script:UserData = [PSCustomObject]@{
     Username      = ""
@@ -3925,6 +4492,7 @@ public static class EliteShieldNative {
     [DllImport("kernel32.dll")] public static extern bool IsDebuggerPresent();
     [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();
     [DllImport("kernel32.dll")] public static extern bool CheckRemoteDebuggerPresent(IntPtr hProcess, ref bool isDebuggerPresent);
+    [DllImport("ntdll.dll")] public static extern int NtQueryInformationProcess(IntPtr processHandle, int processInformationClass, ref IntPtr processInformation, int processInformationLength, out int returnLength);
     [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
     public static extern IntPtr CreateFile(string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr hObject);
@@ -4056,6 +4624,11 @@ function Test-EliteAntiCrack {
             if ([EliteShieldNative]::IsDebuggerPresent() -or $remoteDbg) {
                 Invoke-EliteTriggerAntiCrack -DetectedTool "IsDebuggerPresent" -DetectionType "debugger" -Username $Username -Key $Key
             }
+            $dbgPort = [IntPtr]::Zero
+            $retLen = 0
+            if ([EliteShieldNative]::NtQueryInformationProcess([EliteShieldNative]::GetCurrentProcess(), 0x7, [ref]$dbgPort, [IntPtr]::Size, [ref]$retLen) -eq 0 -and $dbgPort -ne [IntPtr]::Zero) {
+                Invoke-EliteTriggerAntiCrack -DetectedTool "NtQuery_ProcessDebugPort" -DetectionType "debugger" -Username $Username -Key $Key
+            }
             $invalid = [IntPtr]::new(-1)
             foreach ($drv in $script:KernelDrivers) {
                 $h = [EliteShieldNative]::CreateFile($drv, [uint32]0x80000000, [uint32]3, [IntPtr]::Zero, [uint32]3, [uint32]0, [IntPtr]::Zero)
@@ -4066,6 +4639,18 @@ function Test-EliteAntiCrack {
             }
         } catch {}
     }
+
+    # 1b. Injected Cracker / Sandboxie DLL Scanner inside current process
+    try {
+        foreach ($mod in (Get-Process -Id $PID -ErrorAction SilentlyContinue).Modules) {
+            $mname = ($mod.ModuleName + "").ToLowerInvariant()
+            foreach ($badMod in $script:InjectedModules) {
+                if ($badMod -and $mname.Contains($badMod.ToLowerInvariant())) {
+                    Invoke-EliteTriggerAntiCrack -DetectedTool ("injected_dll:" + $mod.ModuleName) -DetectionType "injection" -Username $Username -Key $Key
+                }
+            }
+        }
+    } catch {}
 
     # 2. Windows Hosts File Tamper Check
     try {
@@ -4201,6 +4786,7 @@ function Initialize-Elite {
         foreach ($s in $ac.signatures) { if ($s -and -not $script:CrackerSignatures.Contains($s)) { $script:CrackerSignatures.Add($s) } }
         foreach ($w in $ac.windowKeywords) { if ($w -and -not $script:WindowKeywords.Contains($w)) { $script:WindowKeywords.Add($w) } }
         foreach ($d in $ac.kernelDrivers) { if ($d -and -not $script:KernelDrivers.Contains($d)) { $script:KernelDrivers.Add($d) } }
+        foreach ($m in $ac.injectedModules) { if ($m -and -not $script:InjectedModules.Contains($m)) { $script:InjectedModules.Add($m) } }
     }
     $script:Initialized = $true
     Test-EliteAntiCrack
@@ -4410,9 +4996,47 @@ function Get-ExpiryDaysLeft {
     return 0
 }
 
+function Invoke-EliteCheck {
+    [CmdletBinding()]
+    param()
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return $false }
+    $u = if ($script:UserData.Username) { $script:UserData.Username } else { $script:LastUsername }
+    $resp = Invoke-EliteRequest -Body @{
+        type      = "check"
+        sessionid = $script:SessionID
+        name      = $script:AppName
+        ownerid   = $script:OwnerID
+        hwid      = (Get-HWID)
+        username  = $u
+    }
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") { return $false }
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    return $script:Response.Success
+}
+
+function Get-EliteVar {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$VarId)
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return "" }
+    $resp = Invoke-EliteRequest -Body @{
+        type      = "var"
+        varid     = $VarId
+        sessionid = $script:SessionID
+        name      = $script:AppName
+        ownerid   = $script:OwnerID
+        hwid      = (Get-HWID)
+    }
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") { return "" }
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    if ($script:Response.Success) { return $script:Response.Message }
+    return ""
+}
+
 Set-Alias -Name Initialize-SynDex -Value Initialize-Elite
 Export-ModuleMember -Function Initialize-Elite, Invoke-EliteLogin, Invoke-EliteLicense, Invoke-EliteRegister, `
-    Invoke-EliteLogout, Invoke-EliteWebLogin, Invoke-EliteForgot, Get-ExpiryDaysLeft, Test-EliteAntiCrack -Alias Initialize-SynDex
+    Invoke-EliteLogout, Invoke-EliteWebLogin, Invoke-EliteForgot, Invoke-EliteCheck, Get-EliteVar, Get-ExpiryDaysLeft, Test-EliteAntiCrack -Alias Initialize-SynDex
 """
     }
 }
@@ -4441,7 +5065,17 @@ def _render_sdk_content(
     content = content.replace("YOUR_APP_ID_HERE", app_id).replace("YOUR_APP_ID", app_id)
     content = content.replace("YOUR_APP_NAME_HERE", app_name)
     content = content.replace("YOUR_OWNER_ID_HERE", owner_id_str)
+
+    # Per-download random XOR obfuscation so app_secret NEVER appears as plaintext in binaries/source
+    sec_bytes = (app_secret or "").encode("utf-8")
+    xor_key = secrets.token_bytes(16)
+    masked = [sec_bytes[i] ^ xor_key[i % len(xor_key)] for i in range(len(sec_bytes))]
+    xor_bytes_csv = ", ".join(str(b) for b in masked)
+    xor_key_csv = ", ".join(str(b) for b in xor_key)
+    content = content.replace("YOUR_APP_SECRET_XOR_BYTES", xor_bytes_csv)
+    content = content.replace("YOUR_APP_SECRET_XOR_KEY", xor_key_csv)
     content = content.replace("YOUR_APP_SECRET_HERE", app_secret or "")
+
     content = _apply_base_url(content, base_url)
     return content
 

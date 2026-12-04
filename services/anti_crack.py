@@ -72,6 +72,13 @@ DEFAULT_WINDOW_KEYWORDS: list[str] = [
     "proxyman", "mitmproxy", "keyauth emu", "api monitor",
 ]
 
+DEFAULT_INJECTED_MODULES: list[str] = [
+    "scyllahide", "titanhide", "hyperhide", "sharpod", "hooklibrary",
+    "frida-agent", "frida-gadget", "httpdebugger", "vehdebug",
+    "speedhack-i386", "speedhack-x86_64", "sbiedll", "wpespy",
+    "api_log", "dir_watch", "snxhk", "vmcheck", "cmdvrt32", "cmdvrt64",
+]
+
 
 def parse_custom_signatures(raw: str) -> list[str]:
     if not raw:
@@ -103,6 +110,7 @@ def get_app_anti_crack_config(app_row: dict) -> dict:
         "signatures": merged,
         "window_keywords": DEFAULT_WINDOW_KEYWORDS,
         "kernel_drivers": DEFAULT_KERNEL_DRIVERS,
+        "injected_modules": DEFAULT_INJECTED_MODULES,
     }
 
 
