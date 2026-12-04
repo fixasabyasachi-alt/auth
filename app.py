@@ -20,9 +20,10 @@ from database import db
 from services import webhook_service
 from routes import register_blueprints
 
-# In-memory stores for KeyAuth Anti-Crack & Security Protection
+# In-memory stores for KeyAuth Anti-Crack, Anti-Replay & Security Protection
 _KEYAUTH_SESSIONS = {}
 _KEYAUTH_FAILED_ATTEMPTS = {}
+_KEYAUTH_USED_NONCES = {}
 
 
 def _emit_hook(app_row, event, cred=None, *, username="", hwid="", expiry="", extra=""):
@@ -363,15 +364,23 @@ def create_app():
                 "sessionid": ""
             }), 429
 
+        req_nonce = (data.get("nonce") or "").strip()[:64]
+        req_ts = (data.get("ts") or "").strip()
+        req_sig_mode = (data.get("sig_mode") or "").strip().lower()
+        req_client_proof = (data.get("client_proof") or "").strip().lower()
+        _resolved_app_secret = ""
+        _resolved_app_name = name
+
         def resp(success, message="", sessionid="", info=None, appinfo=None, ownerid_val=""):
             if not success:
                 _KEYAUTH_FAILED_ATTEMPTS.setdefault(client_ip, []).append(time.time())
             else:
                 _KEYAUTH_FAILED_ATTEMPTS.pop(client_ip, None)
 
+            oid_out = ownerid_val or ownerid
             out = {
                 "success": success,
-                "ownerid": ownerid_val or ownerid,
+                "ownerid": oid_out,
                 "message": message,
                 "sessionid": sessionid,
             }
@@ -379,18 +388,57 @@ def create_app():
                 out["info"] = info
             if appinfo is not None:
                 out["appinfo"] = appinfo
+
+            # Cryptographic HMAC-SHA256 Response Signing (defeats KeyAuth emulators & MITM spoofing)
+            if req_nonce:
+                import hashlib as _hl, hmac as _hm
+                server_ts = str(int(time.time()))
+                resp_user = (info.get("username") if isinstance(info, dict) else "") or ""
+                if req_sig_mode == "v2" and _resolved_app_secret:
+                    sig_key = f"{_resolved_app_secret}:{req_nonce}"
+                    used_mode = "v2"
+                else:
+                    sig_key = f"EA2:{oid_out}:{_resolved_app_name}:{req_nonce}"
+                    used_mode = "v1"
+                sig_msg = f"{1 if success else 0}|{sessionid}|{oid_out}|{req_nonce}|{server_ts}|{resp_user}"
+                out["nonce"] = req_nonce
+                out["server_ts"] = server_ts
+                out["sig_mode"] = used_mode
+                out["sig"] = _hm.new(sig_key.encode("utf-8"), sig_msg.encode("utf-8"), _hl.sha256).hexdigest()
+
             r = jsonify(out)
             r.headers["X-Content-Type-Options"] = "nosniff"
             r.headers["X-Frame-Options"] = "DENY"
-            r.headers["X-Auth-Protection"] = "High-Security"
+            r.headers["X-Auth-Protection"] = "ELITE-SHIELD-V2.5"
             return r
 
         app_row = db.find_app_by_ownerid_and_name(ownerid, name) if (name and ownerid) else None
         if not app_row:
             return "KeyAuth_Invalid"
 
+        _resolved_app_secret = (app_row.get("secret") or "").strip()
+        _resolved_app_name = (app_row.get("name") or name).strip()
+
         if not typ:
             return "KeyAuth_Invalid"
+
+        # Anti-Replay Protection (Nonce + 5-min Timestamp Window) for ELITE v2.5 hardened SDKs
+        if req_nonce and typ not in ("anticrack", "report_crack", "ban"):
+            if len(_KEYAUTH_USED_NONCES) > 4000:
+                cutoff = now_ts - 300
+                for _k in [k for k, v in list(_KEYAUTH_USED_NONCES.items()) if v < cutoff]:
+                    _KEYAUTH_USED_NONCES.pop(_k, None)
+            if req_ts:
+                try:
+                    ts_val = float(req_ts)
+                    if abs(now_ts - ts_val) > 300:
+                        return resp(False, message="Request timestamp expired (Anti-Replay Protection)")
+                except ValueError:
+                    return resp(False, message="Malformed request timestamp")
+            prev_seen = _KEYAUTH_USED_NONCES.get(req_nonce)
+            if prev_seen and (now_ts - prev_seen) < 300:
+                return resp(False, message="Replay attack detected: duplicate request nonce blocked")
+            _KEYAUTH_USED_NONCES[req_nonce] = now_ts
 
         # Enforce owner subscription expiry, application pause state, and IP/HWID/Username blacklists
         owner_sub = db.evaluate_user_subscription(int(app_row["owner_user_id"]), auto_pause=True)
@@ -428,9 +476,18 @@ def create_app():
         if not allowed_rule:
             return resp(False, message=block_reason)
 
-        # Verify application secret if set and provided
-        app_secret = (app_row.get("secret") or "").strip()
-        if secret and app_secret and secret.strip() != app_secret:
+        # Zero-Plaintext-Secret Proof verification (when v2 SDK sends HMAC proof instead of raw secret)
+        app_secret = _resolved_app_secret
+        if req_client_proof and app_secret and req_nonce:
+            import hashlib as _hl, hmac as _hm
+            expected_proof = _hm.new(
+                app_secret.encode("utf-8"),
+                f"{req_nonce}|{req_ts}|{ownerid}|{_resolved_app_name}".encode("utf-8"),
+                _hl.sha256,
+            ).hexdigest()
+            if not _hm.compare_digest(req_client_proof, expected_proof):
+                return resp(False, message="Cryptographic client integrity verification failed")
+        elif secret and app_secret and secret.strip() != app_secret:
             return resp(False, message="Invalid application secret")
 
         # ── 1. Init / Handshake
@@ -464,6 +521,7 @@ def create_app():
                     "autoBan": ac_cfg["auto_ban"],
                     "signatures": ac_cfg["signatures"],
                     "windowKeywords": ac_cfg["window_keywords"],
+                    "kernelDrivers": ac_cfg.get("kernel_drivers", []),
                 },
             }
             session_token = f"sess_{secrets.token_hex(20)}"

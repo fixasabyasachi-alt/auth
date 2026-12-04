@@ -4,6 +4,9 @@ SynDex Auth Platform - Authentication & OAuth API routes
 
 import os
 import re
+import time
+import hmac
+import hashlib
 import smtplib
 import requests
 import secrets
@@ -365,13 +368,21 @@ def register_send_code_api():
             return jsonify({
                 "success": False,
                 "smtp_missing": True,
-                "message": "Gmail OTP email sender is not configured yet on the server (set SMTP_USER & SMTP_PASS or RESEND_API_KEY in Render), or use 'Continue with Google' below.",
+                "message": "Gmail OTP email sender is not configured yet on the server (set SMTP_USER & SMTP_PASS or RESEND_API_KEY), or use 'Continue with Google' below.",
             }), 503
         return jsonify({
             "success": False,
             "smtp_error": str(reason or "smtp_failed")[:200],
             "message": f"Failed to deliver verification code to {parsed['email']}. Please verify the Gmail address and try again, or use 'Continue with Google' below.",
         }), 502
+
+    # Stateless signed session fallback so OTP verification never fails across warm Vercel serverless nodes
+    import hashlib
+    session["pending_reg_otp"] = {
+        "email": parsed["email"],
+        "code_hash": hashlib.sha256(f"{parsed['email']}:{code}".encode("utf-8")).hexdigest(),
+        "exp": int(time.time()) + 600,
+    }
 
     return jsonify({
         "success": True,
@@ -390,8 +401,22 @@ def register_api():
     if not code:
         return jsonify({"success": False, "message": "Enter the 6-digit verification code sent to your Gmail."}), 400
 
-    if not db.verify_and_consume_email_code(parsed["email"], code):
+    otp_ok = db.verify_and_consume_email_code(parsed["email"], code)
+    if not otp_ok:
+        # Check signed stateless session fallback (cross-lambda serverless safety)
+        import hashlib
+        pend = session.get("pending_reg_otp")
+        if isinstance(pend, dict):
+            expected_hash = hashlib.sha256(f"{parsed['email']}:{code}".encode("utf-8")).hexdigest()
+            if (
+                str(pend.get("email") or "").lower() == parsed["email"]
+                and int(pend.get("exp") or 0) >= int(time.time())
+                and hmac.compare_digest(str(pend.get("code_hash") or ""), expected_hash)
+            ):
+                otp_ok = True
+    if not otp_ok:
         return jsonify({"success": False, "message": "Invalid or expired verification code. Request a new code."}), 400
+    session.pop("pending_reg_otp", None)
 
     user = db.create_platform_user(
         username=parsed["username"],

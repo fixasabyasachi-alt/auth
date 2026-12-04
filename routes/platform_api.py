@@ -920,11 +920,12 @@ def download_sdk():
     app_name = request.args.get("app_name", "MyApp")
     owner_id = request.args.get("owner_id", "OWNER_ID")
     api_key = request.args.get("api_key", "API_KEY")
+    app_secret = request.args.get("app_secret", "")
 
     if lang not in ("python", "csharp", "java", "cpp", "lua", "powershell"):
         lang = "cpp"
 
-    zip_bytes = generate_sdk(lang, api_key, str(app_id), app_name, str(owner_id), base_url=_public_base_url())
+    zip_bytes = generate_sdk(lang, api_key, str(app_id), app_name, str(owner_id), base_url=_public_base_url(), app_secret=app_secret)
     buf = io.BytesIO(zip_bytes)
     return send_file(
         buf,
@@ -966,7 +967,8 @@ def download_all_sdks_bundle(app_ident="default"):
             owner_id_str = pu.get("owner_id", "OWNER_ID")
             api_key = owner_id_str
 
-    zip_bytes = generate_all_sdks(api_key, app_id_str, app_name, owner_id_str, base_url=_public_base_url())
+    app_secret = (app.get("secret") or "") if app else ""
+    zip_bytes = generate_all_sdks(api_key, app_id_str, app_name, owner_id_str, base_url=_public_base_url(), app_secret=app_secret)
     buf = io.BytesIO(zip_bytes)
     return send_file(
         buf,
@@ -1011,7 +1013,8 @@ def download_app_sdk(lang, app_ident="default"):
     if lang not in ("all", "python", "csharp", "java", "cpp", "lua", "powershell"):
         lang = "all"
 
-    zip_bytes = generate_sdk(lang, api_key, app_id_str, app_name, owner_id_str, base_url=_public_base_url())
+    app_secret = (app.get("secret") or "") if app else ""
+    zip_bytes = generate_sdk(lang, api_key, app_id_str, app_name, owner_id_str, base_url=_public_base_url(), app_secret=app_secret)
     buf = io.BytesIO(zip_bytes)
     dl_filename = f"ELITE_All_SDKs_{app_id_str}.zip" if lang == "all" else f"ELITE_{lang}_{app_id_str}.zip"
     return send_file(
@@ -1048,7 +1051,8 @@ def download_single_sdk_file(app_ident, lang, filename):
             owner_id_str = pu.get("owner_id", "OWNER_ID")
             api_key = owner_id_str
 
-    file_content = get_sdk_file(lang, filename, api_key, app_id_str, app_name, owner_id_str, base_url=_public_base_url())
+    app_secret = (app.get("secret") or "") if app else ""
+    file_content = get_sdk_file(lang, filename, api_key, app_id_str, app_name, owner_id_str, base_url=_public_base_url(), app_secret=app_secret)
     buf = io.BytesIO(file_content.encode("utf-8"))
 
     mime = "text/plain"

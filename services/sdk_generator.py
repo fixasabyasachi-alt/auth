@@ -22,9 +22,11 @@ def _apply_base_url(content: str, base_url: str | None) -> str:
 
 SDK_TEMPLATES: dict[str, dict[str, str]] = {
     "python": {
-        "elite.py": r'''"""ELITE Auth SDK for Python (with built-in Anti-Crack & Auto-Blacklist Shield)."""
+        "elite.py": r'''"""ELITE Auth SDK for Python — ELITE SHIELD v2.5 (HMAC-SHA256 Zero-Secret Challenge-Response + Anti-Crack/Anti-Debug/Anti-MITM)."""
 import requests
 import hashlib
+import hmac
+import secrets
 import platform
 import subprocess
 import sys
@@ -45,12 +47,32 @@ class api:
         "scylla", "scylla_x64", "scylla_x86", "lordpe", "pe-bear", "pestudio",
         "die", "detectiteasy", "hxd", "reclass", "extremeinjector", "xenos",
         "httpdebugger", "httpdebuggerui", "httpdebuggerpro", "httpdebuggersvc",
-        "fiddler", "charles", "wireshark", "tshark", "burpsuite", "mitmproxy",
-        "mitmdump", "proxifier", "rawcap", "networkminer", "keyauthemu",
-        "titanhide", "hyperhide", "scyllahide", "sbiectrl", "sandboxierpcss",
+        "fiddler", "fiddlereverywhere", "charles", "wireshark", "tshark", "burpsuite",
+        "mitmproxy", "mitmdump", "proxifier", "proxyman", "reqable", "rawcap",
+        "networkminer", "keyauthemu", "keyauthcrack", "authbypass",
+        "titanhide", "hyperhide", "scyllahide", "sharpod", "sbiectrl", "sandboxierpcss",
+        "frida", "frida-server", "ghinjector", "ksdumper", "megadumper",
+    ]
+    _DEFAULT_WINDOW_KEYWORDS = [
+        "ida -", "ida pro", "x64dbg", "x32dbg", "ollydbg", "cheat engine",
+        "http debugger", "fiddler", "wireshark", "process hacker",
+        "system informer", "dnspy", "ghidra", "burp suite", "scylla",
+        "charles proxy", "mitmproxy", "reqable", "proxyman",
+    ]
+    _DEFAULT_KERNEL_DRIVERS = [
+        r"\\.\TitanHide", r"\\.\ScyllaHide", r"\\.\HyperHide", r"\\.\SharpOD",
+        r"\\.\KProcessHacker2", r"\\.\KProcessHacker3", r"\\.\DBKProcList64",
+        r"\\.\CEDRIVER73", r"\\.\HttpDebuggerDrv", r"\\.\PROCMON24",
     ]
 
-    def __init__(self, name: str, ownerid: str, version: str, base_url: str = "https://auth.excheatsofficial.xyz"):
+    def __init__(
+        self,
+        name: str,
+        ownerid: str,
+        version: str,
+        base_url: str = "https://auth.excheatsofficial.xyz",
+        secret: str = "YOUR_APP_SECRET_HERE",
+    ):
         if len(ownerid) != 10:
             print("Invalid OwnerID — must be 10 chars")
             sys.exit(1)
@@ -58,14 +80,23 @@ class api:
         self.ownerid = ownerid
         self.version = version
         self.base_url = base_url.rstrip("/")
+        raw_secret = (secret or "").strip()
+        self.secret = "" if raw_secret in ("", "YOUR_APP_" + "SECRET_HERE") else raw_secret
         self.sessionid = None
         self.initialized = False
         self._anti_crack_enabled = True
         self._anti_crack_auto_ban = True
         self._cracker_signatures = list(self._DEFAULT_CRACKER_PROCS)
+        self._window_keywords = list(self._DEFAULT_WINDOW_KEYWORDS)
+        self._kernel_drivers = list(self._DEFAULT_KERNEL_DRIVERS)
         self._last_username = ""
         self._last_key = ""
         self._watchdog_started = False
+
+        # Dedicated TLS-enforced HTTP session immune to system/env MITM proxies
+        self._http = requests.Session()
+        self._http.trust_env = False
+        self._http.verify = True
 
         self.user_data = self.UserDataClass()
         self.response = self.ResponseClass()
@@ -93,13 +124,53 @@ class api:
             self.version = ""
 
     def _get_hwid(self) -> str:
+        parts = []
         try:
             if platform.system() == "Windows":
-                return subprocess.check_output('wmic csproduct get uuid').decode().split('\n')[1].strip()
-            else:
-                return hashlib.md5(platform.node().encode()).hexdigest()
+                try:
+                    import winreg
+                    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as k:
+                        mg, _ = winreg.QueryValueEx(k, "MachineGuid")
+                        if mg:
+                            parts.append(str(mg).strip())
+                except Exception:
+                    pass
+                try:
+                    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                    out = subprocess.check_output(
+                        "wmic csproduct get uuid",
+                        shell=True,
+                        stderr=subprocess.DEVNULL,
+                        creationflags=creationflags,
+                        timeout=3,
+                    ).decode(errors="ignore").splitlines()
+                    for ln in out[1:]:
+                        v = ln.strip()
+                        if v:
+                            parts.append(v)
+                            break
+                except Exception:
+                    pass
+            if not parts:
+                parts.append(platform.node() + "|" + platform.machine())
         except Exception:
-            return "default_hwid"
+            parts.append("default_hwid")
+        raw = "|".join(parts)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32].upper()
+
+    @staticmethod
+    def _hide_thread_from_debugger():
+        if platform.system() != "Windows":
+            return
+        try:
+            ntdll = ctypes.windll.ntdll
+            kernel32 = ctypes.windll.kernel32
+            kernel32.GetCurrentThread.restype = ctypes.c_void_p
+            ntdll.NtSetInformationThread.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong]
+            # ThreadHideFromDebugger = 0x11
+            ntdll.NtSetInformationThread(kernel32.GetCurrentThread(), 0x11, None, 0)
+        except Exception:
+            pass
 
     def _trigger_anti_crack(self, detected_tool: str, detection_type: str = "process", username: str = "", key: str = ""):
         try:
@@ -114,23 +185,90 @@ class api:
                 "detected_tool": detected_tool,
                 "detection_type": detection_type,
             }
-            requests.post(f"{self.base_url}/", data=payload, timeout=5)
+            self._http.post(f"{self.base_url}/", data=payload, timeout=5)
         except Exception:
             pass
-        print(f"[ELITE AUTH] Security violation: cracking/debugging tool detected ({detected_tool}). HWID and license key blacklisted.")
+        print(f"[ELITE SHIELD] Security violation: cracking/debugging/tampering detected ({detected_tool}). HWID and license key permanently blacklisted.")
         os._exit(1)
 
     def _scan_anti_crack(self, username: str = "", key: str = ""):
         if not self._anti_crack_enabled:
             return
-        # 1. Native Windows debugger check
+        # 1. Python active debugger / tracer check (pdb, debugpy, pydevd)
+        try:
+            if sys.gettrace() is not None:
+                self._trigger_anti_crack("PythonDebuggerTrace", "debugger", username, key)
+        except Exception:
+            pass
+
+        # 2. MITM proxy / custom CA injection environment variables
+        for env_k in ("HTTP_PROXY", "HTTPS_PROXY", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+            v = (os.environ.get(env_k) or os.environ.get(env_k.lower()) or "").strip()
+            if v:
+                low_v = v.lower()
+                if any(tok in low_v for tok in ("127.0.0.1", "localhost", "fiddler", "charles", "burp", "mitm", "proxyman", "reqable", "8888", "8080")):
+                    self._trigger_anti_crack(f"mitm_env:{env_k}", "mitm", username, key)
+
+        # 3. Native Windows debugger, remote debugger, kernel driver devices, window titles & hosts tamper
         if platform.system() == "Windows":
             try:
-                if ctypes.windll.kernel32.IsDebuggerPresent():
+                k32 = ctypes.windll.kernel32
+                k32.GetCurrentProcess.restype = ctypes.c_void_p
+                k32.CheckRemoteDebuggerPresent.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_bool)]
+                if k32.IsDebuggerPresent():
                     self._trigger_anti_crack("IsDebuggerPresent", "debugger", username, key)
+                remote_dbg = ctypes.c_bool(False)
+                if k32.CheckRemoteDebuggerPresent(k32.GetCurrentProcess(), ctypes.byref(remote_dbg)) and remote_dbg.value:
+                    self._trigger_anti_crack("CheckRemoteDebuggerPresent", "debugger", username, key)
             except Exception:
                 pass
-            # 2. Hosts file tampering check
+
+            # 3b. Anti-kernel anti-debug / memory / HTTP debugger drivers (CreateFileW)
+            try:
+                k32 = ctypes.windll.kernel32
+                k32.CreateFileW.restype = ctypes.c_void_p
+                k32.CreateFileW.argtypes = [
+                    ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
+                    ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+                ]
+                k32.CloseHandle.argtypes = [ctypes.c_void_p]
+                INVALID_HANDLE = ctypes.c_void_p(-1).value
+                for drv in self._kernel_drivers:
+                    h = k32.CreateFileW(drv, 0x80000000, 3, None, 3, 0, None)
+                    if h and h != INVALID_HANDLE and h != -1:
+                        k32.CloseHandle(h)
+                        self._trigger_anti_crack("kernel_driver:" + drv, "driver", username, key)
+            except Exception:
+                pass
+
+            # 3c. Visible debugger / cracker window titles via EnumWindows
+            try:
+                user32 = ctypes.windll.user32
+                kws = [kw.strip().lower() for kw in self._window_keywords if kw and kw.strip()]
+                found_win = []
+                EnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+                def _cb(hwnd, _lp):
+                    if user32.IsWindowVisible(hwnd):
+                        length = user32.GetWindowTextLengthW(hwnd)
+                        if 0 < length < 260:
+                            buf = ctypes.create_unicode_buffer(length + 1)
+                            user32.GetWindowTextW(hwnd, buf, length + 1)
+                            title = buf.value.strip()
+                            tl = title.lower()
+                            for kw in kws:
+                                if kw in tl:
+                                    found_win.append(title)
+                                    return False
+                    return True
+
+                user32.EnumWindows(EnumProc(_cb), 0)
+                if found_win:
+                    self._trigger_anti_crack(found_win[0], "window", username, key)
+            except Exception:
+                pass
+
+            # 3d. Hosts file tampering check
             try:
                 auth_host = (urllib.parse.urlparse(self.base_url).hostname or "").lower()
                 hosts_path = r"C:\Windows\System32\drivers\etc\hosts"
@@ -142,7 +280,8 @@ class api:
                                 self._trigger_anti_crack("hosts_tamper:" + auth_host, "hosts", username, key)
             except Exception:
                 pass
-        # 3. Running process scan against built-in + server-synced signatures
+
+        # 4. Running process scan against built-in + server-synced signatures
         try:
             if platform.system() == "Windows":
                 creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -181,21 +320,78 @@ class api:
             return
         self._watchdog_started = True
         def _loop():
+            self._hide_thread_from_debugger()
             while True:
-                time.sleep(4)
+                time.sleep(3)
                 self._scan_anti_crack()
         threading.Thread(target=_loop, daemon=True).start()
 
-    def _req(self, data: dict):
+    def _verify_response_sig(self, res: dict, sent_nonce: str, expected_mode: str):
+        """Cryptographically verify server HMAC-SHA256 signature & anti-replay timestamp."""
+        if not isinstance(res, dict):
+            return
+        resp_nonce = str(res.get("nonce") or "")
+        server_ts = str(res.get("server_ts") or "")
+        sig = str(res.get("sig") or "")
+        sig_mode = str(res.get("sig_mode") or "")
+
+        if not sig or not server_ts or resp_nonce != sent_nonce:
+            self._trigger_anti_crack("response_tamper:missing_or_mismatched_sig", "mitm")
         try:
-            r = requests.post(f"{self.base_url}/", data=data, timeout=10)
-            if r.text == "Syndex_Invalid":
-                return "Syndex_Invalid"
-            return r.json()
+            if abs(time.time() - float(server_ts)) > 300:
+                self._trigger_anti_crack("response_tamper:expired_server_ts", "mitm")
+        except Exception:
+            self._trigger_anti_crack("response_tamper:bad_server_ts", "mitm")
+
+        if expected_mode == "v2":
+            if sig_mode != "v2":
+                self._trigger_anti_crack("response_tamper:sig_downgrade", "mitm")
+            sig_key = f"{self.secret}:{sent_nonce}"
+        else:
+            sig_key = f"EA2:{self.ownerid}:{self.name}:{sent_nonce}"
+
+        ok_bit = "1" if res.get("success") else "0"
+        resp_sess = str(res.get("sessionid") or "")
+        resp_oid = str(res.get("ownerid") or "")
+        info = res.get("info")
+        resp_user = str(info.get("username") or "") if isinstance(info, dict) else ""
+        sig_msg = f"{ok_bit}|{resp_sess}|{resp_oid}|{sent_nonce}|{server_ts}|{resp_user}"
+        expected_sig = hmac.new(sig_key.encode("utf-8"), sig_msg.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected_sig):
+            self._trigger_anti_crack("response_tamper:invalid_hmac_sig", "mitm")
+
+    def _req(self, data: dict, verify_sig: bool = True):
+        payload = dict(data)
+        sent_nonce = ""
+        expected_mode = "v1"
+        if verify_sig:
+            sent_nonce = secrets.token_hex(16)
+            ts_str = str(int(time.time()))
+            payload["nonce"] = sent_nonce
+            payload["ts"] = ts_str
+            if self.secret:
+                expected_mode = "v2"
+                payload["sig_mode"] = "v2"
+                # Zero-Plaintext-Secret Proof: secret NEVER crosses the wire in plaintext
+                proof_msg = f"{sent_nonce}|{ts_str}|{self.ownerid}|{self.name}".encode("utf-8")
+                payload["client_proof"] = hmac.new(self.secret.encode("utf-8"), proof_msg, hashlib.sha256).hexdigest()
+            else:
+                payload["sig_mode"] = "v1"
+
+        try:
+            r = self._http.post(f"{self.base_url}/", data=payload, timeout=10)
+            if r.text in ("Syndex_Invalid", "KeyAuth_Invalid"):
+                return "KeyAuth_Invalid"
+            parsed = r.json()
+        except SystemExit:
+            raise
         except Exception as e:
             self.response.success = False
             self.response.message = f"Connection failed: {str(e)}"
             return {"success": False, "message": "Connection failed"}
+        if verify_sig and isinstance(parsed, dict):
+            self._verify_response_sig(parsed, sent_nonce, expected_mode)
+        return parsed
 
     def _check_init(self):
         if not self.initialized:
@@ -203,6 +399,7 @@ class api:
             sys.exit(1)
 
     def init(self):
+        self._hide_thread_from_debugger()
         self._scan_anti_crack()
         data = {
             "type": "init",
@@ -211,8 +408,8 @@ class api:
             "ownerid": self.ownerid,
             "hwid": self._get_hwid(),
         }
-        res = self._req(data)
-        if res == "Syndex_Invalid":
+        res = self._req(data, verify_sig=True)
+        if res in ("Syndex_Invalid", "KeyAuth_Invalid"):
             print("Application not found")
             sys.exit(1)
         if isinstance(res, dict):
@@ -233,6 +430,10 @@ class api:
                         self._anti_crack_auto_ban = bool(ac.get("autoBan", True))
                         if isinstance(ac.get("signatures"), list) and ac["signatures"]:
                             self._cracker_signatures = list(dict.fromkeys(self._cracker_signatures + [str(s) for s in ac["signatures"]]))
+                        if isinstance(ac.get("windowKeywords"), list) and ac["windowKeywords"]:
+                            self._window_keywords = list(dict.fromkeys(self._window_keywords + [str(w) for w in ac["windowKeywords"]]))
+                        if isinstance(ac.get("kernelDrivers"), list) and ac["kernelDrivers"]:
+                            self._kernel_drivers = list(dict.fromkeys(self._kernel_drivers + [str(d) for d in ac["kernelDrivers"]]))
                     self._scan_anti_crack()
                     self._start_anti_crack_watchdog()
             else:
@@ -253,7 +454,7 @@ class api:
             "name": self.name,
             "ownerid": self.ownerid
         }
-        res = self._req(data)
+        res = self._req(data, verify_sig=True)
         if isinstance(res, dict):
             if res.get("ownerid") == self.ownerid or res.get("success") == False:
                 self.response.success = res.get("success", False)
@@ -287,7 +488,7 @@ class api:
             "name": self.name,
             "ownerid": self.ownerid
         }
-        res = self._req(data)
+        res = self._req(data, verify_sig=True)
         if isinstance(res, dict):
             if res.get("ownerid") == self.ownerid or res.get("success") == False:
                 self.response.success = res.get("success", False)
@@ -317,7 +518,7 @@ class api:
             "name": self.name,
             "ownerid": self.ownerid
         }
-        res = self._req(data)
+        res = self._req(data, verify_sig=True)
         if isinstance(res, dict):
             if res.get("ownerid") == self.ownerid or res.get("success") == False:
                 self.response.success = res.get("success", False)
@@ -342,7 +543,7 @@ class api:
             "name": self.name,
             "ownerid": self.ownerid
         }
-        self._req(data)
+        self._req(data, verify_sig=False)
 
     def web_login(self):
         self._check_init()
@@ -438,10 +639,11 @@ class api:
 '''
     },
     "csharp": {
-        "KeyAuth.cs": """// =====================================================
-// Elite.cs — ELITE Auth SDK (.NET)
-// Drop-in replacement for KeyAuth & modern loader auth
-// Usage: using Elite.Auth;
+        "KeyAuth.cs": r"""// =====================================================
+// KeyAuth.cs — ELITE Auth SDK (.NET) — ELITE SHIELD v2.5
+// Zero-Plaintext-Secret HMAC-SHA256 Challenge-Response
+// Strict Anti-MITM TLS + Kernel Driver / Anti-Debug Shield
+// Usage: using Elite.Auth; (or using KeyAuth;)
 // =====================================================
 
 using System;
@@ -459,16 +661,19 @@ using System.Security.Cryptography.X509Certificates;
 using System.Net.Security;
 using System.Threading;
 using System.Runtime.InteropServices;
+using Microsoft.Win32;
 
 namespace Elite.Auth
 {
     public class api
     {
-        // ── Win32 Imports ──────────────────────────────────
+        // ── Win32 & Native NT Imports ──────────────────────
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr GetCurrentThread();
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool IsDebuggerPresent();
         [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)]
@@ -477,8 +682,22 @@ namespace Elite.Auth
         private static extern ushort GlobalAddAtom(string lpString);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Auto)]
         private static extern ushort GlobalFindAtom(string lpString);
+        [DllImport("ntdll.dll", SetLastError = true)]
+        private static extern int NtSetInformationThread(IntPtr threadHandle, int threadInformationClass, IntPtr threadInformation, int threadInformationLength);
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern IntPtr CreateFile(string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        private static readonly IntPtr INVALID_HANDLE_VALUE = new IntPtr(-1);
+        private static readonly string[] MITM_CERT_MARKERS = new[]
+        {
+            "fiddler", "charles", "burp", "portswigger", "http debugger",
+            "mitmproxy", "proxyman", "reqable", "do_not_trust"
+        };
 
         public string name, ownerid, version, secret, seed;
+        private string endpointUrl = "https://auth.excheatsofficial.xyz/";
         private bool antiCrackEnabled = true;
         private bool watchdogStarted = false;
         private string lastUsername = "";
@@ -494,19 +713,28 @@ namespace Elite.Auth
             "scylla", "scylla_x64", "scylla_x86", "lordpe", "pe-bear", "pestudio",
             "detectiteasy", "hxd", "reclass", "extremeinjector", "xenos",
             "httpdebugger", "httpdebuggerui", "httpdebuggerpro", "httpdebuggersvc",
-            "fiddler", "charles", "wireshark", "tshark", "burpsuite", "mitmproxy",
-            "proxifier", "rawcap", "networkminer", "keyauthemu",
-            "titanhide", "hyperhide", "scyllahide", "sbiectrl", "sandboxierpcss"
+            "fiddler", "fiddlereverywhere", "charles", "wireshark", "tshark", "burpsuite",
+            "mitmproxy", "mitmdump", "proxifier", "proxyman", "reqable", "rawcap",
+            "networkminer", "keyauthemu", "keyauthcrack", "authbypass",
+            "titanhide", "hyperhide", "scyllahide", "sharpod", "sbiectrl", "sandboxierpcss",
+            "frida", "frida-server", "ghinjector", "ksdumper", "megadumper"
         };
         private readonly List<string> crackerWindowKeywords = new List<string>
         {
             "ida -", "ida pro", "x64dbg", "x32dbg", "ollydbg", "cheat engine",
             "http debugger", "fiddler", "wireshark", "process hacker",
-            "system informer", "dnspy", "ghidra", "burp suite", "scylla"
+            "system informer", "dnspy", "ghidra", "burp suite", "scylla",
+            "charles proxy", "mitmproxy", "reqable", "proxyman"
+        };
+        private readonly List<string> kernelDriverDevices = new List<string>
+        {
+            @"\\.\TitanHide", @"\\.\ScyllaHide", @"\\.\HyperHide", @"\\.\SharpOD",
+            @"\\.\KProcessHacker2", @"\\.\KProcessHacker3", @"\\.\DBKProcList64",
+            @"\\.\CEDRIVER73", @"\\.\HttpDebuggerDrv", @"\\.\PROCMON24"
         };
 
-        /// <summary>Initialize ELITE AUTH app credentials</summary>
-        public api(string name, string ownerid, string version, string secret = "")
+        /// <summary>Initialize ELITE AUTH app credentials (ELITE SHIELD v2.5)</summary>
+        public api(string name, string ownerid, string version, string secret = "YOUR_APP_SECRET_HERE", string apiUrl = "https://auth.excheatsofficial.xyz/")
         {
             if (ownerid.Length != 10)
             {
@@ -516,7 +744,116 @@ namespace Elite.Auth
             this.name = name;
             this.ownerid = ownerid;
             this.version = version;
-            this.secret = secret;
+            string cleanedSecret = (secret ?? "").Trim();
+            this.secret = (cleanedSecret == ("YOUR_APP_" + "SECRET_HERE")) ? "" : cleanedSecret;
+            if (!string.IsNullOrWhiteSpace(apiUrl))
+            {
+                this.endpointUrl = apiUrl.EndsWith("/") ? apiUrl : (apiUrl + "/");
+            }
+        }
+
+        // ── Cryptographic Helpers (HMAC-SHA256 & Anti-Replay) ─
+        private static string GenerateNonce()
+        {
+            byte[] buf = new byte[16];
+            using (var rng = new RNGCryptoServiceProvider())
+            {
+                rng.GetBytes(buf);
+            }
+            var sb = new StringBuilder(32);
+            foreach (byte b in buf) sb.Append(b.ToString("x2"));
+            return sb.ToString();
+        }
+
+        private static string ComputeHmacSha256Hex(string key, string message)
+        {
+            using (var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(key)))
+            {
+                byte[] hash = hmac.ComputeHash(Encoding.UTF8.GetBytes(message));
+                var sb = new StringBuilder(hash.Length * 2);
+                foreach (byte b in hash) sb.Append(b.ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        private static bool ConstantTimeEquals(string a, string b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            int diff = 0;
+            for (int i = 0; i < a.Length; i++) diff |= a[i] ^ b[i];
+            return diff == 0;
+        }
+
+        private static string GetHardenedHwid()
+        {
+            string sid = "";
+            string machineGuid = "";
+            try { sid = WindowsIdentity.GetCurrent().User.Value; } catch { }
+            try
+            {
+                using (var rk = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Cryptography"))
+                {
+                    if (rk != null) machineGuid = Convert.ToString(rk.GetValue("MachineGuid") ?? "");
+                }
+            }
+            catch { }
+            string raw = sid + "|" + machineGuid;
+            if (string.IsNullOrWhiteSpace(raw.Replace("|", ""))) raw = Environment.MachineName;
+            using (var sha = SHA256.Create())
+            {
+                byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(raw));
+                var sb = new StringBuilder(32);
+                for (int i = 0; i < 16; i++) sb.Append(h[i].ToString("X2"));
+                return sb.ToString();
+            }
+        }
+
+        private static void HideCurrentThreadFromDebugger()
+        {
+            try
+            {
+                // ThreadHideFromDebugger = 0x11
+                NtSetInformationThread(GetCurrentThread(), 0x11, IntPtr.Zero, 0);
+            }
+            catch { }
+        }
+
+        private void VerifyResponseSignature(ResponseStruct json, string sentNonce, string expectedMode)
+        {
+            if (json == null || string.IsNullOrEmpty(sentNonce)) return;
+            if (string.IsNullOrEmpty(json.sig) || string.IsNullOrEmpty(json.server_ts) || json.nonce != sentNonce)
+            {
+                ReportCrackAndTerminate("response_tamper:missing_or_mismatched_sig", "mitm");
+            }
+            long srvTs;
+            long nowTs = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (!long.TryParse(json.server_ts, out srvTs) || Math.Abs(nowTs - srvTs) > 300)
+            {
+                ReportCrackAndTerminate("response_tamper:expired_server_ts", "mitm");
+            }
+            string sigKey;
+            if (expectedMode == "v2")
+            {
+                if (json.sig_mode != "v2")
+                {
+                    ReportCrackAndTerminate("response_tamper:sig_downgrade", "mitm");
+                }
+                sigKey = secret + ":" + sentNonce;
+            }
+            else
+            {
+                sigKey = "EA2:" + ownerid + ":" + name + ":" + sentNonce;
+            }
+            string okBit = json.success ? "1" : "0";
+            string respSess = json.sessionid ?? "";
+            string respOid = json.ownerid ?? "";
+            string respUser = (json.info != null && json.info.username != null) ? json.info.username : "";
+            string sigMsg = okBit + "|" + respSess + "|" + respOid + "|" + sentNonce + "|" + json.server_ts + "|" + respUser;
+            string expectedSig = ComputeHmacSha256Hex(sigKey, sigMsg);
+            if (!ConstantTimeEquals(json.sig, expectedSig))
+            {
+                ReportCrackAndTerminate("response_tamper:invalid_hmac_sig", "mitm");
+            }
         }
 
         // ── Anti-Crack & Auto-Blacklist Shield ──────────────
@@ -524,7 +861,7 @@ namespace Elite.Auth
         {
             try
             {
-                string hwid = WindowsIdentity.GetCurrent().User.Value;
+                string hwid = GetHardenedHwid();
                 var vals = new NameValueCollection
                 {
                     ["type"]           = "anticrack",
@@ -537,10 +874,11 @@ namespace Elite.Auth
                     ["detected_tool"]  = detectedTool,
                     ["detection_type"] = detectionType
                 };
-                req(vals);
+                string _n, _m;
+                req(vals, false, out _n, out _m);
             }
             catch { }
-            error("Security violation: cracking/debugging tool detected (" + detectedTool + "). Your HWID and license key have been permanently blacklisted.");
+            error("ELITE SHIELD violation: cracking/debugging/tampering detected (" + detectedTool + "). Your HWID and license key have been permanently blacklisted.");
             TerminateProcess(GetCurrentProcess(), 1);
         }
 
@@ -549,6 +887,7 @@ namespace Elite.Auth
             if (!antiCrackEnabled) return;
             try
             {
+                // 1. Managed + Native + Remote debugger checks
                 bool remoteDbg = false;
                 CheckRemoteDebuggerPresent(GetCurrentProcess(), ref remoteDbg);
                 if (Debugger.IsAttached || IsDebuggerPresent() || remoteDbg)
@@ -556,10 +895,36 @@ namespace Elite.Auth
                     ReportCrackAndTerminate("DebuggerAttached", "debugger", username, key);
                 }
 
-                string hostsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"drivers\\etc\\hosts");
+                // 2. Anti-Single-Step Timing Trap
+                var sw = Stopwatch.StartNew();
+                int acc = 0;
+                for (int i = 0; i < 50000; i++) acc ^= (i * 31);
+                sw.Stop();
+                if (sw.ElapsedMilliseconds > 850 && acc != -1)
+                {
+                    ReportCrackAndTerminate("TimingAnomaly_SingleStep", "debugger", username, key);
+                }
+
+                // 3. Kernel Driver Device Detection (TitanHide, ScyllaHide, CheatEngine, HTTP Debugger, ProcessHacker)
+                foreach (string drv in kernelDriverDevices)
+                {
+                    try
+                    {
+                        IntPtr h = CreateFile(drv, 0x80000000u, 3u, IntPtr.Zero, 3u, 0u, IntPtr.Zero);
+                        if (h != IntPtr.Zero && h != INVALID_HANDLE_VALUE)
+                        {
+                            CloseHandle(h);
+                            ReportCrackAndTerminate("kernel_driver:" + drv, "driver", username, key);
+                        }
+                    }
+                    catch { }
+                }
+
+                // 4. Windows Hosts File Tampering Check
+                string hostsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"drivers\etc\hosts");
                 if (File.Exists(hostsPath))
                 {
-                    string hostTarget = new Uri("https://auth.excheatsofficial.xyz/").Host.ToLowerInvariant();
+                    string hostTarget = new Uri(endpointUrl).Host.ToLowerInvariant();
                     foreach (string rawLine in File.ReadAllLines(hostsPath))
                     {
                         string clean = rawLine.Split('#')[0].Trim().ToLowerInvariant();
@@ -570,6 +935,7 @@ namespace Elite.Auth
                     }
                 }
 
+                // 5. Running Process & Visible Window Title Scan
                 foreach (Process p in Process.GetProcesses())
                 {
                     try
@@ -610,9 +976,10 @@ namespace Elite.Auth
             watchdogStarted = true;
             Thread t = new Thread(() =>
             {
+                HideCurrentThreadFromDebugger();
                 while (true)
                 {
-                    Thread.Sleep(4000);
+                    Thread.Sleep(3000);
                     ScanAntiCrack();
                 }
             });
@@ -629,6 +996,10 @@ namespace Elite.Auth
             [DataMember] public string message { get; set; }
             [DataMember] public string ownerid { get; set; }
             [DataMember] public string download { get; set; }
+            [DataMember(IsRequired = false)] public string nonce { get; set; }
+            [DataMember(IsRequired = false)] public string server_ts { get; set; }
+            [DataMember(IsRequired = false)] public string sig { get; set; }
+            [DataMember(IsRequired = false)] public string sig_mode { get; set; }
             [DataMember(IsRequired = false, EmitDefaultValue = false)]
             public UserDataStruct info { get; set; }
             [DataMember(IsRequired = false, EmitDefaultValue = false)]
@@ -653,6 +1024,7 @@ namespace Elite.Auth
             [DataMember(IsRequired = false)] public bool autoBan { get; set; }
             [DataMember(IsRequired = false)] public List<string> signatures { get; set; }
             [DataMember(IsRequired = false)] public List<string> windowKeywords { get; set; }
+            [DataMember(IsRequired = false)] public List<string> kernelDrivers { get; set; }
         }
 
         [DataContract]
@@ -674,6 +1046,7 @@ namespace Elite.Auth
         // ── Init ────────────────────────────────────────────
         public void init()
         {
+            HideCurrentThreadFromDebugger();
             ScanAntiCrack();
             Random rng = new Random();
             StringBuilder sb = new StringBuilder();
@@ -688,19 +1061,18 @@ namespace Elite.Auth
                 ["ver"]     = version,
                 ["name"]    = name,
                 ["ownerid"] = ownerid,
-                ["secret"]  = secret,
-                ["hwid"]    = WindowsIdentity.GetCurrent().User.Value
+                ["hwid"]    = GetHardenedHwid()
             };
-            var resp = req(vals);
-            if (string.IsNullOrEmpty(resp)) { error("Connection failed. Could not reach the auth server.
-URL: https://auth.excheatsofficial.xyz/"); TerminateProcess(GetCurrentProcess(), 1); return; }
-            if (resp == "Syndex_Invalid") { error("Application not found.
-Check your App Name and Owner ID."); TerminateProcess(GetCurrentProcess(), 1); return; }
+            string sentNonce, expectedMode;
+            var resp = req(vals, true, out sentNonce, out expectedMode);
+            if (string.IsNullOrEmpty(resp)) { error("Connection failed. Could not reach the auth server.\nURL: " + endpointUrl); TerminateProcess(GetCurrentProcess(), 1); return; }
+            if (resp == "Syndex_Invalid" || resp == "KeyAuth_Invalid") { error("Application not found.\nCheck your App Name and Owner ID."); TerminateProcess(GetCurrentProcess(), 1); return; }
 
             ResponseStruct json;
             try { json = decoder.string_to_generic<ResponseStruct>(resp); }
-            catch { error("Server returned unexpected data during init.
-Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(GetCurrentProcess(), 1); return; }
+            catch { error("Server returned unexpected data during init.\nResponse: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(GetCurrentProcess(), 1); return; }
+
+            VerifyResponseSignature(json, sentNonce, expectedMode);
 
             if (json.ownerid == ownerid)
             {
@@ -724,6 +1096,12 @@ Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(G
                                 if (!string.IsNullOrWhiteSpace(kw) && !crackerWindowKeywords.Contains(kw))
                                     crackerWindowKeywords.Add(kw);
                         }
+                        if (json.appinfo.antiCrack.kernelDrivers != null)
+                        {
+                            foreach (var drv in json.appinfo.antiCrack.kernelDrivers)
+                                if (!string.IsNullOrWhiteSpace(drv) && !kernelDriverDevices.Contains(drv))
+                                    kernelDriverDevices.Add(drv);
+                        }
                     }
                     ScanAntiCrack();
                     StartAntiCrackWatchdog();
@@ -739,7 +1117,7 @@ Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(G
             CheckInit();
             lastUsername = username;
             ScanAntiCrack(username);
-            string hwid = WindowsIdentity.GetCurrent().User.Value;
+            string hwid = GetHardenedHwid();
             var vals = new NameValueCollection
             {
                 ["type"]      = "login",
@@ -750,8 +1128,10 @@ Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(G
                 ["name"]      = name,
                 ["ownerid"]   = ownerid
             };
-            var resp = req(vals);
+            string sentNonce, expectedMode;
+            var resp = req(vals, true, out sentNonce, out expectedMode);
             var json = decoder.string_to_generic<ResponseStruct>(resp);
+            VerifyResponseSignature(json, sentNonce, expectedMode);
             if (json.ownerid == ownerid)
             {
                 GlobalAddAtom(seed); GlobalAddAtom(ownerid);
@@ -768,7 +1148,7 @@ Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(G
             lastUsername = username;
             lastKey = key;
             ScanAntiCrack(username, key);
-            string hwid = WindowsIdentity.GetCurrent().User.Value;
+            string hwid = GetHardenedHwid();
             var vals = new NameValueCollection
             {
                 ["type"]      = "register",
@@ -781,8 +1161,10 @@ Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(G
                 ["name"]      = name,
                 ["ownerid"]   = ownerid
             };
-            var resp = req(vals);
+            string sentNonce, expectedMode;
+            var resp = req(vals, true, out sentNonce, out expectedMode);
             var json = decoder.string_to_generic<ResponseStruct>(resp);
+            VerifyResponseSignature(json, sentNonce, expectedMode);
             if (json.ownerid == ownerid)
             {
                 GlobalAddAtom(seed); GlobalAddAtom(ownerid);
@@ -798,7 +1180,7 @@ Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(G
             CheckInit();
             lastKey = key;
             ScanAntiCrack("", key);
-            string hwid = WindowsIdentity.GetCurrent().User.Value;
+            string hwid = GetHardenedHwid();
             var vals = new NameValueCollection
             {
                 ["type"]      = "license",
@@ -808,8 +1190,10 @@ Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(G
                 ["name"]      = name,
                 ["ownerid"]   = ownerid
             };
-            var resp = req(vals);
+            string sentNonce, expectedMode;
+            var resp = req(vals, true, out sentNonce, out expectedMode);
             var json = decoder.string_to_generic<ResponseStruct>(resp);
+            VerifyResponseSignature(json, sentNonce, expectedMode);
             if (json.ownerid == ownerid)
             {
                 GlobalAddAtom(seed); GlobalAddAtom(ownerid);
@@ -823,18 +1207,19 @@ Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(G
         public void logout()
         {
             CheckInit();
+            string _n, _m;
             req(new NameValueCollection {
                 ["type"]="logout",["sessionid"]=sessionid,
                 ["name"]=name,["ownerid"]=ownerid
-            });
+            }, false, out _n, out _m);
         }
 
         // ── Web (Google) Login ──────────────────────────────
         public void web_login()
         {
             CheckInit();
-            string hwid = WindowsIdentity.GetCurrent().User.Value;
-            Process.Start("https://auth.excheatsofficial.xyz/weblogin?session=" + sessionid);
+            string hwid = GetHardenedHwid();
+            Process.Start(endpointUrl + "weblogin?session=" + sessionid);
             // Listens on localhost:1337/handshake/ for OAuth callback
             HttpListener listener = new HttpListener();
             listener.Prefixes.Add("http://localhost:1337/handshake/");
@@ -850,8 +1235,10 @@ Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(G
                 ["token"]=token,["hwid"]=hwid,
                 ["sessionid"]=sessionid,["name"]=name,["ownerid"]=ownerid
             };
-            var resp = req(vals);
+            string sentNonce, expectedMode;
+            var resp = req(vals, true, out sentNonce, out expectedMode);
             var json = decoder.string_to_generic<ResponseStruct>(resp);
+            VerifyResponseSignature(json, sentNonce, expectedMode);
             if (json.ownerid == ownerid) { load_response(json); if(json.success) load_user_data(json.info); }
             else TerminateProcess(GetCurrentProcess(), 1);
             listener.Stop();
@@ -881,19 +1268,22 @@ Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(G
         public void forgot(string username, string email)
         {
             CheckInit();
+            string sentNonce, expectedMode;
             var resp = req(new NameValueCollection {
                 ["type"]="forgot",["username"]=username,
                 ["email"]=email,["sessionid"]=sessionid,
                 ["name"]=name,["ownerid"]=ownerid
-            });
-            load_response(decoder.string_to_generic<ResponseStruct>(resp));
+            }, true, out sentNonce, out expectedMode);
+            var json = decoder.string_to_generic<ResponseStruct>(resp);
+            VerifyResponseSignature(json, sentNonce, expectedMode);
+            load_response(json);
         }
 
         // ── CheckInit ───────────────────────────────────────
         public void CheckInit()
         {
             if (!initialized)
-            { error("Call SyndexApp.init() first"); TerminateProcess(GetCurrentProcess(), 1); }
+            { error("Call EliteApp.init() first"); TerminateProcess(GetCurrentProcess(), 1); }
         }
 
         // ── Public Data ─────────────────────────────────────
@@ -923,22 +1313,40 @@ Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(G
             user_data.lastlogin=d.lastlogin; user_data.subscriptions=d.subscriptions;
         }
 
-        // ── HTTP Request ─────────────────────────────────────
-        private string req(NameValueCollection data)
+        // ── Hardened Anti-MITM HTTP Request ─────────────────
+        private string req(NameValueCollection data, bool attachProof, out string sentNonce, out string expectedMode)
         {
+            sentNonce = "";
+            expectedMode = "v1";
             try
             {
-                if (!string.IsNullOrEmpty(secret))
+                if (attachProof)
                 {
-                    data["secret"] = secret;
+                    sentNonce = GenerateNonce();
+                    string tsStr = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+                    data["nonce"] = sentNonce;
+                    data["ts"] = tsStr;
+                    if (!string.IsNullOrEmpty(secret))
+                    {
+                        expectedMode = "v2";
+                        data["sig_mode"] = "v2";
+                        // Zero-Plaintext-Secret Proof: secret NEVER crosses the wire in plaintext
+                        data["client_proof"] = ComputeHmacSha256Hex(secret, sentNonce + "|" + tsStr + "|" + ownerid + "|" + name);
+                    }
+                    else
+                    {
+                        data["sig_mode"] = "v1";
+                    }
                 }
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
                 ServicePointManager.ServerCertificateValidationCallback = assertSSL;
                 using (var wc = new WebClient())
                 {
+                    // Completely bypass Windows/Fiddler/HTTP Debugger/Burp system proxies
+                    wc.Proxy = null;
                     wc.Headers[HttpRequestHeader.ContentType] = "application/x-www-form-urlencoded";
-                    byte[] resp = wc.UploadValues("https://auth.excheatsofficial.xyz/", data);
-                    return Encoding.Default.GetString(resp);
+                    byte[] resp = wc.UploadValues(endpointUrl, data);
+                    return Encoding.UTF8.GetString(resp);
                 }
             }
             catch (WebException ex)
@@ -956,12 +1364,25 @@ Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(G
             }
         }
 
-        // Accept all SSL certs — SDK runs on end-user machines that may not trust the chain
+        // Strict TLS validation + MITM Proxy Certificate Blocker (blocks Fiddler, HTTP Debugger, Charles, Burp, mitmproxy)
         private static bool assertSSL(object s, X509Certificate cert, X509Chain chain, SslPolicyErrors err)
-            => true;
+        {
+            if (err != SslPolicyErrors.None || cert == null) return false;
+            string issuer = (cert.Issuer ?? "").ToLowerInvariant();
+            string subject = (cert.Subject ?? "").ToLowerInvariant();
+            foreach (string marker in MITM_CERT_MARKERS)
+            {
+                if (issuer.Contains(marker) || subject.Contains(marker))
+                {
+                    TerminateProcess(GetCurrentProcess(), 1);
+                    return false;
+                }
+            }
+            return true;
+        }
 
         public static void error(string msg)
-            => System.Windows.Forms.MessageBox.Show(msg, "Syndex Error");
+            => System.Windows.Forms.MessageBox.Show(msg, "ELITE SHIELD");
 
         private json_wrapper decoder = new json_wrapper();
     }
@@ -975,7 +1396,7 @@ Response: " + resp.Substring(0, Math.Min(resp.Length, 200))); TerminateProcess(G
                 UseSimpleDictionaryFormat = true,
             };
             var s = new DataContractJsonSerializer(typeof(T), settings);
-            var buf = Encoding.Default.GetBytes(json);
+            var buf = Encoding.UTF8.GetBytes(json);
             using (var ms = new MemoryStream(buf))
             {
                 return (T)s.ReadObject(ms);
@@ -989,7 +1410,7 @@ namespace KeyAuth
     public class api : Elite.Auth.api
     {
         public api(string name, string ownerid, string secret, string version, string apiUrl = "https://auth.excheatsofficial.xyz/")
-            : base(name, ownerid, version, apiUrl) { }
+            : base(name, ownerid, version, string.IsNullOrWhiteSpace(secret) ? "YOUR_APP_SECRET_HERE" : secret, apiUrl) { }
     }
 }
 """
@@ -1351,10 +1772,12 @@ public class api {
 """
     },
     "cpp": {
-        "KeyAuth.hpp": """#pragma once
+        "KeyAuth.hpp": r"""#pragma once
 // =====================================================
-// KeyAuth.hpp — ELITE C++ Client SDK (Single Header)
-// Drop-in authentication for cheat loaders & applications
+// KeyAuth.hpp — ELITE C++ Client SDK (Single Header) — ELITE SHIELD v2.5
+// Zero-Plaintext-Secret HMAC-SHA256 Challenge-Response (Zero OpenSSL dependency)
+// Anti-Debug (NtSetInformationThread, HWBP DR0-DR3, Timing Trap) + Kernel Driver & Window Scan
+// Strict Anti-MITM TLS (libcurl VERIFYPEER/VERIFYHOST + Proxy Bypass) + Optional PE Header Erase
 // Server URL: https://auth.excheatsofficial.xyz/
 // =====================================================
 
@@ -1365,10 +1788,16 @@ public class api {
 #include <iostream>
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
+#include <cstring>
 #include <fstream>
+#include <sstream>
+#include <iomanip>
+#include <random>
 #include <thread>
 #include <chrono>
-#include <time.h>
+#include <ctime>
+#include <cmath>
 #include <curl/curl.h>
 
 #ifdef _WIN32
@@ -1378,6 +1807,7 @@ public class api {
 #include <tlhelp32.h>
 #include <shellapi.h>
 #pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "advapi32.lib")
 #else
 #include <sys/socket.h>
 #include <arpa/inet.h>
@@ -1385,6 +1815,148 @@ public class api {
 #endif
 
 namespace KeyAuth {
+
+namespace detail {
+    // Pure single-header FIPS 180-4 SHA-256 + RFC 2104 HMAC-SHA256 (zero OpenSSL required)
+    class Sha256 {
+        uint32_t state[8];
+        uint64_t bitlen;
+        uint8_t data[64];
+        size_t datalen;
+
+        static inline uint32_t rotr(uint32_t x, uint32_t n) { return (x >> n) | (x << (32 - n)); }
+
+        void transform() {
+            static const uint32_t k[64] = {
+                0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+                0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+                0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+                0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+                0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+                0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+                0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+                0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+            };
+            uint32_t m[64];
+            for (int i = 0; i < 16; ++i) {
+                m[i] = ((uint32_t)data[i * 4] << 24) | ((uint32_t)data[i * 4 + 1] << 16) |
+                       ((uint32_t)data[i * 4 + 2] << 8) | ((uint32_t)data[i * 4 + 3]);
+            }
+            for (int i = 16; i < 64; ++i) {
+                uint32_t s0 = rotr(m[i - 15], 7) ^ rotr(m[i - 15], 18) ^ (m[i - 15] >> 3);
+                uint32_t s1 = rotr(m[i - 2], 17) ^ rotr(m[i - 2], 19) ^ (m[i - 2] >> 10);
+                m[i] = m[i - 16] + s0 + m[i - 7] + s1;
+            }
+            uint32_t a = state[0], b = state[1], c = state[2], d = state[3];
+            uint32_t e = state[4], f = state[5], g = state[6], h = state[7];
+            for (int i = 0; i < 64; ++i) {
+                uint32_t S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+                uint32_t ch = (e & f) ^ ((~e) & g);
+                uint32_t t1 = h + S1 + ch + k[i] + m[i];
+                uint32_t S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+                uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+                uint32_t t2 = S0 + maj;
+                h = g; g = f; f = e; e = d + t1;
+                d = c; c = b; b = a; a = t1 + t2;
+            }
+            state[0] += a; state[1] += b; state[2] += c; state[3] += d;
+            state[4] += e; state[5] += f; state[6] += g; state[7] += h;
+        }
+
+    public:
+        Sha256() { reset(); }
+        void reset() {
+            datalen = 0; bitlen = 0;
+            state[0] = 0x6a09e667; state[1] = 0xbb67ae85; state[2] = 0x3c6ef372; state[3] = 0xa54ff53a;
+            state[4] = 0x510e527f; state[5] = 0x9b05688c; state[6] = 0x1f83d9ab; state[7] = 0x5be0cd19;
+        }
+        void update(const uint8_t* in, size_t len) {
+            for (size_t i = 0; i < len; ++i) {
+                data[datalen++] = in[i];
+                if (datalen == 64) { transform(); bitlen += 512; datalen = 0; }
+            }
+        }
+        void final(uint8_t out[32]) {
+            size_t i = datalen;
+            if (datalen < 56) {
+                data[i++] = 0x80;
+                while (i < 56) data[i++] = 0x00;
+            } else {
+                data[i++] = 0x80;
+                while (i < 64) data[i++] = 0x00;
+                transform();
+                std::memset(data, 0, 56);
+            }
+            bitlen += datalen * 8;
+            for (int j = 7; j >= 0; --j) {
+                data[56 + (7 - j)] = (uint8_t)((bitlen >> (j * 8)) & 0xff);
+            }
+            transform();
+            for (int j = 0; j < 8; ++j) {
+                out[j * 4]     = (uint8_t)((state[j] >> 24) & 0xff);
+                out[j * 4 + 1] = (uint8_t)((state[j] >> 16) & 0xff);
+                out[j * 4 + 2] = (uint8_t)((state[j] >> 8) & 0xff);
+                out[j * 4 + 3] = (uint8_t)(state[j] & 0xff);
+            }
+        }
+    };
+
+    inline std::string toHex(const uint8_t* buf, size_t len) {
+        static const char* hex = "0123456789abcdef";
+        std::string out;
+        out.reserve(len * 2);
+        for (size_t i = 0; i < len; ++i) {
+            out.push_back(hex[(buf[i] >> 4) & 0xF]);
+            out.push_back(hex[buf[i] & 0xF]);
+        }
+        return out;
+    }
+
+    inline std::string sha256Hex(const std::string& msg) {
+        Sha256 s;
+        s.update(reinterpret_cast<const uint8_t*>(msg.data()), msg.size());
+        uint8_t digest[32];
+        s.final(digest);
+        return toHex(digest, 32);
+    }
+
+    inline std::string hmacSha256Hex(const std::string& key, const std::string& msg) {
+        uint8_t kpad[64];
+        std::memset(kpad, 0, 64);
+        if (key.size() > 64) {
+            Sha256 ks;
+            ks.update(reinterpret_cast<const uint8_t*>(key.data()), key.size());
+            ks.final(kpad);
+        } else {
+            std::memcpy(kpad, key.data(), key.size());
+        }
+        uint8_t ipad[64], opad[64];
+        for (int i = 0; i < 64; ++i) {
+            ipad[i] = kpad[i] ^ 0x36;
+            opad[i] = kpad[i] ^ 0x5c;
+        }
+        uint8_t inner[32], outer[32];
+        Sha256 s1;
+        s1.update(ipad, 64);
+        s1.update(reinterpret_cast<const uint8_t*>(msg.data()), msg.size());
+        s1.final(inner);
+
+        Sha256 s2;
+        s2.update(opad, 64);
+        s2.update(inner, 32);
+        s2.final(outer);
+        return toHex(outer, 32);
+    }
+
+    inline bool constantTimeEquals(const std::string& a, const std::string& b) {
+        if (a.size() != b.size()) return false;
+        unsigned char diff = 0;
+        for (size_t i = 0; i < a.size(); ++i) {
+            diff |= static_cast<unsigned char>(a[i]) ^ static_cast<unsigned char>(b[i]);
+        }
+        return diff == 0;
+    }
+} // namespace detail
 
 struct SubscriptionData {
     std::string subscription;
@@ -1416,6 +1988,7 @@ struct AppDataClass {
 class api {
 private:
     std::string baseUrl;
+    std::string secret;
     std::string sessionid;
     bool initialized = false;
     bool antiCrackEnabled = true;
@@ -1432,9 +2005,22 @@ private:
         "scylla", "scylla_x64", "scylla_x86", "lordpe", "pe-bear", "pestudio",
         "detectiteasy", "hxd", "reclass", "extremeinjector", "xenos",
         "httpdebugger", "httpdebuggerui", "httpdebuggerpro", "httpdebuggersvc",
-        "fiddler", "charles", "wireshark", "tshark", "burpsuite", "mitmproxy",
-        "proxifier", "rawcap", "networkminer", "keyauthemu",
-        "titanhide", "hyperhide", "scyllahide", "sbiectrl", "sandboxierpcss"
+        "fiddler", "fiddlereverywhere", "charles", "wireshark", "tshark", "burpsuite",
+        "mitmproxy", "mitmdump", "proxifier", "proxyman", "reqable", "rawcap",
+        "networkminer", "keyauthemu", "keyauthcrack", "authbypass",
+        "titanhide", "hyperhide", "scyllahide", "sharpod", "sbiectrl", "sandboxierpcss",
+        "frida", "frida-server", "ghinjector", "ksdumper", "megadumper"
+    };
+    std::vector<std::string> crackerWindowKeywords = {
+        "ida -", "ida pro", "x64dbg", "x32dbg", "ollydbg", "cheat engine",
+        "http debugger", "fiddler", "wireshark", "process hacker",
+        "system informer", "dnspy", "ghidra", "burp suite", "scylla",
+        "charles proxy", "mitmproxy", "reqable", "proxyman"
+    };
+    std::vector<std::string> kernelDriverDevices = {
+        "\\\\.\\TitanHide", "\\\\.\\ScyllaHide", "\\\\.\\HyperHide", "\\\\.\\SharpOD",
+        "\\\\.\\KProcessHacker2", "\\\\.\\KProcessHacker3", "\\\\.\\DBKProcList64",
+        "\\\\.\\CEDRIVER73", "\\\\.\\HttpDebuggerDrv", "\\\\.\\PROCMON24"
     };
 
     static std::string toLower(std::string s) {
@@ -1442,22 +2028,60 @@ private:
         return s;
     }
 
+    static std::string generateNonce() {
+        std::random_device rd;
+        uint64_t a = ((uint64_t)rd() << 32) ^ (uint64_t)rd() ^ (uint64_t)std::chrono::high_resolution_clock::now().time_since_epoch().count();
+        uint64_t b = ((uint64_t)rd() << 32) ^ (uint64_t)rd();
+        std::ostringstream oss;
+        oss << std::hex << std::setfill('0') << std::setw(16) << a << std::setw(16) << b;
+        return oss.str();
+    }
+
     std::string getHwid() {
+        std::string raw;
 #ifdef _WIN32
         DWORD serial = 0;
         if (GetVolumeInformationA("C:\\", NULL, 0, &serial, NULL, NULL, NULL, 0)) {
             char buf[32];
             snprintf(buf, sizeof(buf), "WIN-%08lX", serial);
-            return std::string(buf);
+            raw += buf;
+        }
+        HKEY hKey = NULL;
+        if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Cryptography", 0, KEY_READ | KEY_WOW64_64KEY, &hKey) == ERROR_SUCCESS) {
+            char guid[128] = {0};
+            DWORD sz = sizeof(guid);
+            if (RegQueryValueExA(hKey, "MachineGuid", NULL, NULL, reinterpret_cast<LPBYTE>(guid), &sz) == ERROR_SUCCESS) {
+                if (!raw.empty()) raw += "|";
+                raw += guid;
+            }
+            RegCloseKey(hKey);
         }
 #endif
-        return "cpp_hwid";
+        if (raw.empty()) raw = "cpp_hwid";
+        std::string h = detail::sha256Hex(raw).substr(0, 32);
+        std::transform(h.begin(), h.end(), h.begin(), [](unsigned char c) { return (char)std::toupper(c); });
+        return h;
     }
 
-    void parseSignatureArray(const std::string& raw) {
-        size_t pos = raw.find("\"signatures\":[");
+    static void hideThreadFromDebugger() {
+#ifdef _WIN32
+        typedef long (NTAPI *pNtSetInformationThread)(HANDLE, ULONG, PVOID, ULONG);
+        HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+        if (ntdll) {
+            auto fn = reinterpret_cast<pNtSetInformationThread>(GetProcAddress(ntdll, "NtSetInformationThread"));
+            if (fn) {
+                // ThreadHideFromDebugger = 0x11
+                fn(GetCurrentThread(), 0x11, NULL, 0);
+            }
+        }
+#endif
+    }
+
+    void parseJsonStringArray(const std::string& raw, const std::string& fieldName, std::vector<std::string>& dest, bool lowerCase = true) {
+        std::string needle = "\"" + fieldName + "\":[";
+        size_t pos = raw.find(needle);
         if (pos == std::string::npos) return;
-        size_t start = pos + 14;
+        size_t start = pos + needle.size();
         size_t end = raw.find("]", start);
         if (end == std::string::npos) return;
         std::string arr = raw.substr(start, end - start);
@@ -1465,9 +2089,10 @@ private:
         while ((q1 = arr.find("\"", q1)) != std::string::npos) {
             size_t q2 = arr.find("\"", q1 + 1);
             if (q2 == std::string::npos) break;
-            std::string sig = toLower(arr.substr(q1 + 1, q2 - q1 - 1));
-            if (!sig.empty() && std::find(crackerSignatures.begin(), crackerSignatures.end(), sig) == crackerSignatures.end()) {
-                crackerSignatures.push_back(sig);
+            std::string val = arr.substr(q1 + 1, q2 - q1 - 1);
+            if (lowerCase) val = toLower(val);
+            if (!val.empty() && std::find(dest.begin(), dest.end(), val) == dest.end()) {
+                dest.push_back(val);
             }
             q1 = q2 + 1;
         }
@@ -1476,7 +2101,7 @@ private:
     void reportCrackAndExit(const std::string& detectedTool, const std::string& detectionType, const std::string& username = "", const std::string& key = "") {
         std::string u = !username.empty() ? username : (!lastUsername.empty() ? lastUsername : user_data.username);
         std::string k = !key.empty() ? key : lastKey;
-        req({
+        reqRaw({
             {"type", "anticrack"},
             {"name", name},
             {"ownerid", ownerid},
@@ -1487,7 +2112,7 @@ private:
             {"detected_tool", detectedTool},
             {"detection_type", detectionType}
         });
-        std::cerr << "[ELITE AUTH] Security violation: cracking/debugging tool detected (" << detectedTool << "). HWID and license key blacklisted." << std::endl;
+        std::cerr << "[ELITE SHIELD] Security violation: cracking/debugging/tampering detected (" << detectedTool << "). HWID and license key permanently blacklisted." << std::endl;
 #ifdef _WIN32
         ExitProcess(1);
 #else
@@ -1495,16 +2120,78 @@ private:
 #endif
     }
 
+#ifdef _WIN32
+    struct EnumWinCtx {
+        const std::vector<std::string>* keywords;
+        std::string matched;
+    };
+
+    static BOOL CALLBACK enumWinProc(HWND hwnd, LPARAM lp) {
+        if (!IsWindowVisible(hwnd)) return TRUE;
+        char buf[256] = {0};
+        int len = GetWindowTextA(hwnd, buf, sizeof(buf) - 1);
+        if (len <= 0) return TRUE;
+        std::string title(buf, len);
+        std::string low = toLower(title);
+        auto* ctx = reinterpret_cast<EnumWinCtx*>(lp);
+        for (const auto& kw : *(ctx->keywords)) {
+            if (!kw.empty() && low.find(toLower(kw)) != std::string::npos) {
+                ctx->matched = title;
+                return FALSE;
+            }
+        }
+        return TRUE;
+    }
+#endif
+
     void scanAntiCrack(const std::string& username = "", const std::string& key = "") {
         if (!antiCrackEnabled) return;
 #ifdef _WIN32
+        // 1. Native + Remote Debugger Checks
         BOOL remoteDbg = FALSE;
         CheckRemoteDebuggerPresent(GetCurrentProcess(), &remoteDbg);
         if (IsDebuggerPresent() || remoteDbg) {
             reportCrackAndExit("IsDebuggerPresent", "debugger", username, key);
         }
 
-        // Check Windows hosts file tampering
+        // 2. Hardware Breakpoint Check (Debug Registers DR0-DR3)
+        CONTEXT ctx;
+        std::memset(&ctx, 0, sizeof(ctx));
+        ctx.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+        if (GetThreadContext(GetCurrentThread(), &ctx)) {
+            if (ctx.Dr0 != 0 || ctx.Dr1 != 0 || ctx.Dr2 != 0 || ctx.Dr3 != 0) {
+                reportCrackAndExit("HardwareBreakpoint_DRx", "debugger", username, key);
+            }
+        }
+
+        // 3. Anti-Single-Step Timing Trap
+        ULONGLONG t0 = GetTickCount64();
+        volatile uint32_t acc = 0;
+        for (uint32_t i = 0; i < 100000; ++i) acc ^= (i * 2654435761u);
+        ULONGLONG dt = GetTickCount64() - t0;
+        if (dt > 800 && acc != 0xFFFFFFFFu) {
+            reportCrackAndExit("TimingAnomaly_SingleStep", "debugger", username, key);
+        }
+
+        // 4. Kernel Anti-Debug / Cheat / HTTP Debugger Driver Device Scan
+        for (const auto& drv : kernelDriverDevices) {
+            HANDLE hDrv = CreateFileA(drv.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+            if (hDrv != INVALID_HANDLE_VALUE) {
+                CloseHandle(hDrv);
+                reportCrackAndExit("kernel_driver:" + drv, "driver", username, key);
+            }
+        }
+
+        // 5. Visible Debugger / Cracker Window Title Scan
+        {
+            EnumWinCtx wctx{ &crackerWindowKeywords, "" };
+            EnumWindows(enumWinProc, reinterpret_cast<LPARAM>(&wctx));
+            if (!wctx.matched.empty()) {
+                reportCrackAndExit(wctx.matched, "window", username, key);
+            }
+        }
+
+        // 6. Windows Hosts File Tampering Check
         {
             std::string hostTarget = baseUrl;
             size_t schemePos = hostTarget.find("://");
@@ -1513,7 +2200,7 @@ private:
             if (slashPos != std::string::npos) hostTarget = hostTarget.substr(0, slashPos);
             hostTarget = toLower(hostTarget);
 
-            std::ifstream hf("C:\\\\Windows\\\\System32\\\\drivers\\\\etc\\\\hosts");
+            std::ifstream hf("C:\\Windows\\System32\\drivers\\etc\\hosts");
             if (hf.is_open() && !hostTarget.empty()) {
                 std::string line;
                 while (std::getline(hf, line)) {
@@ -1526,7 +2213,7 @@ private:
             }
         }
 
-        // Scan running processes
+        // 7. Running Process Scan against Built-In + Server-Synced Signatures
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if (snap != INVALID_HANDLE_VALUE) {
             PROCESSENTRY32 pe;
@@ -1559,8 +2246,9 @@ private:
         if (watchdogStarted || !antiCrackEnabled) return;
         watchdogStarted = true;
         std::thread([this]() {
+            hideThreadFromDebugger();
             while (true) {
-                std::this_thread::sleep_for(std::chrono::seconds(4));
+                std::this_thread::sleep_for(std::chrono::seconds(3));
                 this->scanAntiCrack();
             }
         }).detach();
@@ -1571,48 +2259,124 @@ private:
         return s * n;
     }
 
-    std::string req(const std::map<std::string, std::string>& params) {
+    std::string reqRaw(const std::map<std::string, std::string>& params) {
         CURL* c = curl_easy_init();
         if (!c) return "{}";
         std::string resp, body;
-        for (auto& [k, v] : params) {
+        for (const auto& kv : params) {
             if (!body.empty()) body += "&";
-            char* escaped_k = curl_easy_escape(c, k.c_str(), (int)k.length());
-            char* escaped_v = curl_easy_escape(c, v.c_str(), (int)v.length());
+            char* escaped_k = curl_easy_escape(c, kv.first.c_str(), (int)kv.first.length());
+            char* escaped_v = curl_easy_escape(c, kv.second.c_str(), (int)kv.second.length());
             body += std::string(escaped_k) + "=" + std::string(escaped_v);
             curl_free(escaped_k);
             curl_free(escaped_v);
         }
-        curl_easy_setopt(c, CURLOPT_URL, (baseUrl + "/").c_str());
+        std::string url = baseUrl + "/";
+        curl_easy_setopt(c, CURLOPT_URL, url.c_str());
         curl_easy_setopt(c, CURLOPT_POSTFIELDS, body.c_str());
         curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, write_cb);
         curl_easy_setopt(c, CURLOPT_WRITEDATA, &resp);
+        curl_easy_setopt(c, CURLOPT_TIMEOUT, 10L);
+        // Strict Anti-MITM TLS & System Proxy Bypass
+        curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
+        curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
+        curl_easy_setopt(c, CURLOPT_PROXY, "");
+        curl_easy_setopt(c, CURLOPT_NOPROXY, "*");
         curl_easy_perform(c);
         curl_easy_cleanup(c);
         return resp;
     }
 
-    void checkInit() {
-        if (!initialized) {
-            throw std::runtime_error("Call init() first before authenticating");
-        }
-    }
-
     std::string jsonVal(const std::string& json, const std::string& key) {
         size_t idx = json.find("\"" + key + "\"");
         if (idx == std::string::npos) return "";
-        size_t start = json.find(":", idx) + 1;
+        size_t colon = json.find(":", idx);
+        if (colon == std::string::npos) return "";
+        size_t start = colon + 1;
         while (start < json.length() && (json[start] == ' ' || json[start] == '\t')) start++;
+        if (start >= json.length()) return "";
         size_t end;
         if (json[start] == '"') {
             start++;
             end = json.find("\"", start);
         } else {
             end = json.find(",", start);
-            if (end == std::string::npos) end = json.find("}", start);
+            size_t brace = json.find("}", start);
+            if (end == std::string::npos || (brace != std::string::npos && brace < end)) end = brace;
         }
         if (end == std::string::npos) return "";
         return json.substr(start, end - start);
+    }
+
+    void verifyResponseSignature(const std::string& raw, const std::string& sentNonce, const std::string& expectedMode) {
+        if (raw == "Syndex_Invalid" || raw == "KeyAuth_Invalid" || raw.empty()) return;
+        std::string respNonce = jsonVal(raw, "nonce");
+        std::string serverTs = jsonVal(raw, "server_ts");
+        std::string sig = jsonVal(raw, "sig");
+        std::string sigMode = jsonVal(raw, "sig_mode");
+
+        if (sig.empty() || serverTs.empty() || respNonce != sentNonce) {
+            reportCrackAndExit("response_tamper:missing_or_mismatched_sig", "mitm");
+        }
+        try {
+            long long srvTs = std::stoll(serverTs);
+            long long nowTs = static_cast<long long>(std::time(nullptr));
+            if (std::llabs(nowTs - srvTs) > 300) {
+                reportCrackAndExit("response_tamper:expired_server_ts", "mitm");
+            }
+        } catch (...) {
+            reportCrackAndExit("response_tamper:bad_server_ts", "mitm");
+        }
+
+        std::string sigKey;
+        if (expectedMode == "v2") {
+            if (sigMode != "v2") {
+                reportCrackAndExit("response_tamper:sig_downgrade", "mitm");
+            }
+            sigKey = secret + ":" + sentNonce;
+        } else {
+            sigKey = "EA2:" + ownerid + ":" + name + ":" + sentNonce;
+        }
+
+        std::string resSuccess = jsonVal(raw, "success");
+        std::string okBit = (resSuccess == "true") ? "1" : "0";
+        std::string respSess = jsonVal(raw, "sessionid");
+        std::string respOid = jsonVal(raw, "ownerid");
+        std::string respUser = "";
+        size_t infoPos = raw.find("\"info\":");
+        if (infoPos != std::string::npos) {
+            respUser = jsonVal(raw.substr(infoPos), "username");
+        }
+        std::string sigMsg = okBit + "|" + respSess + "|" + respOid + "|" + sentNonce + "|" + serverTs + "|" + respUser;
+        std::string expectedSig = detail::hmacSha256Hex(sigKey, sigMsg);
+        if (!detail::constantTimeEquals(sig, expectedSig)) {
+            reportCrackAndExit("response_tamper:invalid_hmac_sig", "mitm");
+        }
+    }
+
+    std::string reqAuth(std::map<std::string, std::string> params) {
+        std::string sentNonce = generateNonce();
+        std::string tsStr = std::to_string(static_cast<long long>(std::time(nullptr)));
+        std::string expectedMode = "v1";
+        params["nonce"] = sentNonce;
+        params["ts"] = tsStr;
+        if (!secret.empty()) {
+            expectedMode = "v2";
+            params["sig_mode"] = "v2";
+            // Zero-Plaintext-Secret Proof: secret NEVER crosses the wire in plaintext
+            params["client_proof"] = detail::hmacSha256Hex(secret, sentNonce + "|" + tsStr + "|" + ownerid + "|" + name);
+        } else {
+            params["sig_mode"] = "v1";
+        }
+        std::string raw = reqRaw(params);
+        verifyResponseSignature(raw, sentNonce, expectedMode);
+        return raw;
+    }
+
+    void checkInit() {
+        if (!initialized) {
+            throw std::runtime_error("Call init() first before authenticating");
+        }
     }
 
     void parseSubscriptions(const std::string& raw) {
@@ -1647,7 +2411,13 @@ public:
     ResponseClass response;
     AppDataClass app_data;
 
-    api(const std::string& name, const std::string& ownerid, const std::string& version, const std::string& baseUrl = "https://auth.excheatsofficial.xyz") {
+    api(
+        const std::string& name,
+        const std::string& ownerid,
+        const std::string& version,
+        const std::string& baseUrl = "https://auth.excheatsofficial.xyz",
+        const std::string& appSecret = "YOUR_APP_SECRET_HERE"
+    ) {
         if (ownerid.length() != 10) {
             throw std::invalid_argument("Invalid OwnerID - must be 10 characters");
         }
@@ -1658,9 +2428,23 @@ public:
         if (!this->baseUrl.empty() && this->baseUrl.back() == '/') {
             this->baseUrl.pop_back();
         }
+        this->secret = (appSecret == (std::string("YOUR_APP_") + "SECRET_HERE")) ? "" : appSecret;
+    }
+
+    // Optional Anti-Dump Helper: wipe in-memory PE header so Scylla/KsDumper cannot reconstruct binary
+    static void erasePEHeader() {
+#ifdef _WIN32
+        DWORD oldProtect = 0;
+        char* baseAddr = reinterpret_cast<char*>(GetModuleHandleA(NULL));
+        if (baseAddr && VirtualProtect(baseAddr, 4096, PAGE_READWRITE, &oldProtect)) {
+            SecureZeroMemory(baseAddr, 4096);
+            VirtualProtect(baseAddr, 4096, oldProtect, &oldProtect);
+        }
+#endif
     }
 
     void init() {
+        hideThreadFromDebugger();
         scanAntiCrack();
         std::map<std::string, std::string> data = {
             {"type", "init"},
@@ -1669,8 +2453,8 @@ public:
             {"ownerid", ownerid},
             {"hwid", getHwid()}
         };
-        std::string raw = req(data);
-        if (raw == "Syndex_Invalid") {
+        std::string raw = reqAuth(data);
+        if (raw == "Syndex_Invalid" || raw == "KeyAuth_Invalid") {
             response.success = false;
             response.message = "Application not found";
             throw std::runtime_error("Application not found");
@@ -1690,7 +2474,9 @@ public:
                 app_data.version = jsonVal(raw, "version");
                 std::string acEnabled = jsonVal(raw, "enabled");
                 if (acEnabled == "false") antiCrackEnabled = false;
-                parseSignatureArray(raw);
+                parseJsonStringArray(raw, "signatures", crackerSignatures, true);
+                parseJsonStringArray(raw, "windowKeywords", crackerWindowKeywords, true);
+                parseJsonStringArray(raw, "kernelDrivers", kernelDriverDevices, false);
                 scanAntiCrack();
                 startAntiCrackWatchdog();
             }
@@ -1712,7 +2498,7 @@ public:
             {"name", name},
             {"ownerid", ownerid}
         };
-        std::string raw = req(data);
+        std::string raw = reqAuth(data);
         std::string resOwner = jsonVal(raw, "ownerid");
         std::string resSuccess = jsonVal(raw, "success");
 
@@ -1744,7 +2530,7 @@ public:
             {"name", name},
             {"ownerid", ownerid}
         };
-        std::string raw = req(data);
+        std::string raw = reqAuth(data);
         std::string resOwner = jsonVal(raw, "ownerid");
         std::string resSuccess = jsonVal(raw, "success");
 
@@ -1780,7 +2566,7 @@ public:
             {"name", name},
             {"ownerid", ownerid}
         };
-        std::string raw = req(data);
+        std::string raw = reqAuth(data);
         std::string resOwner = jsonVal(raw, "ownerid");
         std::string resSuccess = jsonVal(raw, "success");
 
@@ -1802,7 +2588,7 @@ public:
 
     void logout() {
         checkInit();
-        req({
+        reqRaw({
             {"type", "logout"},
             {"sessionid", sessionid},
             {"name", name},
@@ -1889,12 +2675,12 @@ public:
                         {"type", "login"},
                         {"username", user},
                         {"token", token},
-                        {"hwid", "cpp_hwid"},
+                        {"hwid", getHwid()},
                         {"sessionid", sessionid},
                         {"name", name},
                         {"ownerid", ownerid}
                     };
-                    std::string raw = req(data);
+                    std::string raw = reqAuth(data);
                     std::string resOwner = jsonVal(raw, "ownerid");
                     std::string resSuccess = jsonVal(raw, "success");
 
@@ -1939,7 +2725,7 @@ public:
             {"name", name},
             {"ownerid", ownerid}
         };
-        std::string raw = req(data);
+        std::string raw = reqAuth(data);
         std::string resOwner = jsonVal(raw, "ownerid");
         std::string resSuccess = jsonVal(raw, "success");
         if (resOwner == ownerid || resSuccess == "false") {
@@ -2559,21 +3345,47 @@ LANGUAGE_META = {
 }
 
 
-def generate_sdk(language: str, api_key: str, app_id: str, app_name: str, owner_id_str: str, base_url: str | None = None) -> bytes:
+def _render_sdk_content(
+    content: str,
+    api_key: str,
+    app_id: str,
+    app_name: str,
+    owner_id_str: str,
+    base_url: str | None = None,
+    app_secret: str = "",
+) -> str:
+    content = content.replace("YOUR_API_KEY_HERE", api_key).replace("YOUR_API_KEY", api_key)
+    content = content.replace("YOUR_APP_ID_HERE", app_id).replace("YOUR_APP_ID", app_id)
+    content = content.replace("YOUR_APP_NAME_HERE", app_name)
+    content = content.replace("YOUR_OWNER_ID_HERE", owner_id_str)
+    content = content.replace("YOUR_APP_SECRET_HERE", app_secret or "")
+    content = _apply_base_url(content, base_url)
+    return content
+
+
+def generate_sdk(
+    language: str,
+    api_key: str,
+    app_id: str,
+    app_name: str,
+    owner_id_str: str,
+    base_url: str | None = None,
+    app_secret: str = "",
+) -> bytes:
     """Generate SDK package containing ONLY the single SDK source file (no config.json, no extra files)."""
     if language == "all":
-        return generate_all_sdks(api_key, app_id, app_name, owner_id_str, base_url=base_url)
+        return generate_all_sdks(
+            api_key, app_id, app_name, owner_id_str, base_url=base_url, app_secret=app_secret
+        )
     if language not in SDK_TEMPLATES:
         raise ValueError(f"Unsupported language: {language}")
 
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         for filename, content in SDK_TEMPLATES[language].items():
-            content = content.replace("YOUR_API_KEY_HERE", api_key).replace("YOUR_API_KEY", api_key)
-            content = content.replace("YOUR_APP_ID_HERE", app_id).replace("YOUR_APP_ID", app_id)
-            content = content.replace("YOUR_APP_NAME_HERE", app_name)
-            content = content.replace("YOUR_OWNER_ID_HERE", owner_id_str)
-            content = _apply_base_url(content, base_url)
+            content = _render_sdk_content(
+                content, api_key, app_id, app_name, owner_id_str, base_url=base_url, app_secret=app_secret
+            )
             # Write strictly the single file directly at the root of the zip!
             zf.writestr(filename, content)
 
@@ -2581,24 +3393,38 @@ def generate_sdk(language: str, api_key: str, app_id: str, app_name: str, owner_
     return zip_buffer.getvalue()
 
 
-def generate_all_sdks(api_key: str, app_id: str, app_name: str, owner_id_str: str, base_url: str | None = None) -> bytes:
+def generate_all_sdks(
+    api_key: str,
+    app_id: str,
+    app_name: str,
+    owner_id_str: str,
+    base_url: str | None = None,
+    app_secret: str = "",
+) -> bytes:
     """Generate Unified ZIP containing ONLY the single SDK files (no config, no readme)."""
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         for lang, files in SDK_TEMPLATES.items():
             for filename, content in files.items():
-                content = content.replace("YOUR_API_KEY_HERE", api_key).replace("YOUR_API_KEY", api_key)
-                content = content.replace("YOUR_APP_ID_HERE", app_id).replace("YOUR_APP_ID", app_id)
-                content = content.replace("YOUR_APP_NAME_HERE", app_name)
-                content = content.replace("YOUR_OWNER_ID_HERE", owner_id_str)
-                content = _apply_base_url(content, base_url)
+                content = _render_sdk_content(
+                    content, api_key, app_id, app_name, owner_id_str, base_url=base_url, app_secret=app_secret
+                )
                 zf.writestr(filename, content)
 
     zip_buffer.seek(0)
     return zip_buffer.getvalue()
 
 
-def get_sdk_file(language: str, filename: str, api_key: str, app_id: str, app_name: str, owner_id_str: str, base_url: str | None = None) -> str:
+def get_sdk_file(
+    language: str,
+    filename: str,
+    api_key: str,
+    app_id: str,
+    app_name: str,
+    owner_id_str: str,
+    base_url: str | None = None,
+    app_secret: str = "",
+) -> str:
     """Get single processed SDK source file."""
     lang_files = SDK_TEMPLATES.get(language, {})
     content = None
@@ -2609,19 +3435,16 @@ def get_sdk_file(language: str, filename: str, api_key: str, app_id: str, app_na
             if k.lower() == filename.lower():
                 content = v
                 break
-    
+
     if content is None:
         if lang_files:
             content = next(iter(lang_files.values()))
         else:
             raise ValueError(f"File {filename} not found for {language}")
 
-    content = content.replace("YOUR_API_KEY_HERE", api_key).replace("YOUR_API_KEY", api_key)
-    content = content.replace("YOUR_APP_ID_HERE", app_id).replace("YOUR_APP_ID", app_id)
-    content = content.replace("YOUR_APP_NAME_HERE", app_name)
-    content = content.replace("YOUR_OWNER_ID_HERE", owner_id_str)
-    content = _apply_base_url(content, base_url)
-    return content
+    return _render_sdk_content(
+        content, api_key, app_id, app_name, owner_id_str, base_url=base_url, app_secret=app_secret
+    )
 
 
 def list_languages() -> list[dict]:

@@ -14,30 +14,35 @@ from services import webhook_service
 DEFAULT_SIGNATURE_CATEGORIES: dict[str, list[str]] = {
     "Debuggers & Disassemblers": [
         "ida", "ida64", "idaq", "idaq64", "idaw", "idaw64", "idag", "idag64",
-        "x64dbg", "x32dbg", "x96dbg", "ollydbg", "windbg", "dbgview",
-        "ghidra", "ghidrarun", "binaryninja", "radare2", "r2", "cutter",
-        "immunitydebugger", "dnspy", "dnspy-x86", "ilspy", "dotpeek",
-        "de4dot", "megadumper", "extremedumper", "extreme_dumper",
-        "scylla", "scylla_x64", "scylla_x86", "lordpe", "pe-bear",
-        "detectiteasy", "die", "pestudio", "cff explorer", "ghidra",
+        "x64dbg", "x32dbg", "x96dbg", "ollydbg", "windbg", "dbgview", "dbgview64",
+        "ghidra", "ghidrarun", "binaryninja", "radare2", "r2", "cutter", "edb",
+        "immunitydebugger", "dnspy", "dnspy-x86", "dnspyex", "ilspy", "dotpeek",
+        "justdecompile", "de4dot", "netreactor", "confuserex", "megadumper",
+        "extremedumper", "extreme_dumper", "scylla", "scylla_x64", "scylla_x86",
+        "lordpe", "pe-bear", "detectiteasy", "die", "pestudio", "cff explorer",
+        "cffexplorer", "hiew", "peid", "exeinfope", "resourcehacker", "apimonitor",
+        "apimonitor-x64", "apimonitor-x86", "vehdebug",
     ],
     "Memory Editors & Process Dumpers": [
         "cheatengine", "cheatengine-x86_64", "cheatengine-i386",
-        "cheatengine-x86_64-sse4-avx2", "processhacker", "systeminformer",
-        "procexp", "procexp64", "procmon", "procmon64", "artmoney",
-        "reclass", "reclass.net", "ksdumper", "hxd", "010editor",
-        "memoryview", "crysearch", "scanmem",
+        "cheatengine-x86_64-sse4-avx2", "ceserver", "processhacker",
+        "processhacker2", "systeminformer", "procexp", "procexp64", "procmon",
+        "procmon64", "artmoney", "reclass", "reclass.net", "ksdumper", "hxd",
+        "010editor", "memoryview", "crysearch", "scanmem", "extremeinjector",
+        "xenos", "xenos64", "kdmapper", "drvmap",
     ],
     "HTTP / SSL Sniffers & KeyAuth Emulators": [
         "httpdebugger", "httpdebuggerui", "httpdebuggerpro", "httpdebuggersvc",
-        "fiddler", "fiddlereverywhere", "charles", "wireshark", "tshark",
-        "mitmproxy", "mitmdump", "mitmweb", "burpsuite", "proxifier",
-        "httpanalyzer", "smartsniff", "reqable", "httptoolkit",
-        "networkminer", "tcpview", "smsniff",
+        "fiddler", "fiddlerclassic", "fiddlereverywhere", "charles", "wireshark",
+        "tshark", "dumpcap", "mitmproxy", "mitmdump", "mitmweb", "burpsuite",
+        "proxifier", "proxyman", "httpcanary", "httpanalyzer", "smartsniff",
+        "reqable", "httptoolkit", "networkminer", "tcpview", "tcpview64",
+        "smsniff", "rawcap", "keyauthemu", "keyauth-emu", "keyauthpatcher",
     ],
     "Anti-Anti-Debug Drivers & Sandboxes": [
-        "titanhide", "scyllahide", "hyperhide", "sharpod",
-        "dbk64", "dbk32", "kprocesshacker", "sandboxie", "sbiectrl",
+        "titanhide", "scyllahide", "hyperhide", "sharpod", "airhv",
+        "dbk64", "dbk32", "cedriver", "kprocesshacker", "sandboxie",
+        "sbiectrl", "sandboxierpcss",
     ],
 }
 
@@ -45,12 +50,26 @@ DEFAULT_CRACKER_SIGNATURES: list[str] = sorted(
     {s.lower().strip() for items in DEFAULT_SIGNATURE_CATEGORIES.values() for s in items if s.strip()}
 )
 
+DEFAULT_KERNEL_DRIVERS: list[str] = [
+    r"\\.\TitanHide",
+    r"\\.\ScyllaHide",
+    r"\\.\HyperHide",
+    r"\\.\SharpOD",
+    r"\\.\KProcessHacker2",
+    r"\\.\KProcessHacker3",
+    r"\\.\DBKProcList64",
+    r"\\.\CEDRIVER73",
+    r"\\.\HttpDebuggerDrv",
+    r"\\.\PROCMON24",
+]
+
 DEFAULT_WINDOW_KEYWORDS: list[str] = [
-    "ida pro", "x64dbg", "x32dbg", "ollydbg", "cheat engine",
+    "ida pro", "ida -", "x64dbg", "x32dbg", "ollydbg", "cheat engine",
     "http debugger", "fiddler", "wireshark", "charles proxy",
-    "process hacker", "system informer", "dnspy", "ilspy",
+    "process hacker", "system informer", "dnspy", "ilspy", "dotpeek",
     "burp suite", "scylla", "ghidra", "binary ninja", "reclass",
-    "http toolkit", "detect it easy", "pe-bear", "hxd",
+    "http toolkit", "detect it easy", "pe-bear", "hxd", "reqable",
+    "proxyman", "mitmproxy", "keyauth emu", "api monitor",
 ]
 
 
@@ -83,6 +102,7 @@ def get_app_anti_crack_config(app_row: dict) -> dict:
         "custom_list": custom_list,
         "signatures": merged,
         "window_keywords": DEFAULT_WINDOW_KEYWORDS,
+        "kernel_drivers": DEFAULT_KERNEL_DRIVERS,
     }
 
 
