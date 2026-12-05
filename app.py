@@ -493,7 +493,7 @@ def create_app():
     @app.route("/favicon.ico", methods=["GET"])
     def favicon_ico():
         from flask import send_from_directory
-        return send_from_directory(os.path.join(app.root_path, "static", "img"), "favicon.png", mimetype="image/png")
+        return send_from_directory(os.path.join(app.root_path, "static", "img"), "favicon-v8.png", mimetype="image/png")
 
     @app.route("/robots.txt", methods=["GET"])
     def robots_txt():
