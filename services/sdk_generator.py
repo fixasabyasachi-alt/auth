@@ -23,10 +23,11 @@ def _apply_base_url(content: str, base_url: str | None) -> str:
 
 SDK_TEMPLATES: dict[str, dict[str, str]] = {
     "python": {
-        "elite.py": r'''"""ELITE Auth SDK for Python — ELITE SHIELD v4.0 (Asymmetric Ed25519 Zero-Secret Public-Key Verification + XOR Secret Masking + HMAC-SHA256 + Host Lock + 20s Live Ban Monitor + 14-Layer Anti-Crack)."""
+        "elite.py": r'''"""ELITE Auth SDK for Python — ELITE SHIELD v5.0 (Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 Dual Signing + Zero-Secret Mode + Host Lock + Verified SHA-256 Auto-Updater + Configurable Zero-False-Positive Anti-Crack)."""
 import requests
 import hashlib
 import hmac
+import json
 import secrets
 import platform
 import subprocess
@@ -267,22 +268,25 @@ class api:
             pass
 
     def _trigger_anti_crack(self, detected_tool: str, detection_type: str = "process", username: str = "", key: str = ""):
-        try:
-            payload = {
-                "type": "anticrack",
-                "name": self.name,
-                "ownerid": self.ownerid,
-                "sessionid": self.sessionid or "",
-                "hwid": self._get_hwid(),
-                "username": username or self._last_username or self.user_data.username,
-                "key": key or self._last_key,
-                "detected_tool": detected_tool,
-                "detection_type": detection_type,
-            }
-            self._http.post(f"{self.base_url}/", data=payload, timeout=5)
-        except Exception:
-            pass
-        print(f"[ELITE SHIELD] Security violation: cracking/debugging/tampering detected ({detected_tool}). HWID and license key permanently blacklisted.")
+        # Never report back over a compromised MITM/pinning/crypto channel (prevents recursion & data leak)
+        action = getattr(self, "_anti_crack_action", "exit_only")
+        if detection_type != "mitm" and action == "auto_blacklist":
+            try:
+                payload = {
+                    "type": "anticrack",
+                    "name": self.name,
+                    "ownerid": self.ownerid,
+                    "sessionid": self.sessionid or "",
+                    "hwid": self._get_hwid(),
+                    "username": username or self._last_username or self.user_data.username,
+                    "key": key or self._last_key,
+                    "detected_tool": detected_tool,
+                    "detection_type": detection_type,
+                }
+                self._http.post(f"{self.base_url}/", data=payload, timeout=5)
+            except Exception:
+                pass
+        print(f"[ELITE SHIELD v5.0] Security violation detected ({detection_type}: {detected_tool}). Terminating.")
         os._exit(1)
 
     def _scan_anti_crack(self, username: str = "", key: str = ""):
@@ -512,20 +516,39 @@ class api:
     def set_allowed_hosts(self, hosts: list):
         self._allowed_hosts = [str(h).strip().lower() for h in (hosts or []) if str(h).strip()]
 
+    def set_anti_crack_action(self, action: str = "exit_only"):
+        """Set policy: 'exit_only' (safe default) or 'auto_blacklist'."""
+        self._anti_crack_action = str(action or "exit_only").strip().lower()
+
+    def get_security_status(self) -> dict:
+        pub = (self._SERVER_ED25519_PUBLIC_KEY or "").strip()
+        return {
+            "protection": "ELITE-SHIELD-V5.0",
+            "ed25519_full_body_active": len(pub) == 64,
+            "zero_secret_mode": not bool(self.secret),
+            "hmac_dual_layer_active": bool(self.secret),
+            "allowed_host_count": len(getattr(self, "_allowed_hosts", []) or []),
+            "anti_crack_enabled": bool(self._anti_crack_enabled),
+            "anti_crack_action": getattr(self, "_anti_crack_action", "exit_only"),
+        }
+
     def _verify_response_sig(self, res: dict, sent_nonce: str, expected_mode: str):
-        """Dual Cryptographic Verification (ELITE SHIELD v4.0):
-        1) Asymmetric RFC 8032 Ed25519 signature (`ed25519_sig`) verified against pinned server public key
-        2) Symmetric HMAC-SHA256 (`sig`) + Nonce + 300s timestamp window + anti-downgrade."""
+        """Full-Body Canonical JSON Dual Cryptographic Verification (ELITE SHIELD v5.0):
+        Authenticates 100% of EVERY field (subscriptions/expiry/timeleft, variables, download_url,
+        file_hash, antiCrack.enabled, message) using BOTH RFC 8032 Ed25519 AND HMAC-SHA256."""
         if not isinstance(res, dict):
             return
         resp_nonce = str(res.get("nonce") or "")
         server_ts = str(res.get("server_ts") or "")
         sig = str(res.get("sig") or "")
         sig_mode = str(res.get("sig_mode") or "")
+        sig_ver = str(res.get("sig_ver") or "")
         ed_sig = str(res.get("ed25519_sig") or "")
 
         if not sig or not server_ts or resp_nonce != sent_nonce:
             self._trigger_anti_crack("response_tamper:missing_or_mismatched_sig", "mitm")
+        if sig_ver != "5":
+            self._trigger_anti_crack("response_tamper:sig_version_downgrade", "mitm")
         try:
             if abs(time.time() - float(server_ts)) > 300:
                 self._trigger_anti_crack("response_tamper:expired_server_ts", "mitm")
@@ -539,23 +562,20 @@ class api:
         else:
             sig_key = f"EA2:{self.ownerid}:{self.name}:{sent_nonce}"
 
-        ok_bit = "1" if res.get("success") else "0"
-        resp_sess = str(res.get("sessionid") or "")
-        resp_oid = str(res.get("ownerid") or "")
-        info = res.get("info")
-        resp_user = str(info.get("username") or "") if isinstance(info, dict) else ""
-        sig_msg = f"{ok_bit}|{resp_sess}|{resp_oid}|{sent_nonce}|{server_ts}|{resp_user}"
+        # Canonicalize the ENTIRE JSON payload (excluding only sig & ed25519_sig)
+        body_to_verify = {k: v for k, v in res.items() if k not in ("sig", "ed25519_sig")}
+        canonical_payload = json.dumps(body_to_verify, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
-        # 1. Verify HMAC-SHA256
-        expected_sig = hmac.new(sig_key.encode("utf-8"), sig_msg.encode("utf-8"), hashlib.sha256).hexdigest()
+        # 1. Verify Full-Body HMAC-SHA256
+        expected_sig = hmac.new(sig_key.encode("utf-8"), canonical_payload.encode("utf-8"), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(sig, expected_sig):
-            self._trigger_anti_crack("response_tamper:invalid_hmac_sig", "mitm")
+            self._trigger_anti_crack("response_tamper:invalid_fullbody_hmac_sig", "mitm")
 
-        # 2. Verify Asymmetric RFC 8032 Ed25519 Signature (unforgeable even if RAM/secret is dumped!)
+        # 2. Verify Full-Body Asymmetric RFC 8032 Ed25519 Signature (unforgeable even if RAM/secret is dumped!)
         pub_key = (self._SERVER_ED25519_PUBLIC_KEY or "").strip()
         if len(pub_key) == 64:
-            if not ed_sig or not _ed25519_verify_hex(ed_sig, sig_msg, pub_key):
-                self._trigger_anti_crack("response_tamper:invalid_ed25519_sig", "mitm")
+            if not ed_sig or not _ed25519_verify_hex(ed_sig, canonical_payload, pub_key):
+                self._trigger_anti_crack("response_tamper:invalid_fullbody_ed25519_sig", "mitm")
 
     def _req(self, data: dict, verify_sig: bool = True):
         # Host Locking Guard (blocks DNS / URL redirect spoofing)
@@ -573,6 +593,7 @@ class api:
             ts_str = str(int(time.time()))
             payload["nonce"] = sent_nonce
             payload["ts"] = ts_str
+            payload["sig_ver"] = "5"
             if self.secret:
                 expected_mode = "v2"
                 payload["sig_mode"] = "v2"
@@ -798,8 +819,9 @@ class api:
                 "latest_version": str(info.get("latest_version") or self.version),
                 "download_url": str(info.get("download_url") or ""),
                 "file_name": str(info.get("file_name") or ""),
+                "file_hash": str(info.get("file_hash") or "").lower(),
             }
-        return {"update_available": False, "latest_version": self.version, "download_url": "", "file_name": ""}
+        return {"update_available": False, "latest_version": self.version, "download_url": "", "file_name": "", "file_hash": ""}
 
     def log(self, message: str) -> bool:
         """Send an audit/telemetry log event to your ELITE AUTH dashboard."""
@@ -1019,9 +1041,9 @@ class api:
     },
     "csharp": {
         "KeyAuth.cs": r"""// =====================================================
-// KeyAuth.cs — ELITE Auth SDK (.NET) — ELITE SHIELD v4.0
-// Asymmetric RFC 8032 Ed25519 Zero-Secret Signing + XOR Secret Masking + HMAC-SHA256
-// Chain-Aware TLS Cert Pinning + Host Locking + 18s Live Ban Monitor
+// KeyAuth.cs — ELITE Auth SDK (.NET) — ELITE SHIELD v5.0
+// Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 Dual Signing (Zero-Secret Mode Supported)
+// Chain-Aware TLS Cert Pinning + Host Locking + 18s Live Ban Monitor + Zero-Recursion MITM Guard
 // NtQueryInformationProcess + Inline API Hook + Injected DLL + Kernel Driver Shield
 // Usage: using Elite.Auth; (or using KeyAuth;)
 // =====================================================
@@ -1343,6 +1365,167 @@ namespace Elite.Auth
             catch { return false; }
         }
 
+        private string lastRawResponse = "";
+        private volatile bool antiCrackAutoBlacklist = false;
+        private int terminatingFlag = 0;
+
+        // Pure-C# RFC 8259 Canonical JSON Serializer (matches Python sort_keys=True, separators=(',',':'), ensure_ascii=True)
+        private static string CanonicalizeJsonExcluding(string raw, params string[] excludeTopKeys)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            var skip = new HashSet<string>(excludeTopKeys ?? new string[0]);
+            int pos = 0;
+            object root = ParseJsonVal(raw, ref pos);
+            var sb = new StringBuilder(raw.Length);
+            WriteCanonical(root, sb, skip, true);
+            return sb.ToString();
+        }
+        private static void SkipJsonWs(string s, ref int p)
+        {
+            while (p < s.Length && (s[p] == ' ' || s[p] == '\t' || s[p] == '\r' || s[p] == '\n')) p++;
+        }
+        private static string ParseJsonStr(string s, ref int p)
+        {
+            if (p >= s.Length || s[p] != '"') throw new FormatException("JSON string expected");
+            p++;
+            var sb = new StringBuilder();
+            while (p < s.Length)
+            {
+                char c = s[p++];
+                if (c == '"') return sb.ToString();
+                if (c == '\\')
+                {
+                    if (p >= s.Length) throw new FormatException("EOF in escape");
+                    char e = s[p++];
+                    switch (e)
+                    {
+                        case '"': sb.Append('"'); break;
+                        case '\\': sb.Append('\\'); break;
+                        case '/': sb.Append('/'); break;
+                        case 'b': sb.Append('\b'); break;
+                        case 'f': sb.Append('\f'); break;
+                        case 'n': sb.Append('\n'); break;
+                        case 'r': sb.Append('\r'); break;
+                        case 't': sb.Append('\t'); break;
+                        case 'u':
+                            int code = Convert.ToInt32(s.Substring(p, 4), 16);
+                            p += 4;
+                            sb.Append((char)code);
+                            break;
+                        default: throw new FormatException("Bad JSON escape");
+                    }
+                }
+                else sb.Append(c);
+            }
+            throw new FormatException("Unterminated JSON string");
+        }
+        private sealed class RawJsonNumber { public string Raw; public RawJsonNumber(string r) { Raw = r; } }
+        private static object ParseJsonVal(string s, ref int p)
+        {
+            SkipJsonWs(s, ref p);
+            if (p >= s.Length) throw new FormatException("Unexpected EOF");
+            char c = s[p];
+            if (c == '{')
+            {
+                p++;
+                var map = new SortedDictionary<string, object>(StringComparer.Ordinal);
+                SkipJsonWs(s, ref p);
+                if (p < s.Length && s[p] == '}') { p++; return map; }
+                while (true)
+                {
+                    SkipJsonWs(s, ref p);
+                    string k = ParseJsonStr(s, ref p);
+                    SkipJsonWs(s, ref p);
+                    if (p >= s.Length || s[p] != ':') throw new FormatException("Expected :");
+                    p++;
+                    map[k] = ParseJsonVal(s, ref p);
+                    SkipJsonWs(s, ref p);
+                    if (p < s.Length && s[p] == ',') { p++; continue; }
+                    if (p < s.Length && s[p] == '}') { p++; return map; }
+                    throw new FormatException("Expected , or }");
+                }
+            }
+            if (c == '[')
+            {
+                p++;
+                var list = new List<object>();
+                SkipJsonWs(s, ref p);
+                if (p < s.Length && s[p] == ']') { p++; return list; }
+                while (true)
+                {
+                    list.Add(ParseJsonVal(s, ref p));
+                    SkipJsonWs(s, ref p);
+                    if (p < s.Length && s[p] == ',') { p++; continue; }
+                    if (p < s.Length && s[p] == ']') { p++; return list; }
+                    throw new FormatException("Expected , or ]");
+                }
+            }
+            if (c == '"') return ParseJsonStr(s, ref p);
+            if (c == 't' && p + 4 <= s.Length && s.Substring(p, 4) == "true") { p += 4; return true; }
+            if (c == 'f' && p + 5 <= s.Length && s.Substring(p, 5) == "false") { p += 5; return false; }
+            if (c == 'n' && p + 4 <= s.Length && s.Substring(p, 4) == "null") { p += 4; return null; }
+            int start = p;
+            if (s[p] == '-') p++;
+            while (p < s.Length && ((s[p] >= '0' && s[p] <= '9') || s[p] == '.' || s[p] == 'e' || s[p] == 'E' || s[p] == '+' || s[p] == '-')) p++;
+            if (p == start) throw new FormatException("Invalid JSON token");
+            return new RawJsonNumber(s.Substring(start, p - start));
+        }
+        private static void EscapeCanonicalStr(string s, StringBuilder sb)
+        {
+            sb.Append('"');
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c == '"') sb.Append("\\\"");
+                else if (c == '\\') sb.Append("\\\\");
+                else if (c == '\b') sb.Append("\\b");
+                else if (c == '\f') sb.Append("\\f");
+                else if (c == '\n') sb.Append("\\n");
+                else if (c == '\r') sb.Append("\\r");
+                else if (c == '\t') sb.Append("\\t");
+                else if (c < 0x20 || c > 0x7E) sb.AppendFormat("\\u{0:x4}", (int)c);
+                else sb.Append(c);
+            }
+            sb.Append('"');
+        }
+        private static void WriteCanonical(object val, StringBuilder sb, HashSet<string> excludeTop, bool isTop)
+        {
+            if (val == null) { sb.Append("null"); return; }
+            if (val is bool) { sb.Append(((bool)val) ? "true" : "false"); return; }
+            if (val is RawJsonNumber) { sb.Append(((RawJsonNumber)val).Raw); return; }
+            if (val is string) { EscapeCanonicalStr((string)val, sb); return; }
+            var list = val as List<object>;
+            if (list != null)
+            {
+                sb.Append('[');
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    WriteCanonical(list[i], sb, null, false);
+                }
+                sb.Append(']');
+                return;
+            }
+            var map = val as SortedDictionary<string, object>;
+            if (map != null)
+            {
+                sb.Append('{');
+                bool first = true;
+                foreach (var kv in map)
+                {
+                    if (isTop && excludeTop != null && excludeTop.Contains(kv.Key)) continue;
+                    if (!first) sb.Append(',');
+                    first = false;
+                    EscapeCanonicalStr(kv.Key, sb);
+                    sb.Append(':');
+                    WriteCanonical(kv.Value, sb, null, false);
+                }
+                sb.Append('}');
+            }
+        }
+
+        public void SetAntiCrackAutoBlacklist(bool enabled) { antiCrackAutoBlacklist = enabled; }
+
         public void SetAllowedHosts(IEnumerable<string> hosts)
         {
             allowedHosts.Clear();
@@ -1364,6 +1547,10 @@ namespace Elite.Auth
             {
                 ReportCrackAndTerminate("response_tamper:missing_or_mismatched_sig", "mitm");
             }
+            if (json.sig_ver != "5")
+            {
+                ReportCrackAndTerminate("response_tamper:sig_version_downgrade", "mitm");
+            }
             long srvTs;
             long nowTs = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             if (!long.TryParse(json.server_ts, out srvTs) || Math.Abs(nowTs - srvTs) > 300)
@@ -1383,49 +1570,57 @@ namespace Elite.Auth
             {
                 sigKey = "EA2:" + ownerid + ":" + name + ":" + sentNonce;
             }
-            string okBit = json.success ? "1" : "0";
-            string respSess = json.sessionid ?? "";
-            string respOid = json.ownerid ?? "";
-            string respUser = (json.info != null && json.info.username != null) ? json.info.username : "";
-            string sigMsg = okBit + "|" + respSess + "|" + respOid + "|" + sentNonce + "|" + json.server_ts + "|" + respUser;
-            string expectedSig = ComputeHmacSha256Hex(sigKey, sigMsg);
+            // Full-Body Canonical JSON Verification (authenticates 100% of EVERY field!)
+            string canonicalPayload = "";
+            try { canonicalPayload = CanonicalizeJsonExcluding(lastRawResponse, "sig", "ed25519_sig"); }
+            catch { ReportCrackAndTerminate("response_tamper:invalid_json_ast", "mitm"); }
+
+            string expectedSig = ComputeHmacSha256Hex(sigKey, canonicalPayload);
             if (!ConstantTimeEquals(json.sig, expectedSig))
             {
-                ReportCrackAndTerminate("response_tamper:invalid_hmac_sig", "mitm");
+                ReportCrackAndTerminate("response_tamper:invalid_fullbody_hmac_sig", "mitm");
             }
-            // Asymmetric RFC 8032 Ed25519 Verification (unforgeable even if RAM/secret is dumped!)
+            // Asymmetric Full-Body RFC 8032 Ed25519 Verification (unforgeable even if RAM/secret is dumped!)
             if (!string.IsNullOrEmpty(SERVER_ED25519_PUBLIC_KEY) && SERVER_ED25519_PUBLIC_KEY.Length == 64)
             {
-                if (string.IsNullOrEmpty(json.ed25519_sig) || !VerifyEd25519Hex(json.ed25519_sig, sigMsg, SERVER_ED25519_PUBLIC_KEY))
+                if (string.IsNullOrEmpty(json.ed25519_sig) || !VerifyEd25519Hex(json.ed25519_sig, canonicalPayload, SERVER_ED25519_PUBLIC_KEY))
                 {
-                    ReportCrackAndTerminate("response_tamper:invalid_ed25519_sig", "mitm");
+                    ReportCrackAndTerminate("response_tamper:invalid_fullbody_ed25519_sig", "mitm");
                 }
             }
         }
 
-        // ── Anti-Crack & Auto-Blacklist Shield ──────────────
+        // ── Zero-Recursion Anti-Crack Shield ──────────────
         private void ReportCrackAndTerminate(string detectedTool, string detectionType, string username = "", string key = "")
         {
-            try
+            if (Interlocked.Exchange(ref terminatingFlag, 1) != 0)
             {
-                string hwid = GetHardenedHwid();
-                var vals = new NameValueCollection
-                {
-                    ["type"]           = "anticrack",
-                    ["name"]           = name,
-                    ["ownerid"]        = ownerid,
-                    ["sessionid"]      = sessionid ?? "",
-                    ["hwid"]           = hwid,
-                    ["username"]       = !string.IsNullOrEmpty(username) ? username : (!string.IsNullOrEmpty(lastUsername) ? lastUsername : (user_data.username ?? "")),
-                    ["key"]            = !string.IsNullOrEmpty(key) ? key : lastKey,
-                    ["detected_tool"]  = detectedTool,
-                    ["detection_type"] = detectionType
-                };
-                string _n, _m;
-                req(vals, false, out _n, out _m);
+                TerminateProcess(GetCurrentProcess(), 1);
+                Environment.Exit(1);
             }
-            catch { }
-            error("ELITE SHIELD violation: cracking/debugging/tampering detected (" + detectedTool + "). Your HWID and license key have been permanently blacklisted.");
+            if (detectionType != "mitm" && antiCrackAutoBlacklist)
+            {
+                try
+                {
+                    string hwid = GetHardenedHwid();
+                    var vals = new NameValueCollection
+                    {
+                        ["type"]           = "anticrack",
+                        ["name"]           = name,
+                        ["ownerid"]        = ownerid,
+                        ["sessionid"]      = sessionid ?? "",
+                        ["hwid"]           = hwid,
+                        ["username"]       = !string.IsNullOrEmpty(username) ? username : (!string.IsNullOrEmpty(lastUsername) ? lastUsername : (user_data.username ?? "")),
+                        ["key"]            = !string.IsNullOrEmpty(key) ? key : lastKey,
+                        ["detected_tool"]  = detectedTool,
+                        ["detection_type"] = detectionType
+                    };
+                    string _n, _m;
+                    req(vals, false, out _n, out _m);
+                }
+                catch { }
+            }
+            error("ELITE SHIELD v5.0 violation detected (" + detectionType + ": " + detectedTool + ").");
             TerminateProcess(GetCurrentProcess(), 1);
         }
 
@@ -1608,6 +1803,7 @@ namespace Elite.Auth
             [DataMember(IsRequired = false)] public string server_ts { get; set; }
             [DataMember(IsRequired = false)] public string sig { get; set; }
             [DataMember(IsRequired = false)] public string sig_mode { get; set; }
+            [DataMember(IsRequired = false)] public string sig_ver { get; set; }
             [DataMember(IsRequired = false)] public string ed25519_sig { get; set; }
             [DataMember(IsRequired = false, EmitDefaultValue = false)]
             public UserDataStruct info { get; set; }
@@ -2145,6 +2341,7 @@ namespace Elite.Auth
                     string tsStr = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
                     data["nonce"] = sentNonce;
                     data["ts"] = tsStr;
+                    data["sig_ver"] = "5";
                     if (!string.IsNullOrEmpty(secret))
                     {
                         expectedMode = "v2";
@@ -2165,7 +2362,9 @@ namespace Elite.Auth
                     wc.Proxy = null;
                     wc.Headers[HttpRequestHeader.ContentType] = "application/x-www-form-urlencoded";
                     byte[] resp = wc.UploadValues(endpointUrl, data);
-                    return Encoding.UTF8.GetString(resp);
+                    string rawText = Encoding.UTF8.GetString(resp);
+                    lastRawResponse = rawText;
+                    return rawText;
                 }
             }
             catch (WebException ex)
@@ -2259,9 +2458,9 @@ namespace KeyAuth
         "Elite.java": r"""package elite.auth;
 
 // =====================================================
-// Elite.java — ELITE Auth SDK (Java 11+) — ELITE SHIELD v4.0
-// Asymmetric RFC 8032 Ed25519 Zero-Secret Verification + XOR Secret Masking + HMAC-SHA256
-// Host Locking + 18s Live Ban Monitor + Anti-JDWP/Agent + Native Process/Hosts/Driver Shield
+// Elite.java — ELITE Auth SDK (Java 11+) — ELITE SHIELD v5.0
+// Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 Dual Signing (Zero-Secret Mode Supported)
+// Host Locking + 18s Live Ban Monitor + Zero-Recursion MITM Guard + Loopback-Only web_login
 // =====================================================
 
 import java.io.BufferedReader;
@@ -2289,11 +2488,15 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -2554,24 +2757,34 @@ public class api {
         return sha256Hex(sb.toString()).substring(0, 32).toUpperCase(Locale.ROOT);
     }
 
-    // ── Anti-Crack, Anti-JDWP, Anti-Agent & Auto-Blacklist Shield ──
+    private volatile boolean antiCrackAutoBlacklist = false;
+    private final AtomicBoolean terminating = new AtomicBoolean(false);
+
+    public void setAntiCrackAutoBlacklist(boolean enabled) { this.antiCrackAutoBlacklist = enabled; }
+
+    // ── Zero-Recursion Anti-Crack, Anti-JDWP, Anti-Agent Shield ──
     private void reportCrackAndTerminate(String detectedTool, String detectionType, String username, String key) {
-        try {
-            Map<String, String> payload = new LinkedHashMap<>();
-            payload.put("type", "anticrack");
-            payload.put("name", name);
-            payload.put("ownerid", ownerid);
-            payload.put("sessionid", sessionid != null ? sessionid : "");
-            payload.put("hwid", getHardenedHwid());
-            payload.put("username", (username != null && !username.isEmpty()) ? username
-                : (!lastUsername.isEmpty() ? lastUsername : user_data.username));
-            payload.put("key", (key != null && !key.isEmpty()) ? key : lastKey);
-            payload.put("detected_tool", detectedTool);
-            payload.put("detection_type", detectionType);
-            reqRaw(payload);
-        } catch (Exception ignored) {}
-        System.err.println("[ELITE SHIELD] Security violation: cracking/debugging/tampering detected ("
-            + detectedTool + "). HWID and license key permanently blacklisted.");
+        if (!terminating.compareAndSet(false, true)) {
+            Runtime.getRuntime().halt(1);
+        }
+        if (!"mitm".equals(detectionType) && antiCrackAutoBlacklist) {
+            try {
+                Map<String, String> payload = new LinkedHashMap<>();
+                payload.put("type", "anticrack");
+                payload.put("name", name);
+                payload.put("ownerid", ownerid);
+                payload.put("sessionid", sessionid != null ? sessionid : "");
+                payload.put("hwid", getHardenedHwid());
+                payload.put("username", (username != null && !username.isEmpty()) ? username
+                    : (!lastUsername.isEmpty() ? lastUsername : user_data.username));
+                payload.put("key", (key != null && !key.isEmpty()) ? key : lastKey);
+                payload.put("detected_tool", detectedTool);
+                payload.put("detection_type", detectionType);
+                reqRaw(payload);
+            } catch (Exception ignored) {}
+        }
+        System.err.println("[ELITE SHIELD v5.0] Security violation detected ("
+            + detectionType + ": " + detectedTool + "). Terminating.");
         Runtime.getRuntime().halt(1);
     }
 
@@ -2844,16 +3057,162 @@ public class api {
         }
     }
 
+    // ── Pure-Java RFC 8259 Canonical JSON Serializer (Zero External JARs) ──
+    private static final class RawNum {
+        final String raw;
+        RawNum(String r) { this.raw = r; }
+    }
+    private static final class JsonCursor {
+        final String s;
+        int p = 0;
+        JsonCursor(String s) { this.s = s; }
+        void ws() { while (p < s.length() && " \t\r\n".indexOf(s.charAt(p)) >= 0) p++; }
+        String str() {
+            if (p >= s.length() || s.charAt(p) != '"') throw new IllegalArgumentException("Expected string");
+            p++;
+            StringBuilder sb = new StringBuilder();
+            while (p < s.length()) {
+                char c = s.charAt(p++);
+                if (c == '"') return sb.toString();
+                if (c == '\\') {
+                    if (p >= s.length()) throw new IllegalArgumentException("EOF escape");
+                    char e = s.charAt(p++);
+                    switch (e) {
+                        case '"': sb.append('"'); break;
+                        case '\\': sb.append('\\'); break;
+                        case '/': sb.append('/'); break;
+                        case 'b': sb.append('\b'); break;
+                        case 'f': sb.append('\f'); break;
+                        case 'n': sb.append('\n'); break;
+                        case 'r': sb.append('\r'); break;
+                        case 't': sb.append('\t'); break;
+                        case 'u':
+                            int code = Integer.parseInt(s.substring(p, p + 4), 16);
+                            p += 4;
+                            sb.append((char) code);
+                            break;
+                        default: throw new IllegalArgumentException("Bad escape");
+                    }
+                } else sb.append(c);
+            }
+            throw new IllegalArgumentException("Unterminated string");
+        }
+        Object val() {
+            ws();
+            if (p >= s.length()) throw new IllegalArgumentException("EOF");
+            char c = s.charAt(p);
+            if (c == '{') {
+                p++;
+                TreeMap<String, Object> m = new TreeMap<>();
+                ws();
+                if (p < s.length() && s.charAt(p) == '}') { p++; return m; }
+                while (true) {
+                    ws();
+                    String k = str();
+                    ws();
+                    if (p >= s.length() || s.charAt(p) != ':') throw new IllegalArgumentException("Expected :");
+                    p++;
+                    m.put(k, val());
+                    ws();
+                    if (p < s.length() && s.charAt(p) == ',') { p++; continue; }
+                    if (p < s.length() && s.charAt(p) == '}') { p++; return m; }
+                    throw new IllegalArgumentException("Expected , or }");
+                }
+            }
+            if (c == '[') {
+                p++;
+                List<Object> arr = new ArrayList<>();
+                ws();
+                if (p < s.length() && s.charAt(p) == ']') { p++; return arr; }
+                while (true) {
+                    arr.add(val());
+                    ws();
+                    if (p < s.length() && s.charAt(p) == ',') { p++; continue; }
+                    if (p < s.length() && s.charAt(p) == ']') { p++; return arr; }
+                    throw new IllegalArgumentException("Expected , or ]");
+                }
+            }
+            if (c == '"') return str();
+            if (s.startsWith("true", p)) { p += 4; return Boolean.TRUE; }
+            if (s.startsWith("false", p)) { p += 5; return Boolean.FALSE; }
+            if (s.startsWith("null", p)) { p += 4; return null; }
+            int start = p;
+            if (s.charAt(p) == '-') p++;
+            while (p < s.length() && "0123456789.eE+-".indexOf(s.charAt(p)) >= 0) p++;
+            if (p == start) throw new IllegalArgumentException("Bad token");
+            return new RawNum(s.substring(start, p));
+        }
+    }
+    private static void escapeCanonicalJava(String s, StringBuilder sb) {
+        sb.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"') sb.append("\\\"");
+            else if (c == '\\') sb.append("\\\\");
+            else if (c == '\b') sb.append("\\b");
+            else if (c == '\f') sb.append("\\f");
+            else if (c == '\n') sb.append("\\n");
+            else if (c == '\r') sb.append("\\r");
+            else if (c == '\t') sb.append("\\t");
+            else if (c < 0x20 || c > 0x7E) sb.append(String.format("\\u%04x", (int) c));
+            else sb.append(c);
+        }
+        sb.append('"');
+    }
+    @SuppressWarnings("unchecked")
+    private static void writeCanonicalJava(Object v, StringBuilder sb, Set<String> skipTop, boolean isTop) {
+        if (v == null) { sb.append("null"); return; }
+        if (v instanceof Boolean) { sb.append(((Boolean) v) ? "true" : "false"); return; }
+        if (v instanceof RawNum) { sb.append(((RawNum) v).raw); return; }
+        if (v instanceof String) { escapeCanonicalJava((String) v, sb); return; }
+        if (v instanceof List<?>) {
+            List<?> l = (List<?>) v;
+            sb.append('[');
+            for (int i = 0; i < l.size(); i++) {
+                if (i > 0) sb.append(',');
+                writeCanonicalJava(l.get(i), sb, null, false);
+            }
+            sb.append(']');
+            return;
+        }
+        if (v instanceof Map<?, ?>) {
+            Map<String, Object> m = (Map<String, Object>) v;
+            sb.append('{');
+            boolean first = true;
+            for (Map.Entry<String, Object> e : m.entrySet()) {
+                if (isTop && skipTop != null && skipTop.contains(e.getKey())) continue;
+                if (!first) sb.append(',');
+                first = false;
+                escapeCanonicalJava(e.getKey(), sb);
+                sb.append(':');
+                writeCanonicalJava(e.getValue(), sb, null, false);
+            }
+            sb.append('}');
+        }
+    }
+    private static String canonicalizeJsonExcluding(String raw, String... excludeKeys) {
+        Set<String> skip = new HashSet<>(Arrays.asList(excludeKeys));
+        JsonCursor cur = new JsonCursor(raw);
+        Object root = cur.val();
+        StringBuilder sb = new StringBuilder(raw.length());
+        writeCanonicalJava(root, sb, skip, true);
+        return sb.toString();
+    }
+
     private void verifyResponseSignature(String raw, String sentNonce, String expectedMode) {
         if (raw == null || raw.isEmpty() || raw.equals("Syndex_Invalid") || raw.equals("KeyAuth_Invalid")) return;
         String respNonce = jsonVal(raw, "nonce");
         String serverTs = jsonVal(raw, "server_ts");
         String sig = jsonVal(raw, "sig");
         String sigMode = jsonVal(raw, "sig_mode");
+        String sigVer = jsonVal(raw, "sig_ver");
         String edSig = jsonVal(raw, "ed25519_sig");
 
         if (sig.isEmpty() || serverTs.isEmpty() || !respNonce.equals(sentNonce)) {
             reportCrackAndTerminate("response_tamper:missing_or_mismatched_sig", "mitm", "", "");
+        }
+        if (!"5".equals(sigVer)) {
+            reportCrackAndTerminate("response_tamper:sig_version_downgrade", "mitm", "", "");
         }
         try {
             long srvTs = Long.parseLong(serverTs);
@@ -2875,23 +3234,21 @@ public class api {
             sigKey = "EA2:" + ownerid + ":" + name + ":" + sentNonce;
         }
 
-        String okBit = "true".equals(jsonVal(raw, "success")) ? "1" : "0";
-        String respSess = jsonVal(raw, "sessionid");
-        String respOid = jsonVal(raw, "ownerid");
-        String respUser = "";
-        int infoPos = raw.indexOf("\"info\":");
-        if (infoPos != -1) {
-            respUser = jsonVal(raw.substring(infoPos), "username");
+        String canonicalPayload = "";
+        try {
+            canonicalPayload = canonicalizeJsonExcluding(raw, "sig", "ed25519_sig");
+        } catch (Exception e) {
+            reportCrackAndTerminate("response_tamper:invalid_json_ast", "mitm", "", "");
         }
-        String sigMsg = okBit + "|" + respSess + "|" + respOid + "|" + sentNonce + "|" + serverTs + "|" + respUser;
-        String expectedSig = hmacSha256Hex(sigKey, sigMsg);
+
+        String expectedSig = hmacSha256Hex(sigKey, canonicalPayload);
         if (!MessageDigest.isEqual(sig.getBytes(StandardCharsets.UTF_8), expectedSig.getBytes(StandardCharsets.UTF_8))) {
-            reportCrackAndTerminate("response_tamper:invalid_hmac_sig", "mitm", "", "");
+            reportCrackAndTerminate("response_tamper:invalid_fullbody_hmac_sig", "mitm", "", "");
         }
-        // Asymmetric RFC 8032 Ed25519 Verification (unforgeable even if RAM/secret is dumped!)
+        // Full-Body Asymmetric RFC 8032 Ed25519 Verification (unforgeable even if RAM/secret is dumped!)
         if (SERVER_ED25519_PUBLIC_KEY != null && SERVER_ED25519_PUBLIC_KEY.length() == 64) {
-            if (edSig.isEmpty() || !verifyEd25519Hex(edSig, sigMsg, SERVER_ED25519_PUBLIC_KEY)) {
-                reportCrackAndTerminate("response_tamper:invalid_ed25519_sig", "mitm", "", "");
+            if (edSig.isEmpty() || !verifyEd25519Hex(edSig, canonicalPayload, SERVER_ED25519_PUBLIC_KEY)) {
+                reportCrackAndTerminate("response_tamper:invalid_fullbody_ed25519_sig", "mitm", "", "");
             }
         }
     }
@@ -2932,6 +3289,7 @@ public class api {
         String expectedMode = "v1";
         body.put("nonce", sentNonce);
         body.put("ts", tsStr);
+        body.put("sig_ver", "5");
         if (!secret.isEmpty()) {
             expectedMode = "v2";
             body.put("sig_mode", "v2");
@@ -3164,7 +3522,7 @@ public class api {
             if (java.awt.Desktop.isDesktopSupported()) {
                 java.awt.Desktop.getDesktop().browse(new URI(baseUrl + "/weblogin?session=" + sessionid));
             }
-            try (ServerSocket server = new ServerSocket(1337)) {
+            try (ServerSocket server = new ServerSocket(1337, 1, InetAddress.getByName("127.0.0.1"))) {
                 Socket socket = server.accept();
                 BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream()));
                 String line = reader.readLine();
@@ -3271,17 +3629,18 @@ public class api {
     "cpp": {
         "KeyAuth.hpp": r"""#pragma once
 // =====================================================
-// KeyAuth.hpp — ELITE C++ Client SDK (Single Header) — ELITE SHIELD v4.0
-// ZERO External Dependencies on Windows (Native WinHTTP + Built-In Ed25519 + SHA-256 + ELITE_CRYPT)
-// Asymmetric RFC 8032 Ed25519 Zero-Secret Signing + XOR-Obfuscated Secret + HMAC-SHA256
-// Chain-Aware TLS Cert Pinning + Host Locking + Auto-Updater + 18s Live Ban Monitor
-// 14-Layer Anti-Debug / Anti-Hook / HWBP DR0-DR3 / Injected-DLL / Kernel-Driver / PE-Erase Shield
+// KeyAuth.hpp — ELITE C++ Client SDK (Single Header) — ELITE SHIELD v5.0
+// ZERO External Dependencies on Windows (Native RAII WinHTTP + RFC 8259 JSON + Ed25519 + ELITE_CRYPT)
+// Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 Dual Signing (Zero-Secret Mode Supported)
+// Pre-Init Chain-Aware TLS Cert Pinning + Host Locking + Verified SHA-256 Auto-Updater (.old Cleanup)
+// Joinable RAII Watchdog (Zero UAF) + Loopback-Only web_login (127.0.0.1) + Configurable Anti-Crack
 // Server URL: https://auth.excheatsofficial.xyz/
 // =====================================================
 
 #include <string>
 #include <vector>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <iostream>
 #include <algorithm>
@@ -3293,6 +3652,10 @@ public class api {
 #include <iomanip>
 #include <random>
 #include <thread>
+#include <atomic>
+#include <mutex>
+#include <condition_variable>
+#include <functional>
 #include <chrono>
 #include <ctime>
 #include <cmath>
@@ -3732,7 +4095,362 @@ namespace detail {
             return diff == 0;
         }
     } // namespace Ed25519
+
+    // ── Standards-Compliant RFC 8259 Recursive-Descent JSON Parser & Canonical Serializer ──
+    // Eliminates fragile string-search parsing & enables byte-exact Full-Body Ed25519 signing.
+    class JsonValue {
+    public:
+        enum class Type { Null, Bool, Number, String, Array, Object };
+
+    private:
+        Type type_ = Type::Null;
+        bool boolVal_ = false;
+        std::string strVal_; // holds String content or exact raw Number literal
+        std::vector<JsonValue> arrVal_;
+        std::map<std::string, JsonValue> objVal_;
+
+        static void appendUtf8(std::string& out, uint32_t cp) {
+            if (cp <= 0x7F) {
+                out.push_back(static_cast<char>(cp));
+            } else if (cp <= 0x7FF) {
+                out.push_back(static_cast<char>(0xC0 | ((cp >> 6) & 0x1F)));
+                out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+            } else if (cp <= 0xFFFF) {
+                out.push_back(static_cast<char>(0xE0 | ((cp >> 12) & 0x0F)));
+                out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+                out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+            } else if (cp <= 0x10FFFF) {
+                out.push_back(static_cast<char>(0xF0 | ((cp >> 18) & 0x07)));
+                out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+                out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+                out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+            }
+        }
+
+        static void appendHex4(std::string& out, uint16_t v) {
+            static const char* hx = "0123456789abcdef";
+            out.append("\\u");
+            out.push_back(hx[(v >> 12) & 0xF]);
+            out.push_back(hx[(v >> 8) & 0xF]);
+            out.push_back(hx[(v >> 4) & 0xF]);
+            out.push_back(hx[v & 0xF]);
+        }
+
+        static void escapeCanonicalString(const std::string& s, std::string& out) {
+            out.push_back('"');
+            size_t i = 0, n = s.size();
+            while (i < n) {
+                unsigned char c = static_cast<unsigned char>(s[i]);
+                if (c == '"') { out.append("\\\""); ++i; }
+                else if (c == '\\') { out.append("\\\\"); ++i; }
+                else if (c == '\b') { out.append("\\b"); ++i; }
+                else if (c == '\f') { out.append("\\f"); ++i; }
+                else if (c == '\n') { out.append("\\n"); ++i; }
+                else if (c == '\r') { out.append("\\r"); ++i; }
+                else if (c == '\t') { out.append("\\t"); ++i; }
+                else if (c < 0x20) { appendHex4(out, c); ++i; }
+                else if (c < 0x80) { out.push_back(static_cast<char>(c)); ++i; }
+                else {
+                    // Decode UTF-8 multi-byte codepoint -> \uXXXX (matches Python ensure_ascii=True)
+                    uint32_t cp = 0;
+                    size_t adv = 1;
+                    if ((c & 0xE0) == 0xC0 && i + 1 < n) {
+                        cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(s[i + 1]) & 0x3F);
+                        adv = 2;
+                    } else if ((c & 0xF0) == 0xE0 && i + 2 < n) {
+                        cp = ((c & 0x0F) << 12) | ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 6) |
+                             (static_cast<unsigned char>(s[i + 2]) & 0x3F);
+                        adv = 3;
+                    } else if ((c & 0xF8) == 0xF0 && i + 3 < n) {
+                        cp = ((c & 0x07) << 18) | ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 12) |
+                             ((static_cast<unsigned char>(s[i + 2]) & 0x3F) << 6) |
+                             (static_cast<unsigned char>(s[i + 3]) & 0x3F);
+                        adv = 4;
+                    } else {
+                        cp = c;
+                    }
+                    i += adv;
+                    if (cp <= 0xFFFF) {
+                        appendHex4(out, static_cast<uint16_t>(cp));
+                    } else {
+                        cp -= 0x10000;
+                        appendHex4(out, static_cast<uint16_t>(0xD800 + (cp >> 10)));
+                        appendHex4(out, static_cast<uint16_t>(0xDC00 + (cp & 0x3FF)));
+                    }
+                }
+            }
+            out.push_back('"');
+        }
+
+        struct Parser {
+            const std::string& s;
+            size_t pos = 0;
+            int depth = 0;
+
+            void skipWs() {
+                while (pos < s.size() && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n')) ++pos;
+            }
+
+            static int hexDigit(char c) {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                return -1;
+            }
+
+            bool parseHex4(uint16_t& out) {
+                if (pos + 4 > s.size()) return false;
+                uint16_t v = 0;
+                for (int i = 0; i < 4; ++i) {
+                    int d = hexDigit(s[pos++]);
+                    if (d < 0) return false;
+                    v = static_cast<uint16_t>((v << 4) | d);
+                }
+                out = v;
+                return true;
+            }
+
+            bool parseString(std::string& out) {
+                if (pos >= s.size() || s[pos] != '"') return false;
+                ++pos;
+                out.clear();
+                while (pos < s.size()) {
+                    char c = s[pos++];
+                    if (c == '"') return true;
+                    if (static_cast<unsigned char>(c) < 0x20) return false;
+                    if (c == '\\') {
+                        if (pos >= s.size()) return false;
+                        char e = s[pos++];
+                        switch (e) {
+                            case '"': out.push_back('"'); break;
+                            case '\\': out.push_back('\\'); break;
+                            case '/': out.push_back('/'); break;
+                            case 'b': out.push_back('\b'); break;
+                            case 'f': out.push_back('\f'); break;
+                            case 'n': out.push_back('\n'); break;
+                            case 'r': out.push_back('\r'); break;
+                            case 't': out.push_back('\t'); break;
+                            case 'u': {
+                                uint16_t u1 = 0;
+                                if (!parseHex4(u1)) return false;
+                                uint32_t cp = u1;
+                                if (u1 >= 0xD800 && u1 <= 0xDBFF && pos + 6 <= s.size() && s[pos] == '\\' && s[pos + 1] == 'u') {
+                                    pos += 2;
+                                    uint16_t u2 = 0;
+                                    if (!parseHex4(u2)) return false;
+                                    if (u2 >= 0xDC00 && u2 <= 0xDFFF) {
+                                        cp = 0x10000 + (((u1 - 0xD800) << 10) | (u2 - 0xDC00));
+                                    }
+                                }
+                                appendUtf8(out, cp);
+                                break;
+                            }
+                            default: return false;
+                        }
+                    } else {
+                        out.push_back(c);
+                    }
+                }
+                return false;
+            }
+
+            bool parseValue(JsonValue& out) {
+                if (++depth > 64) return false;
+                skipWs();
+                if (pos >= s.size()) { --depth; return false; }
+                char c = s[pos];
+                bool ok = false;
+                if (c == '{') {
+                    out = JsonValue();
+                    out.type_ = Type::Object;
+                    ++pos;
+                    skipWs();
+                    if (pos < s.size() && s[pos] == '}') { ++pos; ok = true; }
+                    else {
+                        while (pos < s.size()) {
+                            skipWs();
+                            std::string key;
+                            if (!parseString(key)) break;
+                            skipWs();
+                            if (pos >= s.size() || s[pos] != ':') break;
+                            ++pos;
+                            JsonValue val;
+                            if (!parseValue(val)) break;
+                            out.objVal_[key] = std::move(val);
+                            skipWs();
+                            if (pos < s.size() && s[pos] == ',') { ++pos; continue; }
+                            if (pos < s.size() && s[pos] == '}') { ++pos; ok = true; break; }
+                            break;
+                        }
+                    }
+                } else if (c == '[') {
+                    out = JsonValue();
+                    out.type_ = Type::Array;
+                    ++pos;
+                    skipWs();
+                    if (pos < s.size() && s[pos] == ']') { ++pos; ok = true; }
+                    else {
+                        while (pos < s.size()) {
+                            JsonValue item;
+                            if (!parseValue(item)) break;
+                            out.arrVal_.push_back(std::move(item));
+                            skipWs();
+                            if (pos < s.size() && s[pos] == ',') { ++pos; continue; }
+                            if (pos < s.size() && s[pos] == ']') { ++pos; ok = true; break; }
+                            break;
+                        }
+                    }
+                } else if (c == '"') {
+                    out = JsonValue();
+                    out.type_ = Type::String;
+                    ok = parseString(out.strVal_);
+                } else if (c == 't' && s.compare(pos, 4, "true") == 0) {
+                    out = JsonValue(); out.type_ = Type::Bool; out.boolVal_ = true; pos += 4; ok = true;
+                } else if (c == 'f' && s.compare(pos, 5, "false") == 0) {
+                    out = JsonValue(); out.type_ = Type::Bool; out.boolVal_ = false; pos += 5; ok = true;
+                } else if (c == 'n' && s.compare(pos, 4, "null") == 0) {
+                    out = JsonValue(); out.type_ = Type::Null; pos += 4; ok = true;
+                } else if (c == '-' || (c >= '0' && c <= '9')) {
+                    size_t start = pos;
+                    if (s[pos] == '-') ++pos;
+                    if (pos < s.size() && s[pos] == '0') ++pos;
+                    else if (pos < s.size() && s[pos] >= '1' && s[pos] <= '9') {
+                        while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') ++pos;
+                    } else { --depth; return false; }
+                    if (pos < s.size() && s[pos] == '.') {
+                        ++pos;
+                        if (pos >= s.size() || s[pos] < '0' || s[pos] > '9') { --depth; return false; }
+                        while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') ++pos;
+                    }
+                    if (pos < s.size() && (s[pos] == 'e' || s[pos] == 'E')) {
+                        ++pos;
+                        if (pos < s.size() && (s[pos] == '+' || s[pos] == '-')) ++pos;
+                        if (pos >= s.size() || s[pos] < '0' || s[pos] > '9') { --depth; return false; }
+                        while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') ++pos;
+                    }
+                    out = JsonValue();
+                    out.type_ = Type::Number;
+                    out.strVal_ = s.substr(start, pos - start);
+                    ok = true;
+                }
+                --depth;
+                return ok;
+            }
+        };
+
+        void serializeCanonical(std::string& out, const std::set<std::string>* excludeTopKeys, bool isTop) const {
+            switch (type_) {
+                case Type::Null: out.append("null"); break;
+                case Type::Bool: out.append(boolVal_ ? "true" : "false"); break;
+                case Type::Number: out.append(strVal_); break;
+                case Type::String: escapeCanonicalString(strVal_, out); break;
+                case Type::Array: {
+                    out.push_back('[');
+                    for (size_t i = 0; i < arrVal_.size(); ++i) {
+                        if (i > 0) out.push_back(',');
+                        arrVal_[i].serializeCanonical(out, nullptr, false);
+                    }
+                    out.push_back(']');
+                    break;
+                }
+                case Type::Object: {
+                    out.push_back('{');
+                    bool first = true;
+                    for (const auto& kv : objVal_) {
+                        if (isTop && excludeTopKeys && excludeTopKeys->count(kv.first)) continue;
+                        if (!first) out.push_back(',');
+                        first = false;
+                        escapeCanonicalString(kv.first, out);
+                        out.push_back(':');
+                        kv.second.serializeCanonical(out, nullptr, false);
+                    }
+                    out.push_back('}');
+                    break;
+                }
+            }
+        }
+
+    public:
+        static bool parse(const std::string& raw, JsonValue& out) {
+            Parser p{ raw, 0, 0 };
+            if (!p.parseValue(out)) return false;
+            p.skipWs();
+            return p.pos == raw.size();
+        }
+
+        Type type() const { return type_; }
+        bool isObject() const { return type_ == Type::Object; }
+        bool isArray() const { return type_ == Type::Array; }
+        bool isString() const { return type_ == Type::String; }
+        bool isBool() const { return type_ == Type::Bool; }
+        bool isNull() const { return type_ == Type::Null; }
+
+        bool has(const std::string& key) const {
+            return type_ == Type::Object && objVal_.find(key) != objVal_.end();
+        }
+
+        const JsonValue* get(const std::string& key) const {
+            if (type_ != Type::Object) return nullptr;
+            auto it = objVal_.find(key);
+            return (it != objVal_.end()) ? &it->second : nullptr;
+        }
+
+        std::string asString(const std::string& def = "") const {
+            if (type_ == Type::String || type_ == Type::Number) return strVal_;
+            if (type_ == Type::Bool) return boolVal_ ? "true" : "false";
+            return def;
+        }
+
+        bool asBool(bool def = false) const {
+            if (type_ == Type::Bool) return boolVal_;
+            if (type_ == Type::String) return strVal_ == "true" || strVal_ == "1";
+            return def;
+        }
+
+        std::string getString(const std::string& key, const std::string& def = "") const {
+            const JsonValue* v = get(key);
+            return v ? v->asString(def) : def;
+        }
+
+        bool getBool(const std::string& key, bool def = false) const {
+            const JsonValue* v = get(key);
+            return v ? v->asBool(def) : def;
+        }
+
+        const std::vector<JsonValue>& asArray() const { return arrVal_; }
+
+        std::string toCanonicalJson(const std::set<std::string>& excludeTopKeys = {}) const {
+            std::string out;
+            serializeCanonical(out, excludeTopKeys.empty() ? nullptr : &excludeTopKeys, true);
+            return out;
+        }
+    };
 } // namespace detail
+
+enum class AntiCrackAction {
+    ExitOnly,       // Safe default: cleanly exits on confirmed violation without false-positive permanent bans
+    CallbackOnly,   // Invokes security callback without exiting (for custom telemetry/handling)
+    AutoBlacklist   // Strict mode: reports violation to server (auto-bans HWID/key) and exits
+};
+
+struct SecurityConfig {
+    std::vector<std::string> allowedHosts;
+    std::vector<std::string> pinnedCertHashes;
+    bool antiCrackEnabled = true;
+    AntiCrackAction antiCrackAction = AntiCrackAction::ExitOnly;
+    bool enableWindowScan = false; // Off by default to avoid browser/IDE tab false positives
+};
+
+struct SecurityStatus {
+    std::string protectionVersion = "ELITE-SHIELD-V5.0";
+    bool ed25519FullBodyActive = false;
+    bool zeroSecretMode = false;
+    bool hmacDualLayerActive = false;
+    size_t pinnedCertCount = 0;
+    size_t allowedHostCount = 0;
+    bool antiCrackEnabled = true;
+    AntiCrackAction antiCrackAction = AntiCrackAction::ExitOnly;
+};
 
 struct SubscriptionData {
     std::string subscription;
@@ -3775,13 +4493,32 @@ private:
     std::string secret;
     std::string ed25519PublicKey = "YOUR_ED25519_PUBLIC_KEY_HERE";
     std::string sessionid;
-    bool initialized = false;
-    bool antiCrackEnabled = true;
-    bool watchdogStarted = false;
+    std::atomic<bool> initialized{false};
+    std::atomic<bool> antiCrackEnabled{true};
+    std::atomic<bool> enableWindowScan{false};
+    std::atomic<bool> watchdogStarted{false};
+    std::atomic<bool> stopWatchdog{false};
+    std::atomic<bool> terminating{false};
+    AntiCrackAction antiCrackAction = AntiCrackAction::ExitOnly;
+
     std::string lastUsername;
     std::string lastKey;
     std::vector<std::string> allowedHosts;
     std::vector<std::string> pinnedCertHashes;
+
+    std::thread watchdogThread;
+    std::mutex watchdogMutex;
+    std::condition_variable watchdogCv;
+    std::mutex stateMutex;
+
+    std::function<void(const std::string&, const std::string&)> logCallback;
+    std::function<void(const std::string&, const std::string&)> securityCallback;
+
+#ifdef _WIN32
+    HINTERNET hWinHttpSession = NULL;
+    std::mutex httpMutex;
+#endif
+
     std::vector<std::string> crackerSignatures = {
         "ida", "ida64", "idaq", "idaq64", "idaw", "idaw64", "idag", "idag64",
         "x64dbg", "x32dbg", "x96dbg", "ollydbg", "windbg", "immunitydebugger",
@@ -3816,6 +4553,12 @@ private:
         "api_log", "dir_watch", "snxhk", "vmcheck"
     };
 
+    void emitLog(const std::string& level, const std::string& msg) const {
+        if (logCallback) {
+            try { logCallback(level, msg); } catch (...) {}
+        }
+    }
+
     static std::string decodeEmbeddedSecret() {
         const std::vector<uint8_t> masked = { YOUR_APP_SECRET_XOR_BYTES };
         const std::vector<uint8_t> key = { YOUR_APP_SECRET_XOR_KEY };
@@ -3828,21 +4571,49 @@ private:
         return out;
     }
 
+    static std::string computeFileSha256A(const std::string& path) {
+        std::ifstream f(path, std::ios::binary);
+        if (!f.is_open()) return "";
+        detail::Sha256 sha;
+        uint8_t buf[8192];
+        while (f.read(reinterpret_cast<char*>(buf), sizeof(buf)) || f.gcount() > 0) {
+            sha.update(buf, static_cast<size_t>(f.gcount()));
+        }
+        uint8_t digest[32];
+        sha.final(digest);
+        return detail::toHex(digest, 32);
+    }
+
+#ifdef _WIN32
+    static std::string computeFileSha256W(const std::wstring& path) {
+        HANDLE hFile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (hFile == INVALID_HANDLE_VALUE) return "";
+        detail::Sha256 sha;
+        uint8_t buf[8192];
+        DWORD bytesRead = 0;
+        while (ReadFile(hFile, buf, sizeof(buf), &bytesRead, NULL) && bytesRead > 0) {
+            sha.update(buf, static_cast<size_t>(bytesRead));
+        }
+        CloseHandle(hFile);
+        uint8_t digest[32];
+        sha.final(digest);
+        return detail::toHex(digest, 32);
+    }
+
+    static void cleanupOldUpdateBackup() {
+        wchar_t selfPath[MAX_PATH] = {0};
+        if (GetModuleFileNameW(NULL, selfPath, MAX_PATH) > 0) {
+            std::wstring oldExe = std::wstring(selfPath) + L".old";
+            DeleteFileW(oldExe.c_str());
+        }
+    }
+#endif
+
     static std::string getBinaryHash() {
 #ifdef _WIN32
         char path[MAX_PATH] = {0};
         if (GetModuleFileNameA(NULL, path, MAX_PATH) > 0) {
-            std::ifstream f(path, std::ios::binary);
-            if (f.is_open()) {
-                detail::Sha256 sha;
-                uint8_t buf[8192];
-                while (f.read(reinterpret_cast<char*>(buf), sizeof(buf)) || f.gcount() > 0) {
-                    sha.update(buf, static_cast<size_t>(f.gcount()));
-                }
-                uint8_t digest[32];
-                sha.final(digest);
-                return detail::toHex(digest, 32);
-            }
+            return computeFileSha256A(path);
         }
 #endif
         return "";
@@ -3902,42 +4673,58 @@ private:
 #endif
     }
 
-    void parseJsonStringArray(const std::string& raw, const std::string& fieldName, std::vector<std::string>& dest, bool lowerCase = true) {
-        std::string needle = "\"" + fieldName + "\":[";
-        size_t pos = raw.find(needle);
-        if (pos == std::string::npos) return;
-        size_t start = pos + needle.size();
-        size_t end = raw.find("]", start);
-        if (end == std::string::npos) return;
-        std::string arr = raw.substr(start, end - start);
-        size_t q1 = 0;
-        while ((q1 = arr.find("\"", q1)) != std::string::npos) {
-            size_t q2 = arr.find("\"", q1 + 1);
-            if (q2 == std::string::npos) break;
-            std::string val = arr.substr(q1 + 1, q2 - q1 - 1);
-            if (lowerCase) val = toLower(val);
+    void mergeJsonStringArray(const detail::JsonValue* arrNode, std::vector<std::string>& dest, bool lowerCase = true) {
+        if (!arrNode || !arrNode->isArray()) return;
+        for (const auto& item : arrNode->asArray()) {
+            if (!item.isString()) continue;
+            std::string val = lowerCase ? toLower(item.asString()) : item.asString();
             if (!val.empty() && std::find(dest.begin(), dest.end(), val) == dest.end()) {
                 dest.push_back(val);
             }
-            q1 = q2 + 1;
         }
     }
 
-    void reportCrackAndExit(const std::string& detectedTool, const std::string& detectionType, const std::string& username = "", const std::string& key = "") {
-        std::string u = !username.empty() ? username : (!lastUsername.empty() ? lastUsername : user_data.username);
-        std::string k = !key.empty() ? key : lastKey;
-        reqRaw({
-            {"type", "anticrack"},
-            {"name", name},
-            {"ownerid", ownerid},
-            {"sessionid", sessionid},
-            {"hwid", getHwid()},
-            {"username", u},
-            {"key", k},
-            {"detected_tool", detectedTool},
-            {"detection_type", detectionType}
-        });
-        std::cerr << "[ELITE SHIELD] Security violation: cracking/debugging/tampering detected (" << detectedTool << "). HWID and license key permanently blacklisted." << std::endl;
+    // Zero-recursion violation handler: never calls reqRaw() on MITM/host/pin/crypto failures!
+    void handleSecurityViolation(
+        const std::string& detectedTool,
+        const std::string& detectionType,
+        const std::string& username = "",
+        const std::string& key = "",
+        bool allowServerReport = true
+    ) {
+        emitLog("SECURITY", "Violation (" + detectionType + "): " + detectedTool);
+        if (securityCallback) {
+            try { securityCallback(detectionType, detectedTool); } catch (...) {}
+        }
+        bool isHardCryptoOrMitm = (detectionType == "mitm");
+        if (!isHardCryptoOrMitm && antiCrackAction == AntiCrackAction::CallbackOnly) {
+            return;
+        }
+        // Re-entrancy guard prevents any stack overflow / infinite recursion
+        if (terminating.exchange(true)) {
+#ifdef _WIN32
+            ExitProcess(1);
+#else
+            _exit(1);
+#endif
+        }
+        // Only report to server when AutoBlacklist is opted-in AND channel is NOT compromised
+        if (allowServerReport && !isHardCryptoOrMitm && antiCrackAction == AntiCrackAction::AutoBlacklist) {
+            std::string u = !username.empty() ? username : (!lastUsername.empty() ? lastUsername : user_data.username);
+            std::string k = !key.empty() ? key : lastKey;
+            reqRaw({
+                {"type", "anticrack"},
+                {"name", name},
+                {"ownerid", ownerid},
+                {"sessionid", sessionid},
+                {"hwid", getHwid()},
+                {"username", u},
+                {"key", k},
+                {"detected_tool", detectedTool},
+                {"detection_type", detectionType}
+            }, /*allowViolationTrigger=*/false);
+        }
+        std::cerr << "[ELITE SHIELD v5.0] Security violation detected (" << detectionType << ": " << detectedTool << "). Terminating." << std::endl;
 #ifdef _WIN32
         ExitProcess(1);
 #else
@@ -3953,6 +4740,17 @@ private:
 
     static BOOL CALLBACK enumWinProc(HWND hwnd, LPARAM lp) {
         if (!IsWindowVisible(hwnd)) return TRUE;
+        // Skip browsers, editors, and UWP containers to eliminate false positives on tab titles
+        char clsBuf[128] = {0};
+        if (GetClassNameA(hwnd, clsBuf, sizeof(clsBuf) - 1) > 0) {
+            std::string cls = toLower(std::string(clsBuf));
+            if (cls.find("chrome_widgetwin") != std::string::npos ||
+                cls.find("mozillawindowclass") != std::string::npos ||
+                cls.find("applicationframewindow") != std::string::npos ||
+                cls == "notepad" || cls == "cabinetwclass") {
+                return TRUE;
+            }
+        }
         char buf[256] = {0};
         int len = GetWindowTextA(hwnd, buf, sizeof(buf) - 1);
         if (len <= 0) return TRUE;
@@ -3970,13 +4768,13 @@ private:
 #endif
 
     void scanAntiCrack(const std::string& username = "", const std::string& key = "") {
-        if (!antiCrackEnabled) return;
+        if (!antiCrackEnabled.load()) return;
 #ifdef _WIN32
         // 1. Native + Remote + NtQueryInformationProcess Debugger Checks
         BOOL remoteDbg = FALSE;
         CheckRemoteDebuggerPresent(GetCurrentProcess(), &remoteDbg);
         if (IsDebuggerPresent() || remoteDbg) {
-            reportCrackAndExit("IsDebuggerPresent", "debugger", username, key);
+            handleSecurityViolation("IsDebuggerPresent", "debugger", username, key);
         }
         {
             typedef long (NTAPI *pNtQueryInformationProcess)(HANDLE, ULONG, PVOID, ULONG, PULONG);
@@ -3986,21 +4784,21 @@ private:
                 if (fnQuery) {
                     uintptr_t dbgPort = 0;
                     if (fnQuery(GetCurrentProcess(), 0x7, &dbgPort, sizeof(dbgPort), NULL) == 0 && dbgPort != 0) {
-                        reportCrackAndExit("NtQuery_ProcessDebugPort", "debugger", username, key);
+                        handleSecurityViolation("NtQuery_ProcessDebugPort", "debugger", username, key);
                     }
                     HANDLE dbgObj = NULL;
                     if (fnQuery(GetCurrentProcess(), 0x1E, &dbgObj, sizeof(dbgObj), NULL) == 0 && dbgObj != NULL) {
-                        reportCrackAndExit("NtQuery_ProcessDebugObject", "debugger", username, key);
+                        handleSecurityViolation("NtQuery_ProcessDebugObject", "debugger", username, key);
                     }
                     DWORD dbgFlags = 1;
                     if (fnQuery(GetCurrentProcess(), 0x1F, &dbgFlags, sizeof(dbgFlags), NULL) == 0 && dbgFlags == 0) {
-                        reportCrackAndExit("NtQuery_ProcessDebugFlags", "debugger", username, key);
+                        handleSecurityViolation("NtQuery_ProcessDebugFlags", "debugger", username, key);
                     }
                 }
             }
         }
 
-        // 1b. Inline API Hook / INT3 Software Breakpoint Scanner (catches ScyllaHide, Frida, x64dbg detours)
+        // 1b. Inline API Hook / INT3 Software Breakpoint Scanner
         {
             const char* hookTargets[3][2] = {
                 {"ntdll.dll", "NtSetInformationThread"},
@@ -4013,7 +4811,7 @@ private:
                 if (fp) {
                     uint8_t b0 = *reinterpret_cast<const uint8_t*>(fp);
                     if (b0 == 0xCC || b0 == 0xE9 || b0 == 0xEB) {
-                        reportCrackAndExit(std::string("api_hook:") + hookTargets[hi][1], "hook", username, key);
+                        handleSecurityViolation(std::string("api_hook:") + hookTargets[hi][1], "hook", username, key);
                     }
                 }
             }
@@ -4031,7 +4829,7 @@ private:
                         for (const auto& badMod : injectedModules) {
                             if (!badMod.empty() && mname.find(toLower(badMod)) != std::string::npos) {
                                 CloseHandle(msnap);
-                                reportCrackAndExit(std::string("injected_dll:") + me.szModule, "injection", username, key);
+                                handleSecurityViolation(std::string("injected_dll:") + me.szModule, "injection", username, key);
                             }
                         }
                     } while (Module32Next(msnap, &me));
@@ -4046,7 +4844,7 @@ private:
         ctx.ContextFlags = CONTEXT_DEBUG_REGISTERS;
         if (GetThreadContext(GetCurrentThread(), &ctx)) {
             if (ctx.Dr0 != 0 || ctx.Dr1 != 0 || ctx.Dr2 != 0 || ctx.Dr3 != 0) {
-                reportCrackAndExit("HardwareBreakpoint_DRx", "debugger", username, key);
+                handleSecurityViolation("HardwareBreakpoint_DRx", "debugger", username, key);
             }
         }
 
@@ -4056,7 +4854,7 @@ private:
         for (uint32_t i = 0; i < 100000; ++i) acc ^= (i * 2654435761u);
         ULONGLONG dt = GetTickCount64() - t0;
         if (dt > 800 && acc != 0xFFFFFFFFu) {
-            reportCrackAndExit("TimingAnomaly_SingleStep", "debugger", username, key);
+            handleSecurityViolation("TimingAnomaly_SingleStep", "debugger", username, key);
         }
 
         // 4. Kernel Anti-Debug / Cheat / HTTP Debugger Driver Device Scan
@@ -4064,42 +4862,42 @@ private:
             HANDLE hDrv = CreateFileA(drv.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
             if (hDrv != INVALID_HANDLE_VALUE) {
                 CloseHandle(hDrv);
-                reportCrackAndExit("kernel_driver:" + drv, "driver", username, key);
+                handleSecurityViolation("kernel_driver:" + drv, "driver", username, key);
             }
         }
 
-        // 5. Visible Debugger / Cracker Window Title Scan
-        {
+        // 5. Optional Window Title Scan (off by default; skips browsers/editors when enabled)
+        if (enableWindowScan.load()) {
             EnumWinCtx wctx{ &crackerWindowKeywords, "" };
             EnumWindows(enumWinProc, reinterpret_cast<LPARAM>(&wctx));
             if (!wctx.matched.empty()) {
-                reportCrackAndExit(wctx.matched, "window", username, key);
+                handleSecurityViolation(wctx.matched, "window", username, key);
             }
         }
 
-        // 6. Windows Hosts File Tampering Check
+        // 6. Hosts File Tampering Check (catches loopback, LAN, AND VPS IP redirects!)
         {
-            std::string hostTarget = baseUrl;
-            size_t schemePos = hostTarget.find("://");
-            if (schemePos != std::string::npos) hostTarget = hostTarget.substr(schemePos + 3);
-            size_t slashPos = hostTarget.find("/");
-            if (slashPos != std::string::npos) hostTarget = hostTarget.substr(0, slashPos);
-            hostTarget = toLower(hostTarget);
-
+            std::string hostTarget = extractHostFromUrl(baseUrl);
             std::ifstream hf("C:\\Windows\\System32\\drivers\\etc\\hosts");
             if (hf.is_open() && !hostTarget.empty()) {
                 std::string line;
                 while (std::getline(hf, line)) {
                     size_t hashPos = line.find('#');
                     if (hashPos != std::string::npos) line = line.substr(0, hashPos);
-                    if (toLower(line).find(hostTarget) != std::string::npos) {
-                        reportCrackAndExit("hosts_tamper:" + hostTarget, "hosts", username, key);
+                    std::istringstream iss(toLower(line));
+                    std::string ipTok, hostTok;
+                    if (iss >> ipTok) {
+                        while (iss >> hostTok) {
+                            if (hostTok == hostTarget) {
+                                handleSecurityViolation("hosts_tamper:" + hostTarget + "->" + ipTok, "mitm", username, key, /*allowServerReport=*/false);
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // 7. Running Process Scan against Built-In + Server-Synced Signatures
+        // 7. Exact Process Scan (eliminates false-positive substring matches!)
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if (snap != INVALID_HANDLE_VALUE) {
             PROCESSENTRY32 pe;
@@ -4115,10 +4913,9 @@ private:
                         if (sig.size() > 4 && sig.substr(sig.size() - 4) == ".exe") {
                             sig = sig.substr(0, sig.size() - 4);
                         }
-                        if (sig.empty()) continue;
-                        if ((sig.size() < 3 && pname == sig) || (sig.size() >= 3 && (pname == sig || pname.find(sig) != std::string::npos))) {
+                        if (!sig.empty() && pname == sig) {
                             CloseHandle(snap);
-                            reportCrackAndExit(std::string(pe.szExeFile), "process", username, key);
+                            handleSecurityViolation(std::string(pe.szExeFile), "process", username, key);
                         }
                     }
                 } while (Process32Next(snap, &pe));
@@ -4129,29 +4926,45 @@ private:
     }
 
     void startAntiCrackWatchdog() {
-        if (watchdogStarted || !antiCrackEnabled) return;
-        watchdogStarted = true;
-        std::thread([this]() {
+        bool expected = false;
+        if (!watchdogStarted.compare_exchange_strong(expected, true)) return;
+        stopWatchdog.store(false);
+        watchdogThread = std::thread([this]() {
             hideThreadFromDebugger();
             int ticks = 0;
-            while (true) {
-                std::this_thread::sleep_for(std::chrono::seconds(3));
-                this->scanAntiCrack();
+            std::unique_lock<std::mutex> lk(watchdogMutex);
+            while (!stopWatchdog.load()) {
+                if (watchdogCv.wait_for(lk, std::chrono::seconds(3), [this]() { return stopWatchdog.load(); })) {
+                    break;
+                }
+                lk.unlock();
+                if (antiCrackEnabled.load()) {
+                    this->scanAntiCrack();
+                }
                 ticks++;
-                // Live Ban / Revocation Heartbeat every ~18 seconds (faster than AuthLX 20s)
-                if (ticks % 6 == 0 && this->initialized && !this->sessionid.empty()) {
+                // Live Ban / Revocation Heartbeat every ~18 seconds
+                if (ticks % 6 == 0 && this->initialized.load() && !this->sessionid.empty() && !stopWatchdog.load()) {
                     try {
                         if (!this->check()) {
-#ifdef _WIN32
-                            ExitProcess(1);
-#else
-                            _exit(1);
-#endif
+                            handleSecurityViolation("session_revoked_or_banned", "session", "", "", /*allowServerReport=*/false);
                         }
                     } catch (...) {}
                 }
+                lk.lock();
             }
-        }).detach();
+        });
+    }
+
+    void stopWatchdogThread() {
+        if (!watchdogStarted.exchange(false)) return;
+        {
+            std::lock_guard<std::mutex> lk(watchdogMutex);
+            stopWatchdog.store(true);
+        }
+        watchdogCv.notify_all();
+        if (watchdogThread.joinable()) {
+            watchdogThread.join();
+        }
     }
 
     static std::string urlEncode(const std::string& val) {
@@ -4197,6 +5010,24 @@ private:
         return ws;
     }
 
+    // RAII Reusable WinHTTP Session (opened once, closed cleanly in ~api())
+    HINTERNET ensureWinHttpSession() {
+        std::lock_guard<std::mutex> lk(httpMutex);
+        if (!hWinHttpSession) {
+            hWinHttpSession = WinHttpOpen(
+                L"ELITE-SHIELD-V5/5.0",
+                WINHTTP_ACCESS_TYPE_NO_PROXY,
+                WINHTTP_NO_PROXY_NAME,
+                WINHTTP_NO_PROXY_BYPASS,
+                0
+            );
+            if (hWinHttpSession) {
+                WinHttpSetTimeouts(hWinHttpSession, 10000, 10000, 10000, 15000);
+            }
+        }
+        return hWinHttpSession;
+    }
+
     static std::string certSha256Hex(PCCERT_CONTEXT pCert) {
         if (!pCert) return "";
         BYTE hash[32] = {0};
@@ -4221,12 +5052,10 @@ private:
             return false;
         }
         bool matched = false;
-        // 1. Check leaf certificate
         std::string leafHash = certSha256Hex(pCert);
         for (const auto& pin : pinnedCertHashes) {
             if (leafHash == pin) { matched = true; break; }
         }
-        // 2. Chain-Aware verification (matches leaf, intermediate, or root CA pin)
         if (!matched) {
             CERT_CHAIN_PARA chainPara;
             std::memset(&chainPara, 0, sizeof(chainPara));
@@ -4249,10 +5078,13 @@ private:
         return matched;
     }
 
-    std::string reqRaw(const std::map<std::string, std::string>& params) {
+    std::string reqRaw(const std::map<std::string, std::string>& params, bool allowViolationTrigger = true) {
         std::string url = baseUrl + "/";
         if (!isHostAllowed(url)) {
-            reportCrackAndExit("host_lock_violation:" + extractHostFromUrl(url), "mitm");
+            if (allowViolationTrigger) {
+                handleSecurityViolation("host_lock_violation:" + extractHostFromUrl(url), "mitm", "", "", /*allowServerReport=*/false);
+            }
+            return "{}";
         }
         std::string body;
         for (const auto& kv : params) {
@@ -4272,17 +5104,19 @@ private:
         uc.dwUrlPathLength = 2047;
         if (!WinHttpCrackUrl(wUrl.c_str(), (DWORD)wUrl.size(), 0, &uc)) return "{}";
 
-        // Native Zero-Dependency WinHTTP with Direct No-Proxy Bypass
-        HINTERNET hSession = WinHttpOpen(L"ELITE-SHIELD-V4/4.0", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        HINTERNET hSession = ensureWinHttpSession();
         if (!hSession) return "{}";
-        WinHttpSetTimeouts(hSession, 10000, 10000, 10000, 15000);
 
         HINTERNET hConnect = WinHttpConnect(hSession, hostBuf, uc.nPort, 0);
-        if (!hConnect) { WinHttpCloseHandle(hSession); return "{}"; }
+        if (!hConnect) return "{}";
 
         DWORD reqFlags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
         HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"POST", pathBuf[0] ? pathBuf : L"/", NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, reqFlags);
-        if (!hRequest) { WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return "{}"; }
+        if (!hRequest) { WinHttpCloseHandle(hConnect); return "{}"; }
+
+        // Prevent silent downgrade or cross-host redirect spoofing
+        DWORD redirPolicy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+        WinHttpSetOption(hRequest, WINHTTP_OPTION_REDIRECT_POLICY, &redirPolicy, sizeof(redirPolicy));
 
         std::wstring headers = L"Content-Type: application/x-www-form-urlencoded\r\n";
         BOOL ok = WinHttpSendRequest(
@@ -4295,8 +5129,10 @@ private:
             if ((reqFlags & WINHTTP_FLAG_SECURE) && !verifyWinHttpCertPinning(hRequest)) {
                 WinHttpCloseHandle(hRequest);
                 WinHttpCloseHandle(hConnect);
-                WinHttpCloseHandle(hSession);
-                reportCrackAndExit("tls_cert_pin_mismatch", "mitm");
+                if (allowViolationTrigger) {
+                    handleSecurityViolation("tls_cert_pin_mismatch", "mitm", "", "", /*allowServerReport=*/false);
+                }
+                return "{}";
             }
             DWORD avail = 0;
             while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
@@ -4309,12 +5145,15 @@ private:
         }
         WinHttpCloseHandle(hRequest);
         WinHttpCloseHandle(hConnect);
-        WinHttpCloseHandle(hSession);
         return resp.empty() ? "{}" : resp;
     }
 
+    // Hardened Auto-Updater Downloader: HTTPS-only + Host Lock + Cert Pinning + No Redirects!
     bool winHttpDownloadToFile(const std::string& downloadUrl, const std::wstring& destPath) {
-        if (!isHostAllowed(downloadUrl)) return false;
+        if (!isHostAllowed(downloadUrl)) {
+            emitLog("ERROR", "Update blocked by Host Locking: " + downloadUrl);
+            return false;
+        }
         std::wstring wUrl = utf8ToWide(downloadUrl);
         URL_COMPONENTS uc;
         std::memset(&uc, 0, sizeof(uc));
@@ -4327,18 +5166,32 @@ private:
         uc.dwUrlPathLength = 2047;
         if (!WinHttpCrackUrl(wUrl.c_str(), (DWORD)wUrl.size(), 0, &uc)) return false;
 
-        HINTERNET hSession = WinHttpOpen(L"ELITE-SHIELD-V4/4.0", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        // Strictly refuse non-HTTPS update URLs (eliminates AuthLX HTTP downgrade flaw)
+        if (uc.nScheme != INTERNET_SCHEME_HTTPS) {
+            emitLog("ERROR", "Update rejected: non-HTTPS download URL is forbidden");
+            return false;
+        }
+
+        HINTERNET hSession = ensureWinHttpSession();
         if (!hSession) return false;
-        WinHttpSetTimeouts(hSession, 10000, 15000, 15000, 60000);
         HINTERNET hConnect = WinHttpConnect(hSession, hostBuf, uc.nPort, 0);
-        if (!hConnect) { WinHttpCloseHandle(hSession); return false; }
-        DWORD reqFlags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
-        HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", pathBuf[0] ? pathBuf : L"/", NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, reqFlags);
-        if (!hRequest) { WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return false; }
+        if (!hConnect) return false;
+        HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", pathBuf[0] ? pathBuf : L"/", NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+        if (!hRequest) { WinHttpCloseHandle(hConnect); return false; }
+
+        // Block arbitrary redirects to unpinned hosts
+        DWORD redirNever = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        WinHttpSetOption(hRequest, WINHTTP_OPTION_REDIRECT_POLICY, &redirNever, sizeof(redirNever));
 
         bool success = false;
         if (WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
             WinHttpReceiveResponse(hRequest, NULL)) {
+            if (!verifyWinHttpCertPinning(hRequest)) {
+                emitLog("ERROR", "Update rejected: TLS certificate pin mismatch");
+                WinHttpCloseHandle(hRequest);
+                WinHttpCloseHandle(hConnect);
+                return false;
+            }
             DWORD statusCode = 0, statusSize = sizeof(statusCode);
             WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, NULL, &statusCode, &statusSize, NULL);
             if (statusCode >= 200 && statusCode < 300) {
@@ -4358,7 +5211,6 @@ private:
         }
         WinHttpCloseHandle(hRequest);
         WinHttpCloseHandle(hConnect);
-        WinHttpCloseHandle(hSession);
         return success;
     }
 #else
@@ -4367,10 +5219,13 @@ private:
         return s * n;
     }
 
-    std::string reqRaw(const std::map<std::string, std::string>& params) {
+    std::string reqRaw(const std::map<std::string, std::string>& params, bool allowViolationTrigger = true) {
         std::string url = baseUrl + "/";
         if (!isHostAllowed(url)) {
-            reportCrackAndExit("host_lock_violation:" + extractHostFromUrl(url), "mitm");
+            if (allowViolationTrigger) {
+                handleSecurityViolation("host_lock_violation:" + extractHostFromUrl(url), "mitm", "", "", /*allowServerReport=*/false);
+            }
+            return "{}";
         }
         CURL* c = curl_easy_init();
         if (!c) return "{}";
@@ -4394,126 +5249,115 @@ private:
     }
 #endif
 
-    std::string jsonVal(const std::string& json, const std::string& key) {
-        size_t idx = json.find("\"" + key + "\"");
-        if (idx == std::string::npos) return "";
-        size_t colon = json.find(":", idx);
-        if (colon == std::string::npos) return "";
-        size_t start = colon + 1;
-        while (start < json.length() && (json[start] == ' ' || json[start] == '\t')) start++;
-        if (start >= json.length()) return "";
-        size_t end;
-        if (json[start] == '"') {
-            start++;
-            end = json.find("\"", start);
-        } else {
-            end = json.find(",", start);
-            size_t brace = json.find("}", start);
-            if (end == std::string::npos || (brace != std::string::npos && brace < end)) end = brace;
+    // Full-Body Canonical JSON Dual Cryptographic Verifier (ELITE SHIELD v5.0)
+    // Authenticates 100% of EVERY field in the parsed RFC 8259 JSON AST!
+    detail::JsonValue verifyAndParseResponse(const std::string& raw, const std::string& sentNonce, const std::string& expectedMode) {
+        detail::JsonValue root;
+        if (raw == "Syndex_Invalid" || raw == "KeyAuth_Invalid" || raw.empty()) {
+            return root;
         }
-        if (end == std::string::npos) return "";
-        return json.substr(start, end - start);
-    }
+        if (!detail::JsonValue::parse(raw, root) || !root.isObject()) {
+            handleSecurityViolation("response_tamper:invalid_json_ast", "mitm", "", "", /*allowServerReport=*/false);
+        }
 
-    void verifyResponseSignature(const std::string& raw, const std::string& sentNonce, const std::string& expectedMode) {
-        if (raw == "Syndex_Invalid" || raw == "KeyAuth_Invalid" || raw.empty()) return;
-        std::string respNonce = jsonVal(raw, "nonce");
-        std::string serverTs = jsonVal(raw, "server_ts");
-        std::string sig = jsonVal(raw, "sig");
-        std::string edSig = jsonVal(raw, "ed25519_sig");
-        std::string sigMode = jsonVal(raw, "sig_mode");
+        std::string respNonce = root.getString("nonce");
+        std::string serverTs = root.getString("server_ts");
+        std::string sig = root.getString("sig");
+        std::string edSig = root.getString("ed25519_sig");
+        std::string sigMode = root.getString("sig_mode");
+        std::string sigVer = root.getString("sig_ver");
 
         if (sig.empty() || serverTs.empty() || respNonce != sentNonce) {
-            reportCrackAndExit("response_tamper:missing_or_mismatched_sig", "mitm");
+            handleSecurityViolation("response_tamper:missing_or_mismatched_sig", "mitm", "", "", /*allowServerReport=*/false);
+        }
+        if (sigVer != "5") {
+            handleSecurityViolation("response_tamper:sig_version_downgrade", "mitm", "", "", /*allowServerReport=*/false);
         }
         try {
             long long srvTs = std::stoll(serverTs);
             long long nowTs = static_cast<long long>(std::time(nullptr));
             if (std::llabs(nowTs - srvTs) > 300) {
-                reportCrackAndExit("response_tamper:expired_server_ts", "mitm");
+                handleSecurityViolation("response_tamper:expired_server_ts", "mitm", "", "", /*allowServerReport=*/false);
             }
         } catch (...) {
-            reportCrackAndExit("response_tamper:bad_server_ts", "mitm");
+            handleSecurityViolation("response_tamper:bad_server_ts", "mitm", "", "", /*allowServerReport=*/false);
         }
 
         std::string sigKey;
         if (expectedMode == "v2") {
             if (sigMode != "v2") {
-                reportCrackAndExit("response_tamper:sig_downgrade", "mitm");
+                handleSecurityViolation("response_tamper:sig_downgrade", "mitm", "", "", /*allowServerReport=*/false);
             }
             sigKey = secret + ":" + sentNonce;
         } else {
             sigKey = "EA2:" + ownerid + ":" + name + ":" + sentNonce;
         }
 
-        std::string resSuccess = jsonVal(raw, "success");
-        std::string okBit = (resSuccess == "true") ? "1" : "0";
-        std::string respSess = jsonVal(raw, "sessionid");
-        std::string respOid = jsonVal(raw, "ownerid");
-        std::string respUser = "";
-        size_t infoPos = raw.find("\"info\":");
-        if (infoPos != std::string::npos) {
-            respUser = jsonVal(raw.substr(infoPos), "username");
-        }
-        std::string sigMsg = okBit + "|" + respSess + "|" + respOid + "|" + sentNonce + "|" + serverTs + "|" + respUser;
-        // Layer 1: Symmetric HMAC-SHA256 verification
-        std::string expectedSig = detail::hmacSha256Hex(sigKey, sigMsg);
+        // Canonicalize the ENTIRE JSON payload (every single nested object/array/field except sig & ed25519_sig)
+        std::string canonicalPayload = root.toCanonicalJson({ "sig", "ed25519_sig" });
+
+        // Layer 1: Full-Body Symmetric HMAC-SHA256
+        std::string expectedSig = detail::hmacSha256Hex(sigKey, canonicalPayload);
         if (!detail::constantTimeEquals(sig, expectedSig)) {
-            reportCrackAndExit("response_tamper:invalid_hmac_sig", "mitm");
+            handleSecurityViolation("response_tamper:invalid_fullbody_hmac_sig", "mitm", "", "", /*allowServerReport=*/false);
         }
-        // Layer 2: Asymmetric RFC 8032 Ed25519 verification (unforgeable even if RAM secret is dumped)
+        // Layer 2: Full-Body Asymmetric RFC 8032 Ed25519 (unforgeable even in zero-secret mode or RAM dump!)
         if (ed25519PublicKey.size() == 64) {
-            if (edSig.size() != 128 || !detail::Ed25519::verifyHex(edSig, sigMsg, ed25519PublicKey)) {
-                reportCrackAndExit("response_tamper:invalid_ed25519_sig", "mitm");
+            if (edSig.size() != 128 || !detail::Ed25519::verifyHex(edSig, canonicalPayload, ed25519PublicKey)) {
+                handleSecurityViolation("response_tamper:invalid_fullbody_ed25519_sig", "mitm", "", "", /*allowServerReport=*/false);
             }
         }
+        return root;
     }
 
-    std::string reqAuth(std::map<std::string, std::string> params) {
+    detail::JsonValue reqAuthJson(std::map<std::string, std::string> params, std::string* rawOut = nullptr) {
         std::string sentNonce = generateNonce();
         std::string tsStr = std::to_string(static_cast<long long>(std::time(nullptr)));
         std::string expectedMode = "v1";
         params["nonce"] = sentNonce;
         params["ts"] = tsStr;
+        params["sig_ver"] = "5";
         if (!secret.empty()) {
             expectedMode = "v2";
             params["sig_mode"] = "v2";
-            // Zero-Plaintext-Secret Proof: secret NEVER crosses the wire in plaintext
             params["client_proof"] = detail::hmacSha256Hex(secret, sentNonce + "|" + tsStr + "|" + ownerid + "|" + name);
         } else {
             params["sig_mode"] = "v1";
         }
-        std::string raw = reqRaw(params);
-        verifyResponseSignature(raw, sentNonce, expectedMode);
-        return raw;
+        std::string raw = reqRaw(params, /*allowViolationTrigger=*/true);
+        if (rawOut) *rawOut = raw;
+        return verifyAndParseResponse(raw, sentNonce, expectedMode);
     }
 
     void checkInit() {
-        if (!initialized) {
+        if (!initialized.load()) {
             throw std::runtime_error("Call init() first before authenticating");
         }
     }
 
-    void parseSubscriptions(const std::string& raw) {
+    void populateUserData(const detail::JsonValue& root) {
+        const detail::JsonValue* info = root.get("info");
+        if (!info || !info->isObject()) return;
+        user_data.username = info->getString("username");
+        user_data.ip = info->getString("ip");
+        user_data.hwid = info->getString("hwid");
+        user_data.createdate = info->getString("createdate");
+        user_data.lastlogin = info->getString("lastlogin");
+        parseSubscriptions(info);
+    }
+
+    void parseSubscriptions(const detail::JsonValue* infoNode) {
         user_data.subscriptions.clear();
-        size_t sub_pos = raw.find("\"subscriptions\":[");
-        if (sub_pos != std::string::npos) {
-            size_t end_array = raw.find("]", sub_pos);
-            if (end_array != std::string::npos) {
-                std::string sub_arr = raw.substr(sub_pos + 17, end_array - (sub_pos + 17));
-                size_t obj_start = 0;
-                while ((obj_start = sub_arr.find("{", obj_start)) != std::string::npos) {
-                    size_t obj_end = sub_arr.find("}", obj_start);
-                    if (obj_end == std::string::npos) break;
-                    std::string obj_str = sub_arr.substr(obj_start, obj_end - obj_start + 1);
-                    SubscriptionData sub_data;
-                    sub_data.subscription = jsonVal(obj_str, "subscription");
-                    sub_data.expiry = jsonVal(obj_str, "expiry");
-                    sub_data.timeleft = jsonVal(obj_str, "timeleft");
-                    user_data.subscriptions.push_back(sub_data);
-                    obj_start = obj_end + 1;
-                }
-            }
+        if (!infoNode || !infoNode->isObject()) return;
+        const detail::JsonValue* subs = infoNode->get("subscriptions");
+        if (!subs || !subs->isArray()) return;
+        for (const auto& item : subs->asArray()) {
+            if (!item.isObject()) continue;
+            SubscriptionData sub_data;
+            sub_data.subscription = item.getString("subscription");
+            sub_data.expiry = item.getString("expiry");
+            sub_data.timeleft = item.getString("timeleft");
+            user_data.subscriptions.push_back(std::move(sub_data));
         }
     }
 
@@ -4526,12 +5370,17 @@ public:
     ResponseClass response;
     AppDataClass app_data;
 
+    // Non-copyable RAII object (prevents dangling watchdog threads or double-closed WinHTTP handles)
+    api(const api&) = delete;
+    api& operator=(const api&) = delete;
+
     api(
         const std::string& name,
         const std::string& ownerid,
         const std::string& version,
         const std::string& baseUrl = "https://auth.excheatsofficial.xyz",
-        const std::string& appSecret = ""
+        const std::string& appSecret = "",
+        const SecurityConfig& secCfg = SecurityConfig{}
     ) {
         if (ownerid.length() != 10) {
             throw std::invalid_argument("Invalid OwnerID - must be 10 characters");
@@ -4544,6 +5393,25 @@ public:
             this->baseUrl.pop_back();
         }
         this->secret = appSecret.empty() ? decodeEmbeddedSecret() : appSecret;
+        this->antiCrackEnabled.store(secCfg.antiCrackEnabled);
+        this->antiCrackAction = secCfg.antiCrackAction;
+        this->enableWindowScan.store(secCfg.enableWindowScan);
+        setAllowedHosts(secCfg.allowedHosts);
+        for (const auto& p : secCfg.pinnedCertHashes) addPinnedCert(p);
+#ifdef _WIN32
+        cleanupOldUpdateBackup();
+#endif
+    }
+
+    ~api() {
+        stopWatchdogThread();
+#ifdef _WIN32
+        std::lock_guard<std::mutex> lk(httpMutex);
+        if (hWinHttpSession) {
+            WinHttpCloseHandle(hWinHttpSession);
+            hWinHttpSession = NULL;
+        }
+#endif
     }
 
     // Optional Anti-Dump Helper: wipe in-memory PE header so Scylla/KsDumper cannot reconstruct binary
@@ -4558,6 +5426,26 @@ public:
 #endif
     }
 
+    // Structured Telemetry & Security Configuration
+    void setLogCallback(std::function<void(const std::string&, const std::string&)> cb) { logCallback = std::move(cb); }
+    void setSecurityCallback(std::function<void(const std::string&, const std::string&)> cb) { securityCallback = std::move(cb); }
+    void setAntiCrackEnabled(bool enabled) { antiCrackEnabled.store(enabled); }
+    void setAntiCrackAction(AntiCrackAction action) { antiCrackAction = action; }
+    void setWindowScanEnabled(bool enabled) { enableWindowScan.store(enabled); }
+    void enableZeroSecretMode() { secret.clear(); } // Uses pure Full-Body Ed25519 with zero client secret!
+
+    SecurityStatus getSecurityStatus() const {
+        SecurityStatus st;
+        st.ed25519FullBodyActive = (ed25519PublicKey.size() == 64);
+        st.zeroSecretMode = secret.empty();
+        st.hmacDualLayerActive = !secret.empty();
+        st.pinnedCertCount = pinnedCertHashes.size();
+        st.allowedHostCount = allowedHosts.size();
+        st.antiCrackEnabled = antiCrackEnabled.load();
+        st.antiCrackAction = antiCrackAction;
+        return st;
+    }
+
     void init() {
         hideThreadFromDebugger();
         scanAntiCrack();
@@ -4569,31 +5457,37 @@ public:
             {"hwid", getHwid()},
             {"hash", getBinaryHash()}
         };
-        std::string raw = reqAuth(data);
+        std::string raw;
+        detail::JsonValue root = reqAuthJson(data, &raw);
         if (raw == "Syndex_Invalid" || raw == "KeyAuth_Invalid") {
             response.success = false;
             response.message = "Application not found";
             throw std::runtime_error("Application not found");
         }
-        std::string resOwner = jsonVal(raw, "ownerid");
-        std::string resSuccess = jsonVal(raw, "success");
+        std::string resOwner = root.getString("ownerid");
+        bool resSuccess = root.getBool("success");
 
-        if (resOwner == ownerid || resSuccess == "false") {
-            response.success = (resSuccess == "true");
-            response.message = jsonVal(raw, "message");
+        if (resOwner == ownerid || !resSuccess) {
+            response.success = resSuccess;
+            response.message = root.getString("message");
             if (response.success) {
-                sessionid = jsonVal(raw, "sessionid");
-                initialized = true;
-                app_data.numUsers = jsonVal(raw, "numUsers");
-                app_data.numOnlineUsers = jsonVal(raw, "numOnlineUsers");
-                app_data.numKeys = jsonVal(raw, "numKeys");
-                app_data.version = jsonVal(raw, "version");
-                std::string acEnabled = jsonVal(raw, "enabled");
-                if (acEnabled == "false") antiCrackEnabled = false;
-                parseJsonStringArray(raw, "signatures", crackerSignatures, true);
-                parseJsonStringArray(raw, "windowKeywords", crackerWindowKeywords, true);
-                parseJsonStringArray(raw, "kernelDrivers", kernelDriverDevices, false);
-                parseJsonStringArray(raw, "injectedModules", injectedModules, true);
+                sessionid = root.getString("sessionid");
+                initialized.store(true);
+                if (const detail::JsonValue* ai = root.get("appinfo"); ai && ai->isObject()) {
+                    app_data.numUsers = ai->getString("numUsers");
+                    app_data.numOnlineUsers = ai->getString("numOnlineUsers");
+                    app_data.numKeys = ai->getString("numKeys");
+                    app_data.version = ai->getString("version");
+                    if (const detail::JsonValue* ac = ai->get("antiCrack"); ac && ac->isObject()) {
+                        if (ac->has("enabled") && !ac->getBool("enabled", true)) {
+                            antiCrackEnabled.store(false);
+                        }
+                        mergeJsonStringArray(ac->get("signatures"), crackerSignatures, true);
+                        mergeJsonStringArray(ac->get("windowKeywords"), crackerWindowKeywords, true);
+                        mergeJsonStringArray(ac->get("kernelDrivers"), kernelDriverDevices, false);
+                        mergeJsonStringArray(ac->get("injectedModules"), injectedModules, true);
+                    }
+                }
                 scanAntiCrack();
                 startAntiCrackWatchdog();
             }
@@ -4612,9 +5506,9 @@ public:
             {"hwid", getHwid()},
             {"username", !user_data.username.empty() ? user_data.username : lastUsername}
         };
-        std::string raw = reqAuth(data);
-        response.success = (jsonVal(raw, "success") == "true");
-        response.message = jsonVal(raw, "message");
+        detail::JsonValue root = reqAuthJson(data);
+        response.success = root.getBool("success");
+        response.message = root.getString("message");
         return response.success;
     }
 
@@ -4628,9 +5522,9 @@ public:
             {"ownerid", ownerid},
             {"hwid", getHwid()}
         };
-        std::string raw = reqAuth(data);
-        response.success = (jsonVal(raw, "success") == "true");
-        response.message = jsonVal(raw, "message");
+        detail::JsonValue root = reqAuthJson(data);
+        response.success = root.getBool("success");
+        response.message = root.getString("message");
         return response.success ? response.message : "";
     }
 
@@ -4647,21 +5541,14 @@ public:
             {"name", name},
             {"ownerid", ownerid}
         };
-        std::string raw = reqAuth(data);
-        std::string resOwner = jsonVal(raw, "ownerid");
-        std::string resSuccess = jsonVal(raw, "success");
+        detail::JsonValue root = reqAuthJson(data);
+        std::string resOwner = root.getString("ownerid");
+        bool resSuccess = root.getBool("success");
 
-        if (resOwner == ownerid || resSuccess == "false") {
-            response.success = (resSuccess == "true");
-            response.message = jsonVal(raw, "message");
-            if (response.success) {
-                user_data.username = jsonVal(raw, "username");
-                user_data.ip = jsonVal(raw, "ip");
-                user_data.hwid = jsonVal(raw, "hwid");
-                user_data.createdate = jsonVal(raw, "createdate");
-                user_data.lastlogin = jsonVal(raw, "lastlogin");
-                parseSubscriptions(raw);
-            }
+        if (resOwner == ownerid || !resSuccess) {
+            response.success = resSuccess;
+            response.message = root.getString("message");
+            if (response.success) populateUserData(root);
         } else {
             throw std::runtime_error("OwnerID mismatch or security error");
         }
@@ -4679,21 +5566,14 @@ public:
             {"name", name},
             {"ownerid", ownerid}
         };
-        std::string raw = reqAuth(data);
-        std::string resOwner = jsonVal(raw, "ownerid");
-        std::string resSuccess = jsonVal(raw, "success");
+        detail::JsonValue root = reqAuthJson(data);
+        std::string resOwner = root.getString("ownerid");
+        bool resSuccess = root.getBool("success");
 
-        if (resOwner == ownerid || resSuccess == "false") {
-            response.success = (resSuccess == "true");
-            response.message = jsonVal(raw, "message");
-            if (response.success) {
-                user_data.username = jsonVal(raw, "username");
-                user_data.ip = jsonVal(raw, "ip");
-                user_data.hwid = jsonVal(raw, "hwid");
-                user_data.createdate = jsonVal(raw, "createdate");
-                user_data.lastlogin = jsonVal(raw, "lastlogin");
-                parseSubscriptions(raw);
-            }
+        if (resOwner == ownerid || !resSuccess) {
+            response.success = resSuccess;
+            response.message = root.getString("message");
+            if (response.success) populateUserData(root);
         } else {
             throw std::runtime_error("OwnerID mismatch or security error");
         }
@@ -4715,21 +5595,14 @@ public:
             {"name", name},
             {"ownerid", ownerid}
         };
-        std::string raw = reqAuth(data);
-        std::string resOwner = jsonVal(raw, "ownerid");
-        std::string resSuccess = jsonVal(raw, "success");
+        detail::JsonValue root = reqAuthJson(data);
+        std::string resOwner = root.getString("ownerid");
+        bool resSuccess = root.getBool("success");
 
-        if (resOwner == ownerid || resSuccess == "false") {
-            response.success = (resSuccess == "true");
-            response.message = jsonVal(raw, "message");
-            if (response.success) {
-                user_data.username = jsonVal(raw, "username");
-                user_data.ip = jsonVal(raw, "ip");
-                user_data.hwid = jsonVal(raw, "hwid");
-                user_data.createdate = jsonVal(raw, "createdate");
-                user_data.lastlogin = jsonVal(raw, "lastlogin");
-                parseSubscriptions(raw);
-            }
+        if (resOwner == ownerid || !resSuccess) {
+            response.success = resSuccess;
+            response.message = root.getString("message");
+            if (response.success) populateUserData(root);
         } else {
             throw std::runtime_error("OwnerID mismatch or security error");
         }
@@ -4742,9 +5615,10 @@ public:
             {"sessionid", sessionid},
             {"name", name},
             {"ownerid", ownerid}
-        });
+        }, /*allowViolationTrigger=*/false);
     }
 
+    // Loopback-Only OAuth Handshake (strictly binds to 127.0.0.1 — NEVER exposes 0.0.0.0 to LAN!)
     void web_login() {
         checkInit();
         std::string url = baseUrl + "/weblogin?session=" + sessionid;
@@ -4761,18 +5635,20 @@ public:
         WSAStartup(MAKEWORD(2, 2), &wsaData);
 #endif
 
-        int server_fd = socket(AF_INET, SOCK_STREAM, 0);
+        int server_fd = static_cast<int>(socket(AF_INET, SOCK_STREAM, 0));
         if (server_fd < 0) return;
 
         int opt = 1;
-        setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
+        setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&opt), sizeof(opt));
 
         struct sockaddr_in address;
+        std::memset(&address, 0, sizeof(address));
         address.sin_family = AF_INET;
-        address.sin_addr.s_addr = INADDR_ANY;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // 127.0.0.1 ONLY
         address.sin_port = htons(1337);
 
-        if (bind(server_fd, (struct sockaddr*)&address, sizeof(address)) < 0) {
+        if (bind(server_fd, reinterpret_cast<struct sockaddr*>(&address), sizeof(address)) < 0 ||
+            listen(server_fd, 1) < 0) {
 #ifdef _WIN32
             closesocket(server_fd);
             WSACleanup();
@@ -4782,18 +5658,15 @@ public:
             return;
         }
 
-        if (listen(server_fd, 1) < 0) {
-#ifdef _WIN32
-            closesocket(server_fd);
-            WSACleanup();
-#else
-            close(server_fd);
-#endif
-            return;
-        }
-
-        int client_fd = accept(server_fd, NULL, NULL);
+        int client_fd = static_cast<int>(accept(server_fd, NULL, NULL));
         if (client_fd >= 0) {
+#ifdef _WIN32
+            DWORD timeoutMs = 15000;
+            setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeoutMs), sizeof(timeoutMs));
+#else
+            struct timeval tv{15, 0};
+            setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+#endif
             char buffer[2048] = {0};
             recv(client_fd, buffer, sizeof(buffer) - 1, 0);
 
@@ -4818,7 +5691,7 @@ public:
                     }
 
                     std::string html = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body><h1>Authentication Complete. You can close this window.</h1></body></html>";
-                    send(client_fd, html.c_str(), html.length(), 0);
+                    send(client_fd, html.c_str(), static_cast<int>(html.length()), 0);
 
                     std::map<std::string, std::string> data = {
                         {"type", "login"},
@@ -4829,21 +5702,14 @@ public:
                         {"name", name},
                         {"ownerid", ownerid}
                     };
-                    std::string raw = reqAuth(data);
-                    std::string resOwner = jsonVal(raw, "ownerid");
-                    std::string resSuccess = jsonVal(raw, "success");
+                    detail::JsonValue root = reqAuthJson(data);
+                    std::string resOwner = root.getString("ownerid");
+                    bool resSuccess = root.getBool("success");
 
-                    if (resOwner == ownerid || resSuccess == "false") {
-                        response.success = (resSuccess == "true");
-                        response.message = jsonVal(raw, "message");
-                        if (response.success) {
-                            user_data.username = jsonVal(raw, "username");
-                            user_data.ip = jsonVal(raw, "ip");
-                            user_data.hwid = jsonVal(raw, "hwid");
-                            user_data.createdate = jsonVal(raw, "createdate");
-                            user_data.lastlogin = jsonVal(raw, "lastlogin");
-                            parseSubscriptions(raw);
-                        }
+                    if (resOwner == ownerid || !resSuccess) {
+                        response.success = resSuccess;
+                        response.message = root.getString("message");
+                        if (response.success) populateUserData(root);
                     } else {
                         throw std::runtime_error("OwnerID mismatch or security error");
                     }
@@ -4874,12 +5740,12 @@ public:
             {"name", name},
             {"ownerid", ownerid}
         };
-        std::string raw = reqAuth(data);
-        std::string resOwner = jsonVal(raw, "ownerid");
-        std::string resSuccess = jsonVal(raw, "success");
-        if (resOwner == ownerid || resSuccess == "false") {
-            response.success = (resSuccess == "true");
-            response.message = jsonVal(raw, "message");
+        detail::JsonValue root = reqAuthJson(data);
+        std::string resOwner = root.getString("ownerid");
+        bool resSuccess = root.getBool("success");
+        if (resOwner == ownerid || !resSuccess) {
+            response.success = resSuccess;
+            response.message = root.getString("message");
         } else {
             throw std::runtime_error("OwnerID mismatch or security error");
         }
@@ -4887,23 +5753,16 @@ public:
 
     std::string expirydaysleft(const std::string& type, int sub) {
         checkInit();
-        if (sub >= (int)user_data.subscriptions.size()) return "0";
+        if (sub < 0 || sub >= (int)user_data.subscriptions.size()) return "0";
         try {
             long long expiry_sec = std::stoll(user_data.subscriptions[sub].expiry);
             time_t now = time(nullptr);
             time_t diff = expiry_sec - now;
             if (diff < 0) return "0";
-            
-            std::string t = type;
-            for (auto& c : t) c = tolower(c);
-            
-            if (t == "months") {
-                return std::to_string(diff / (30 * 24 * 3600));
-            } else if (t == "days") {
-                return std::to_string(diff / (24 * 3600));
-            } else if (t == "hours") {
-                return std::to_string(diff / 3600);
-            }
+            std::string t = toLower(type);
+            if (t == "months") return std::to_string(diff / (30 * 24 * 3600));
+            if (t == "days") return std::to_string(diff / (24 * 3600));
+            if (t == "hours") return std::to_string(diff / 3600);
             return "0";
         } catch (...) {
             return "0";
@@ -4911,7 +5770,7 @@ public:
     }
 
     // ---------------------------------------------------------
-    // ELITE SHIELD v4.0 — Security Pinning & Developer Features
+    // ELITE SHIELD v5.0 — Security Pinning & Developer Features
     // ---------------------------------------------------------
     void setAllowedHosts(const std::vector<std::string>& hosts) {
         allowedHosts.clear();
@@ -4929,7 +5788,9 @@ public:
         for (char c : sha256Hex) {
             if (c != ':' && c != ' ' && c != '-') clean.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
         }
-        if (clean.size() == 64) pinnedCertHashes.push_back(clean);
+        if (clean.size() == 64 && std::find(pinnedCertHashes.begin(), pinnedCertHashes.end(), clean) == pinnedCertHashes.end()) {
+            pinnedCertHashes.push_back(clean);
+        }
     }
 
     bool set_user_var(const std::string& varKey, const std::string& varValue) {
@@ -4944,9 +5805,9 @@ public:
             {"name", name},
             {"ownerid", ownerid}
         };
-        std::string raw = reqAuth(data);
-        response.success = (jsonVal(raw, "success") == "true");
-        response.message = jsonVal(raw, "message");
+        detail::JsonValue root = reqAuthJson(data);
+        response.success = root.getBool("success");
+        response.message = root.getString("message");
         return response.success;
     }
 
@@ -4961,11 +5822,15 @@ public:
             {"name", name},
             {"ownerid", ownerid}
         };
-        std::string raw = reqAuth(data);
-        response.success = (jsonVal(raw, "success") == "true");
-        response.message = jsonVal(raw, "message");
-        std::string val = jsonVal(raw, "response");
-        return response.success ? (!val.empty() ? val : response.message) : "";
+        detail::JsonValue root = reqAuthJson(data);
+        response.success = root.getBool("success");
+        response.message = root.getString("message");
+        if (!response.success) return "";
+        if (const detail::JsonValue* info = root.get("info"); info && info->isObject()) {
+            std::string val = info->getString("response");
+            if (!val.empty()) return val;
+        }
+        return response.message;
     }
 
     bool upgrade(const std::string& username, const std::string& key) {
@@ -4980,10 +5845,10 @@ public:
             {"name", name},
             {"ownerid", ownerid}
         };
-        std::string raw = reqAuth(data);
-        response.success = (jsonVal(raw, "success") == "true");
-        response.message = jsonVal(raw, "message");
-        if (response.success) parseSubscriptions(raw);
+        detail::JsonValue root = reqAuthJson(data);
+        response.success = root.getBool("success");
+        response.message = root.getString("message");
+        if (response.success) parseSubscriptions(root.get("info"));
         return response.success;
     }
 
@@ -4998,9 +5863,9 @@ public:
             {"name", name},
             {"ownerid", ownerid}
         };
-        std::string raw = reqAuth(data);
-        response.success = (jsonVal(raw, "success") == "true");
-        response.message = jsonVal(raw, "message");
+        detail::JsonValue root = reqAuthJson(data);
+        response.success = root.getBool("success");
+        response.message = root.getString("message");
         if (response.success) {
             user_data.username = newUsername;
             lastUsername = newUsername;
@@ -5019,9 +5884,9 @@ public:
             {"name", name},
             {"ownerid", ownerid}
         };
-        std::string raw = reqAuth(data);
-        response.success = (jsonVal(raw, "success") == "true");
-        response.message = jsonVal(raw, "message");
+        detail::JsonValue root = reqAuthJson(data);
+        response.success = root.getBool("success");
+        response.message = root.getString("message");
         return response.success;
     }
 
@@ -5036,19 +5901,27 @@ public:
             {"name", name},
             {"ownerid", ownerid}
         };
-        std::string raw = reqAuth(data);
-        response.success = (jsonVal(raw, "success") == "true");
-        response.message = jsonVal(raw, "message");
-        info.updateAvailable = (jsonVal(raw, "update_available") == "true");
-        info.latestVersion = jsonVal(raw, "latest_version");
-        info.downloadUrl = jsonVal(raw, "download_url");
-        info.fileHash = jsonVal(raw, "file_hash");
+        detail::JsonValue root = reqAuthJson(data);
+        response.success = root.getBool("success");
+        response.message = root.getString("message");
+        if (const detail::JsonValue* inf = root.get("info"); inf && inf->isObject()) {
+            info.updateAvailable = inf->getBool("update_available");
+            info.latestVersion = inf->getString("latest_version");
+            info.downloadUrl = inf->getString("download_url");
+            info.fileHash = toLower(inf->getString("file_hash"));
+        }
         return info;
     }
 
-    bool perform_update(const std::string& downloadUrl) {
+    // Verified SHA-256 + HTTPS-Only + Cert-Pinned + No-Redirect Auto-Updater
+    bool perform_update(const std::string& downloadUrl, const std::string& expectedSha256Hex) {
 #ifdef _WIN32
         if (downloadUrl.empty()) return false;
+        std::string expectedHash = toLower(expectedSha256Hex);
+        if (expectedHash.size() != 64) {
+            emitLog("ERROR", "Update refused: valid 64-char SHA-256 expectedSha256Hex is mandatory");
+            return false;
+        }
         wchar_t selfPath[MAX_PATH] = {0};
         if (!GetModuleFileNameW(NULL, selfPath, MAX_PATH)) return false;
         std::wstring currentExe(selfPath);
@@ -5056,7 +5929,18 @@ public:
         std::wstring tempOld = currentExe + L".old";
         DeleteFileW(tempOld.c_str());
         DeleteFileW(tempNew.c_str());
-        if (!winHttpDownloadToFile(downloadUrl, tempNew)) return false;
+
+        if (!winHttpDownloadToFile(downloadUrl, tempNew)) {
+            DeleteFileW(tempNew.c_str());
+            return false;
+        }
+        // Mandatory cryptographic SHA-256 integrity check BEFORE replacing or executing!
+        std::string actualHash = computeFileSha256W(tempNew);
+        if (!detail::constantTimeEquals(actualHash, expectedHash)) {
+            DeleteFileW(tempNew.c_str());
+            emitLog("ERROR", "Update rejected: SHA-256 mismatch (expected " + expectedHash + ", got " + actualHash + ")");
+            return false;
+        }
         if (!MoveFileExW(currentExe.c_str(), tempOld.c_str(), MOVEFILE_REPLACE_EXISTING)) {
             DeleteFileW(tempNew.c_str());
             return false;
@@ -5065,6 +5949,7 @@ public:
             MoveFileExW(tempOld.c_str(), currentExe.c_str(), MOVEFILE_REPLACE_EXISTING);
             return false;
         }
+        stopWatchdogThread();
         STARTUPINFOW si;
         PROCESS_INFORMATION pi;
         std::memset(&si, 0, sizeof(si));
@@ -5078,8 +5963,13 @@ public:
         return true;
 #else
         (void)downloadUrl;
+        (void)expectedSha256Hex;
         return false;
 #endif
+    }
+
+    bool perform_update(const UpdateInfo& update) {
+        return perform_update(update.downloadUrl, update.fileHash);
     }
 
     bool log(const std::string& message) {
@@ -5093,9 +5983,9 @@ public:
             {"name", name},
             {"ownerid", ownerid}
         };
-        std::string raw = reqAuth(data);
-        response.success = (jsonVal(raw, "success") == "true");
-        response.message = jsonVal(raw, "message");
+        detail::JsonValue root = reqAuthJson(data);
+        response.success = root.getBool("success");
+        response.message = root.getString("message");
         return response.success;
     }
 
@@ -5120,9 +6010,9 @@ namespace elite {
     },
     "lua": {
         "elite.lua": r"""-- =====================================================
--- elite.lua — ELITE Auth SDK (Lua 5.1–5.4 / LuaJIT) — ELITE SHIELD v4.0
--- XOR-Obfuscated Runtime Secret + Pure-Lua SHA-256 / HMAC-SHA256 (Zero Deps)
--- Zero-Plaintext-Secret Challenge-Response + Host Locking + Cloud User Vars + Auto-Update
+-- elite.lua — ELITE Auth SDK (Lua 5.1–5.4 / LuaJIT) — ELITE SHIELD v5.0
+-- Full-Body Canonical JSON HMAC-SHA256 + XOR-Obfuscated Runtime Secret (Zero Deps)
+-- Zero-Plaintext-Secret Challenge-Response + Host Locking + Zero-Recursion MITM Guard
 -- =====================================================
 
 local Elite = {}
@@ -5437,21 +6327,105 @@ function Elite:postRaw(params)
 end
 
 function Elite:triggerAntiCrack(detected_tool, detection_type, username, key)
-    pcall(function()
-        self:postRaw({
-            type = "anticrack",
-            name = self.name or "",
-            ownerid = self.ownerid or "",
-            sessionid = self.sessionid or "",
-            hwid = self:get_hwid(),
-            username = (username and username ~= "") and username or ((self.last_username ~= "") and self.last_username or self.user_data.username),
-            key = (key and key ~= "") and key or self.last_key,
-            detected_tool = detected_tool,
-            detection_type = detection_type or "process"
-        })
-    end)
-    io.stderr:write("[ELITE SHIELD] Security violation: cracking/debugging/tampering detected (" .. tostring(detected_tool) .. "). HWID and license key permanently blacklisted.\n")
+    if self._terminating then os.exit(1) end
+    self._terminating = true
+    if detection_type ~= "mitm" and self.anti_crack_auto_blacklist then
+        pcall(function()
+            self:postRaw({
+                type = "anticrack",
+                name = self.name or "",
+                ownerid = self.ownerid or "",
+                sessionid = self.sessionid or "",
+                hwid = self:get_hwid(),
+                username = (username and username ~= "") and username or ((self.last_username ~= "") and self.last_username or self.user_data.username),
+                key = (key and key ~= "") and key or self.last_key,
+                detected_tool = detected_tool,
+                detection_type = detection_type or "process"
+            })
+        end)
+    end
+    io.stderr:write("[ELITE SHIELD v5.0] Security violation detected (" .. tostring(detection_type) .. ": " .. tostring(detected_tool) .. "). Terminating.\n")
     os.exit(1)
+end
+
+-- Pure-Lua RFC 8259 JSON Canonicalizer (byte-exact match to server full-body signing)
+local function lua_json_canonicalize(raw, skip_keys)
+    local p = 1
+    local n = #raw
+    local function ws()
+        while p <= n do
+            local b = raw:byte(p)
+            if b == 32 or b == 9 or b == 10 or b == 13 then p = p + 1 else break end
+        end
+    end
+    local function parse_str()
+        if raw:byte(p) ~= 34 then error("expected quote") end
+        local start = p
+        p = p + 1
+        while p <= n do
+            local c = raw:byte(p)
+            if c == 34 then p = p + 1; return raw:sub(start, p - 1) end
+            if c == 92 then p = p + 2 else p = p + 1 end
+        end
+        error("unterminated string")
+    end
+    local parse_val
+    parse_val = function(is_top)
+        ws()
+        local b = raw:byte(p)
+        if b == 123 then -- {
+            p = p + 1
+            ws()
+            local entries = {}
+            if raw:byte(p) == 125 then p = p + 1; return "{}" end
+            while true do
+                ws()
+                local kraw = parse_str()
+                local kplain = kraw:sub(2, -2)
+                ws()
+                if raw:byte(p) ~= 58 then error("expected :") end
+                p = p + 1
+                local vraw = parse_val(false)
+                if not (is_top and skip_keys and skip_keys[kplain]) then
+                    entries[#entries + 1] = { k = kplain, kraw = kraw, v = vraw }
+                end
+                ws()
+                local sep = raw:byte(p)
+                if sep == 44 then p = p + 1
+                elseif sep == 125 then p = p + 1; break
+                else error("expected , or }") end
+            end
+            table.sort(entries, function(a, b2) return a.k < b2.k end)
+            local out = {}
+            for i = 1, #entries do out[i] = entries[i].kraw .. ":" .. entries[i].v end
+            return "{" .. table.concat(out, ",") .. "}"
+        elseif b == 91 then -- [
+            p = p + 1
+            ws()
+            local items = {}
+            if raw:byte(p) == 93 then p = p + 1; return "[]" end
+            while true do
+                items[#items + 1] = parse_val(false)
+                ws()
+                local sep = raw:byte(p)
+                if sep == 44 then p = p + 1
+                elseif sep == 93 then p = p + 1; break
+                else error("expected , or ]") end
+            end
+            return "[" .. table.concat(items, ",") .. "]"
+        elseif b == 34 then
+            return parse_str()
+        elseif raw:sub(p, p + 3) == "true" then p = p + 4; return "true"
+        elseif raw:sub(p, p + 4) == "false" then p = p + 5; return "false"
+        elseif raw:sub(p, p + 3) == "null" then p = p + 4; return "null"
+        else
+            local num = raw:match("^%-?%d+%.?%d*[eE]?[%+%-]?%d*", p)
+            if not num or #num == 0 then error("bad token") end
+            p = p + #num
+            return num
+        end
+    end
+    return parse_val(true)
 end
 
 function Elite:scanAntiCrack(username, key)
@@ -5485,14 +6459,14 @@ function Elite:scanAntiCrack(username, key)
                 local clean = line:gsub("#.*$", ""):lower()
                 if clean:find(auth_host, 1, true) then
                     hf:close()
-                    self:triggerAntiCrack("hosts_tamper:" .. auth_host, "hosts", username, key)
+                    self:triggerAntiCrack("hosts_tamper:" .. auth_host, "mitm", username, key)
                 end
             end
             hf:close()
         end
     end
 
-    -- 4. Running process scan against built-in + server-synced cracker signatures
+    -- 4. Exact running process scan (eliminates false-positive substring matches)
     local cmd = is_win and "tasklist /FO CSV /NH 2>nul" or "ps -eo comm= 2>/dev/null"
     local p = io.popen(cmd)
     if p then
@@ -5504,10 +6478,8 @@ function Elite:scanAntiCrack(username, key)
             if pname ~= "" then
                 for _, sig_raw in ipairs(self.cracker_signatures) do
                     local sig = sig_raw:lower():gsub("%.exe$", "")
-                    if sig ~= "" then
-                        if (#sig < 3 and pname == sig) or (#sig >= 3 and (pname == sig or pname:find(sig, 1, true))) then
-                            self:triggerAntiCrack(pname, "process", username, key)
-                        end
+                    if sig ~= "" and pname == sig then
+                        self:triggerAntiCrack(pname, "process", username, key)
                     end
                 end
             end
@@ -5521,9 +6493,13 @@ function Elite:verifyResponseSignature(raw, sent_nonce, expected_mode)
     local server_ts = self:jsonVal(raw, "server_ts")
     local sig = self:jsonVal(raw, "sig")
     local sig_mode = self:jsonVal(raw, "sig_mode")
+    local sig_ver = self:jsonVal(raw, "sig_ver")
 
     if sig == "" or server_ts == "" or resp_nonce ~= sent_nonce then
         self:triggerAntiCrack("response_tamper:missing_or_mismatched_sig", "mitm")
+    end
+    if sig_ver ~= "5" then
+        self:triggerAntiCrack("response_tamper:sig_version_downgrade", "mitm")
     end
     local srv_ts_num = tonumber(server_ts)
     if not srv_ts_num or math.abs(os.time() - srv_ts_num) > 300 then
@@ -5540,18 +6516,13 @@ function Elite:verifyResponseSignature(raw, sent_nonce, expected_mode)
         sig_key = "EA2:" .. self.ownerid .. ":" .. self.name .. ":" .. sent_nonce
     end
 
-    local ok_bit = (self:jsonVal(raw, "success") == "true") and "1" or "0"
-    local resp_sess = self:jsonVal(raw, "sessionid")
-    local resp_oid = self:jsonVal(raw, "ownerid")
-    local resp_user = ""
-    local info_pos = raw:find('"info"%s*:')
-    if info_pos then
-        resp_user = self:jsonVal(raw:sub(info_pos), "username")
+    local ok_canon, canonical_payload = pcall(lua_json_canonicalize, raw, { sig = true, ed25519_sig = true })
+    if not ok_canon or not canonical_payload then
+        self:triggerAntiCrack("response_tamper:invalid_json_ast", "mitm")
     end
-    local sig_msg = ok_bit .. "|" .. resp_sess .. "|" .. resp_oid .. "|" .. sent_nonce .. "|" .. server_ts .. "|" .. resp_user
-    local expected_sig = hmac_sha256_hex(sig_key, sig_msg)
+    local expected_sig = hmac_sha256_hex(sig_key, canonical_payload)
     if not const_eq(sig, expected_sig) then
-        self:triggerAntiCrack("response_tamper:invalid_hmac_sig", "mitm")
+        self:triggerAntiCrack("response_tamper:invalid_fullbody_hmac_sig", "mitm")
     end
 end
 
@@ -5561,6 +6532,7 @@ function Elite:postAuth(params)
     local expected_mode = "v1"
     params.nonce = sent_nonce
     params.ts = ts_str
+    params.sig_ver = "5"
     if self.secret ~= "" then
         expected_mode = "v2"
         params.sig_mode = "v2"
@@ -5781,7 +6753,7 @@ function Elite:web_login()
     end
 
     local socket = require("socket")
-    local server = socket.bind("localhost", 1337)
+    local server = socket.bind("127.0.0.1", 1337)
     if not server then return end
 
     server:settimeout(60)
@@ -6022,18 +6994,20 @@ return Elite
     "powershell": {
         "Elite.psm1": r"""<#
 .SYNOPSIS
-    ELITE Auth SDK for PowerShell - ELITE SHIELD v4.0.
+    ELITE Auth SDK for PowerShell - ELITE SHIELD v5.0.
 .DESCRIPTION
-    Asymmetric RFC 8032 Ed25519 Response Verification + XOR-Obfuscated Runtime Secret
-    + Zero-Plaintext-Secret HMAC-SHA256 + Chain-Aware TLS Cert Pinning + Host Locking
+    Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 Dual Signing (Zero-Secret Mode Supported)
+    + Chain-Aware TLS Cert Pinning + Host Locking + Zero-Recursion MITM Guard
     + NtQuery/Injected-DLL/Kernel-Driver/Cloud-Vars/Auto-Update/Live-Heartbeat Shield.
 #>
 
-$script:ApiBase          = "https://auth.excheatsofficial.xyz"
-$script:OwnerID          = "YOUR_OWNER_ID_HERE"
-$script:AppName          = "YOUR_APP_NAME_HERE"
-$script:AppVersion       = "1.0"
-$script:ServerEd25519Pub = "YOUR_ED25519_PUBLIC_KEY_HERE"
+$script:ApiBase                = "https://auth.excheatsofficial.xyz"
+$script:OwnerID                = "YOUR_OWNER_ID_HERE"
+$script:AppName                = "YOUR_APP_NAME_HERE"
+$script:AppVersion             = "1.0"
+$script:ServerEd25519Pub       = "YOUR_ED25519_PUBLIC_KEY_HERE"
+$script:AntiCrackAutoBlacklist = $false
+$script:Terminating            = $false
 $script:AllowedHosts     = [System.Collections.Generic.List[string]]::new()
 $script:PinnedCertHashes = [System.Collections.Generic.List[string]]::new()
 $script:SecretMasked     = [byte[]]@(YOUR_APP_SECRET_XOR_BYTES)
@@ -6132,6 +7106,7 @@ if (-not ("EliteEd25519Verifier" -as [type])) {
     try {
         $edSrc = @'
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
@@ -6238,6 +7213,123 @@ public static class EliteEd25519Verifier {
         } catch {
             return false;
         }
+    }
+    private sealed class RawNum { public string R; public RawNum(string r) { R = r; } }
+    private static void SkipWs(string s, ref int p) { while (p < s.Length && (s[p] == ' ' || s[p] == '\t' || s[p] == '\r' || s[p] == '\n')) p++; }
+    private static string ParseStr(string s, ref int p) {
+        if (p >= s.Length || s[p] != '"') throw new FormatException();
+        p++;
+        StringBuilder sb = new StringBuilder();
+        while (p < s.Length) {
+            char c = s[p++];
+            if (c == '"') return sb.ToString();
+            if (c == '\\') {
+                char e = s[p++];
+                if (e == '"') sb.Append('"');
+                else if (e == '\\') sb.Append('\\');
+                else if (e == '/') sb.Append('/');
+                else if (e == 'b') sb.Append('\b');
+                else if (e == 'f') sb.Append('\f');
+                else if (e == 'n') sb.Append('\n');
+                else if (e == 'r') sb.Append('\r');
+                else if (e == 't') sb.Append('\t');
+                else if (e == 'u') { int cp = Convert.ToInt32(s.Substring(p, 4), 16); p += 4; sb.Append((char)cp); }
+                else throw new FormatException();
+            } else sb.Append(c);
+        }
+        throw new FormatException();
+    }
+    private static object ParseVal(string s, ref int p) {
+        SkipWs(s, ref p);
+        char c = s[p];
+        if (c == '{') {
+            p++;
+            SortedDictionary<string, object> m = new SortedDictionary<string, object>(StringComparer.Ordinal);
+            SkipWs(s, ref p);
+            if (p < s.Length && s[p] == '}') { p++; return m; }
+            while (true) {
+                SkipWs(s, ref p);
+                string k = ParseStr(s, ref p);
+                SkipWs(s, ref p);
+                if (s[p++] != ':') throw new FormatException();
+                m[k] = ParseVal(s, ref p);
+                SkipWs(s, ref p);
+                if (s[p] == ',') { p++; continue; }
+                if (s[p] == '}') { p++; return m; }
+                throw new FormatException();
+            }
+        }
+        if (c == '[') {
+            p++;
+            List<object> arr = new List<object>();
+            SkipWs(s, ref p);
+            if (p < s.Length && s[p] == ']') { p++; return arr; }
+            while (true) {
+                arr.Add(ParseVal(s, ref p));
+                SkipWs(s, ref p);
+                if (s[p] == ',') { p++; continue; }
+                if (s[p] == ']') { p++; return arr; }
+                throw new FormatException();
+            }
+        }
+        if (c == '"') return ParseStr(s, ref p);
+        if (c == 't' && p + 4 <= s.Length && s.Substring(p, 4) == "true") { p += 4; return true; }
+        if (c == 'f' && p + 5 <= s.Length && s.Substring(p, 5) == "false") { p += 5; return false; }
+        if (c == 'n' && p + 4 <= s.Length && s.Substring(p, 4) == "null") { p += 4; return null; }
+        int st = p;
+        if (s[p] == '-') p++;
+        while (p < s.Length && ((s[p] >= '0' && s[p] <= '9') || s[p] == '.' || s[p] == 'e' || s[p] == 'E' || s[p] == '+' || s[p] == '-')) p++;
+        return new RawNum(s.Substring(st, p - st));
+    }
+    private static void EscStr(string s, StringBuilder sb) {
+        sb.Append('"');
+        for (int i = 0; i < s.Length; i++) {
+            char c = s[i];
+            if (c == '"') sb.Append("\\\"");
+            else if (c == '\\') sb.Append("\\\\");
+            else if (c == '\b') sb.Append("\\b");
+            else if (c == '\f') sb.Append("\\f");
+            else if (c == '\n') sb.Append("\\n");
+            else if (c == '\r') sb.Append("\\r");
+            else if (c == '\t') sb.Append("\\t");
+            else if (c < 0x20 || c > 0x7E) sb.AppendFormat("\\u{0:x4}", (int)c);
+            else sb.Append(c);
+        }
+        sb.Append('"');
+    }
+    private static void WriteCan(object v, StringBuilder sb, bool isTop) {
+        if (v == null) { sb.Append("null"); return; }
+        if (v is bool) { sb.Append(((bool)v) ? "true" : "false"); return; }
+        if (v is RawNum) { sb.Append(((RawNum)v).R); return; }
+        if (v is string) { EscStr((string)v, sb); return; }
+        List<object> l = v as List<object>;
+        if (l != null) {
+            sb.Append('[');
+            for (int i = 0; i < l.Count; i++) { if (i > 0) sb.Append(','); WriteCan(l[i], sb, false); }
+            sb.Append(']');
+            return;
+        }
+        SortedDictionary<string, object> m = v as SortedDictionary<string, object>;
+        if (m != null) {
+            sb.Append('{');
+            bool first = true;
+            foreach (KeyValuePair<string, object> kv in m) {
+                if (isTop && (kv.Key == "sig" || kv.Key == "ed25519_sig")) continue;
+                if (!first) sb.Append(',');
+                first = false;
+                EscStr(kv.Key, sb);
+                sb.Append(':');
+                WriteCan(kv.Value, sb, false);
+            }
+            sb.Append('}');
+        }
+    }
+    public static string CanonicalizeExcluding(string raw) {
+        int p = 0;
+        object root = ParseVal(raw, ref p);
+        StringBuilder sb = new StringBuilder(raw.Length);
+        WriteCan(root, sb, true);
+        return sb.ToString();
     }
 }
 '@
@@ -6364,22 +7456,26 @@ function Invoke-EliteRawPost {
 
 function Invoke-EliteTriggerAntiCrack {
     param([string]$DetectedTool, [string]$DetectionType = "process", [string]$Username = "", [string]$Key = "")
-    try {
-        $u = if ($Username) { $Username } elseif ($script:LastUsername) { $script:LastUsername } else { $script:UserData.Username }
-        $k = if ($Key) { $Key } else { $script:LastKey }
-        $null = Invoke-EliteRawPost -Body @{
-            type           = "anticrack"
-            name           = $script:AppName
-            ownerid        = $script:OwnerID
-            sessionid      = $script:SessionID
-            hwid           = (Get-HWID)
-            username       = $u
-            key            = $k
-            detected_tool  = $DetectedTool
-            detection_type = $DetectionType
-        }
-    } catch {}
-    Write-Error "[ELITE SHIELD] Security violation: cracking/debugging/tampering detected ($DetectedTool). HWID and license key permanently blacklisted."
+    if ($script:Terminating) { [System.Environment]::Exit(1) }
+    $script:Terminating = $true
+    if ($DetectionType -ne "mitm" -and $script:AntiCrackAutoBlacklist) {
+        try {
+            $u = if ($Username) { $Username } elseif ($script:LastUsername) { $script:LastUsername } else { $script:UserData.Username }
+            $k = if ($Key) { $Key } else { $script:LastKey }
+            $null = Invoke-EliteRawPost -Body @{
+                type           = "anticrack"
+                name           = $script:AppName
+                ownerid        = $script:OwnerID
+                sessionid      = $script:SessionID
+                hwid           = (Get-HWID)
+                username       = $u
+                key            = $k
+                detected_tool  = $DetectedTool
+                detection_type = $DetectionType
+            }
+        } catch {}
+    }
+    Write-Error "[ELITE SHIELD v5.0] Security violation detected ($($DetectionType): $DetectedTool). Terminating."
     [System.Environment]::Exit(1)
 }
 
@@ -6475,6 +7571,7 @@ function Invoke-EliteRequest {
     foreach ($k in $Body.Keys) { $payload[$k] = $Body[$k] }
     $payload["nonce"] = $sentNonce
     $payload["ts"] = $tsStr
+    $payload["sig_ver"] = "5"
     if ($script:AppSecret) {
         $expectedMode = "v2"
         $payload["sig_mode"] = "v2"
@@ -6490,13 +7587,17 @@ function Invoke-EliteRequest {
 
     try { $resp = $raw | ConvertFrom-Json } catch { return $null }
 
-    # Cryptographic HMAC-SHA256 Response Signature & Anti-Replay Verification
+    # Full-Body Canonical JSON Dual Verification (ELITE SHIELD v5.0)
     $respNonce = [string]$resp.nonce
     $serverTs  = [string]$resp.server_ts
     $sig       = [string]$resp.sig
     $sigMode   = [string]$resp.sig_mode
+    $sigVer    = [string]$resp.sig_ver
     if (-not $sig -or -not $serverTs -or $respNonce -ne $sentNonce) {
         Invoke-EliteTriggerAntiCrack -DetectedTool "response_tamper:missing_or_mismatched_sig" -DetectionType "mitm"
+    }
+    if ($sigVer -ne "5") {
+        Invoke-EliteTriggerAntiCrack -DetectedTool "response_tamper:sig_version_downgrade" -DetectionType "mitm"
     }
     $srvTsNum = 0L
     $nowTs = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
@@ -6511,19 +7612,20 @@ function Invoke-EliteRequest {
     } else {
         $sigKey = "EA2:$($script:OwnerID):$($script:AppName):$sentNonce"
     }
-    $okBit = if ($resp.success -eq $true) { "1" } else { "0" }
-    $respSess = if ($resp.sessionid) { [string]$resp.sessionid } else { "" }
-    $respOid  = if ($resp.ownerid) { [string]$resp.ownerid } else { "" }
-    $respUser = if ($resp.info -and $resp.info.username) { [string]$resp.info.username } else { "" }
-    $sigMsg = "$okBit|$respSess|$respOid|$sentNonce|$serverTs|$respUser"
-    $expectedSig = Get-EliteHmacSha256Hex -Key $sigKey -Message $sigMsg
+    $canonicalPayload = ""
+    try {
+        $canonicalPayload = [EliteEd25519Verifier]::CanonicalizeExcluding($raw)
+    } catch {
+        Invoke-EliteTriggerAntiCrack -DetectedTool "response_tamper:invalid_json_ast" -DetectionType "mitm"
+    }
+    $expectedSig = Get-EliteHmacSha256Hex -Key $sigKey -Message $canonicalPayload
     if (-not (Test-EliteConstantTimeEqual -A $sig -B $expectedSig)) {
-        Invoke-EliteTriggerAntiCrack -DetectedTool "response_tamper:invalid_hmac_sig" -DetectionType "mitm"
+        Invoke-EliteTriggerAntiCrack -DetectedTool "response_tamper:invalid_fullbody_hmac_sig" -DetectionType "mitm"
     }
     if ($script:ServerEd25519Pub -and $script:ServerEd25519Pub.Length -eq 64) {
         $edSig = [string]$resp.ed25519_sig
-        if (-not $edSig -or $edSig.Length -ne 128 -or -not (Test-EliteEd25519Hex -SignatureHex $edSig -Message $sigMsg -PublicKeyHex $script:ServerEd25519Pub)) {
-            Invoke-EliteTriggerAntiCrack -DetectedTool "response_tamper:invalid_ed25519_sig" -DetectionType "mitm"
+        if (-not $edSig -or $edSig.Length -ne 128 -or -not (Test-EliteEd25519Hex -SignatureHex $edSig -Message $canonicalPayload -PublicKeyHex $script:ServerEd25519Pub)) {
+            Invoke-EliteTriggerAntiCrack -DetectedTool "response_tamper:invalid_fullbody_ed25519_sig" -DetectionType "mitm"
         }
     }
     return $resp

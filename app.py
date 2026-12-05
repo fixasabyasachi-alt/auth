@@ -324,8 +324,9 @@ def create_app():
         from services import ed25519_signer
         return jsonify({
             "success": True,
-            "protection": "ELITE-SHIELD-V4.0",
+            "protection": "ELITE-SHIELD-V5.0",
             "algorithm": "Ed25519",
+            "signature_scope": "full_canonical_json_v5",
             "public_key": ed25519_signer.get_public_key_hex(),
         })
 
@@ -377,6 +378,7 @@ def create_app():
         req_nonce = (data.get("nonce") or "").strip()[:64]
         req_ts = (data.get("ts") or "").strip()
         req_sig_mode = (data.get("sig_mode") or "").strip().lower()
+        req_sig_ver = (data.get("sig_ver") or "").strip()
         req_client_proof = (data.get("client_proof") or "").strip().lower()
         _resolved_app_secret = ""
         _resolved_app_name = name
@@ -399,13 +401,15 @@ def create_app():
             if appinfo is not None:
                 out["appinfo"] = appinfo
 
-            # Dual Cryptographic Response Signing (ELITE SHIELD v4.0):
-            # 1) Symmetric HMAC-SHA256 (`sig`) AND 2) Asymmetric RFC 8032 Ed25519 (`ed25519_sig`)
-            # Private Ed25519 key NEVER leaves this server -> forging a response is mathematically impossible!
+            # Dual Full-Body Cryptographic Response Signing (ELITE SHIELD v5.0):
+            # When sig_ver=5: signs the ENTIRE canonical JSON payload (every single field including
+            # subscriptions/expiry/timeleft, variables, download_url, file_hash, antiCrack.enabled)
+            # with BOTH RFC 8032 Ed25519 (`ed25519_sig`) AND HMAC-SHA256 (`sig`).
+            # Falls back to v4 6-field signing for legacy v3/v4 clients.
             ed_sig_hex = ""
             server_ts_out = ""
             if req_nonce:
-                import hashlib as _hl, hmac as _hm
+                import hashlib as _hl, hmac as _hm, json as _js
                 server_ts_out = str(int(time.time()))
                 resp_user = (info.get("username") if isinstance(info, dict) else "") or ""
                 if req_sig_mode == "v2" and _resolved_app_secret:
@@ -414,10 +418,17 @@ def create_app():
                 else:
                     sig_key = f"EA2:{oid_out}:{_resolved_app_name}:{req_nonce}"
                     used_mode = "v1"
-                sig_msg = f"{1 if success else 0}|{sessionid}|{oid_out}|{req_nonce}|{server_ts_out}|{resp_user}"
                 out["nonce"] = req_nonce
                 out["server_ts"] = server_ts_out
                 out["sig_mode"] = used_mode
+
+                if req_sig_ver == "5":
+                    out["sig_ver"] = "5"
+                    # Full-body deterministic RFC 8259 canonical JSON (sorted keys, compact ASCII)
+                    sig_msg = _js.dumps(out, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+                else:
+                    sig_msg = f"{1 if success else 0}|{sessionid}|{oid_out}|{req_nonce}|{server_ts_out}|{resp_user}"
+
                 out["sig"] = _hm.new(sig_key.encode("utf-8"), sig_msg.encode("utf-8"), _hl.sha256).hexdigest()
                 try:
                     from services import ed25519_signer
@@ -431,7 +442,9 @@ def create_app():
             r.headers["X-Frame-Options"] = "DENY"
             r.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
             r.headers["Pragma"] = "no-cache"
-            r.headers["X-Auth-Protection"] = "ELITE-SHIELD-V4.0"
+            r.headers["X-Auth-Protection"] = "ELITE-SHIELD-V5.0"
+            if req_sig_ver == "5":
+                r.headers["X-Signature-Scope"] = "full-canonical-json"
             if ed_sig_hex:
                 r.headers["X-Signature-Ed25519"] = ed_sig_hex
                 r.headers["X-Signature-Timestamp"] = server_ts_out
@@ -945,8 +958,22 @@ def create_app():
             dl_url = (app_row.get("auto_update_url") or "").strip()
             latest_file = db.get_latest_app_file(int(app_row["id"]))
             file_name = latest_file["filename"] if latest_file else ""
-            if not dl_url and latest_file:
-                dl_url = f"{request.url_root.rstrip('/')}/api/1.3/?type=file&name={app_row['name']}&ownerid={ownerid}&fileid={latest_file['file_id']}"
+            file_hash = (app_row.get("hash_check") or "").strip().lower()
+            if latest_file:
+                if not dl_url:
+                    dl_url = f"{request.url_root.rstrip('/')}/api/1.3/?type=file&name={app_row['name']}&ownerid={ownerid}&fileid={latest_file['file_id']}"
+                if not file_hash:
+                    try:
+                        import hashlib as _fhl
+                        stored_fp = os.path.join(cfg.UPLOAD_DIR, latest_file.get("stored_filename") or "")
+                        if os.path.isfile(stored_fp):
+                            _h = _fhl.sha256()
+                            with open(stored_fp, "rb") as _ff:
+                                for _chunk in iter(lambda: _ff.read(65536), b""):
+                                    _h.update(_chunk)
+                            file_hash = _h.hexdigest()
+                    except Exception:
+                        pass
             update_avail = bool(client_ver and latest_ver and client_ver != latest_ver)
             return resp(
                 True,
@@ -956,6 +983,7 @@ def create_app():
                     "latest_version": latest_ver,
                     "download_url": dl_url,
                     "file_name": file_name,
+                    "file_hash": file_hash,
                 },
             )
 
@@ -980,7 +1008,7 @@ def create_app():
 
         if typ == "log":
             log_msg = (data.get("message") or data.get("msg") or "").strip()
-            log_user = (data.get("username") or data.get("user") or "").strip()
+            log_user = (data.get("username") or data.get("pcuser") or data.get("user") or "").strip()
             log_hw = (data.get("hwid") or "").strip()
             if log_msg:
                 try:
