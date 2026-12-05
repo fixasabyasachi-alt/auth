@@ -321,6 +321,32 @@ def init_db() -> None:
                 message TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS discord_promo_claims (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                discord_user_id TEXT NOT NULL UNIQUE,
+                gmail TEXT NOT NULL UNIQUE,
+                platform_user_id INTEGER NOT NULL UNIQUE,
+                guild_id TEXT DEFAULT '',
+                channel_id TEXT DEFAULT '',
+                message_id TEXT DEFAULT '',
+                plan_granted TEXT DEFAULT 'Seller',
+                days_granted INTEGER DEFAULT 180,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(platform_user_id) REFERENCES platform_users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS discord_managed_apps (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                platform_user_id INTEGER NOT NULL DEFAULT 0,
+                discord_user_id TEXT DEFAULT '',
+                guild_id TEXT DEFAULT '',
+                custom_name TEXT NOT NULL,
+                seller_api_key TEXT NOT NULL,
+                application_id INTEGER NOT NULL DEFAULT 0,
+                owner_user_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(owner_user_id) REFERENCES platform_users(id) ON DELETE CASCADE
+            );
         """)
         _ensure_column(conn, "ticket_messages", "attachment_type", "TEXT DEFAULT ''")
         _ensure_column(conn, "ticket_messages", "attachment_name", "TEXT DEFAULT ''")
@@ -1733,6 +1759,470 @@ def save_discord_bot_config(
             )
     notify_db_write()
     return get_discord_bot_config(owner_user_id)
+
+
+# ── Official ELITE AUTH Discord Bot + Multi-App Seller API + 6-Month Promo ──────
+
+_GMAIL_RE = None
+
+
+def _mask_secret_key(raw: str) -> str:
+    s = (raw or "").strip()
+    if len(s) <= 8:
+        return "••••••••" if s else ""
+    return f"{s[:6]}••••••••{s[-4:]}"
+
+
+def get_official_discord_settings() -> dict:
+    """Return Official ELITE AUTH Discord Server + Bot settings."""
+    _ensure_settings_cache()
+    client_id = (_SETTINGS_CACHE.get("official_discord_bot_client_id") or "").strip()
+    inv_url = (_SETTINGS_CACHE.get("official_discord_bot_invite_url") or "").strip()
+    if not inv_url and client_id:
+        inv_url = f"https://discord.com/oauth2/authorize?client_id={client_id}&permissions=8&scope=bot%20applications.commands"
+    worker_secret = (_SETTINGS_CACHE.get("official_discord_worker_secret") or "").strip()
+    if not worker_secret:
+        worker_secret = secrets.token_urlsafe(32)
+        set_setting("official_discord_worker_secret", worker_secret)
+    return {
+        "server_invite": (_SETTINGS_CACHE.get("official_discord_server_invite") or "https://discord.gg/eliteauth").strip(),
+        "bot_token": (_SETTINGS_CACHE.get("official_discord_bot_token") or "").strip(),
+        "bot_client_id": client_id,
+        "bot_public_key": (_SETTINGS_CACHE.get("official_discord_bot_public_key") or "").strip(),
+        "bot_name": (_SETTINGS_CACHE.get("official_discord_bot_name") or "ELITE AUTH Official").strip(),
+        "bot_invite_url": inv_url,
+        "guild_id": (_SETTINGS_CACHE.get("official_discord_guild_id") or "").strip(),
+        "promo_channel_id": (_SETTINGS_CACHE.get("official_discord_promo_channel_id") or "").strip(),
+        "bot_enabled": (_SETTINGS_CACHE.get("official_discord_bot_enabled") or "1").strip() == "1",
+        "last_message_id": (_SETTINGS_CACHE.get("official_discord_last_message_id") or "").strip(),
+        "worker_secret": worker_secret,
+    }
+
+
+def save_official_discord_settings(data: dict) -> dict:
+    """Persist Owner-only Official ELITE AUTH Discord Bot settings."""
+    curr = get_official_discord_settings()
+    if "server_invite" in data:
+        set_setting("official_discord_server_invite", (data.get("server_invite") or "https://discord.gg/eliteauth").strip())
+    if "bot_token" in data:
+        tok = (data.get("bot_token") or "").strip()
+        if tok and "••" not in tok:
+            set_setting("official_discord_bot_token", tok)
+    if "bot_client_id" in data:
+        set_setting("official_discord_bot_client_id", (data.get("bot_client_id") or "").strip())
+    if "bot_public_key" in data:
+        set_setting("official_discord_bot_public_key", (data.get("bot_public_key") or "").strip())
+    if "bot_name" in data:
+        set_setting("official_discord_bot_name", (data.get("bot_name") or "ELITE AUTH Official").strip())
+    if "bot_invite_url" in data:
+        set_setting("official_discord_bot_invite_url", (data.get("bot_invite_url") or "").strip())
+    if "guild_id" in data:
+        set_setting("official_discord_guild_id", (data.get("guild_id") or "").strip())
+    if "promo_channel_id" in data:
+        set_setting("official_discord_promo_channel_id", (data.get("promo_channel_id") or "").strip())
+    if "bot_enabled" in data:
+        set_setting("official_discord_bot_enabled", "1" if data.get("bot_enabled") else "0")
+    if "last_message_id" in data:
+        set_setting("official_discord_last_message_id", (data.get("last_message_id") or "").strip())
+    if data.get("rotate_worker_secret"):
+        set_setting("official_discord_worker_secret", secrets.token_urlsafe(32))
+    elif not curr.get("worker_secret"):
+        set_setting("official_discord_worker_secret", secrets.token_urlsafe(32))
+    return get_official_discord_settings()
+
+
+def resolve_seller_api_app(seller_api_key: str) -> tuple[bool, str, Optional[dict]]:
+    """Validate a Seller API Key and resolve its target ELITE AUTH application."""
+    key_clean = (seller_api_key or "").strip()
+    if not key_clean:
+        return False, "Seller API key is required.", None
+    ctx = authenticate_api_key(key_clean)
+    if not ctx:
+        return False, "Invalid or inactive Seller API key.", None
+    owner_uid = int(ctx["owner_user_id"])
+    sub = evaluate_user_subscription(owner_uid, auto_pause=True)
+    if sub.get("is_expired"):
+        return False, "Seller account subscription has expired.", None
+    if not sub.get("seller_api_active"):
+        return False, "This account does not have an active Seller Plan / Seller API access.", None
+
+    app_id = ctx.get("application_id")
+    app_row = None
+    if app_id:
+        app_row = get_application_by_id(int(app_id))
+    else:
+        owner_user = get_platform_user_by_id(owner_uid)
+        apps = list_applications(owner_uid, (owner_user or {}).get("role") or "admin")
+        if apps:
+            app_row = apps[0]
+    if not app_row:
+        return False, "No application linked to this Seller API key. Create an application or use an App Seller API key.", None
+    if int(app_row.get("paused") or 0):
+        return False, f"Application '{app_row['name']}' is currently paused.", None
+    return True, "Valid Seller API key", {
+        "owner_user_id": int(app_row["owner_user_id"]),
+        "application_id": int(app_row["id"]),
+        "app_name": app_row["name"],
+        "seller_api_key": key_clean,
+    }
+
+
+def add_discord_managed_app(
+    *,
+    custom_name: str,
+    seller_api_key: str,
+    platform_user_id: int = 0,
+    discord_user_id: str = "",
+    guild_id: str = "",
+) -> tuple[bool, str, Optional[dict]]:
+    """Register or update a custom-named Seller API application for Discord Bot keygen/management."""
+    cname = (custom_name or "").strip()[:64]
+    if not cname:
+        return False, "Application display name is required.", None
+    ok, msg, resolved = resolve_seller_api_app(seller_api_key)
+    if not ok or not resolved:
+        return False, msg, None
+
+    p_uid = int(platform_user_id or 0)
+    d_uid = (discord_user_id or "").strip()
+    g_id = (guild_id or "").strip()
+    now = ts_display()
+
+    with get_conn() as conn:
+        if p_uid > 0:
+            existing = conn.execute(
+                "SELECT id FROM discord_managed_apps WHERE platform_user_id=? AND lower(custom_name)=lower(?)",
+                (p_uid, cname),
+            ).fetchone()
+        elif d_uid:
+            existing = conn.execute(
+                "SELECT id FROM discord_managed_apps WHERE discord_user_id=? AND lower(custom_name)=lower(?)",
+                (d_uid, cname),
+            ).fetchone()
+        else:
+            existing = None
+
+        if existing:
+            conn.execute(
+                """UPDATE discord_managed_apps
+                   SET custom_name=?, seller_api_key=?, application_id=?, owner_user_id=?, guild_id=?, updated_at=?
+                   WHERE id=?""",
+                (cname, resolved["seller_api_key"], resolved["application_id"], resolved["owner_user_id"], g_id, now, int(existing["id"])),
+            )
+            entry_id = int(existing["id"])
+        else:
+            cur = conn.execute(
+                """INSERT INTO discord_managed_apps
+                   (platform_user_id, discord_user_id, guild_id, custom_name, seller_api_key, application_id, owner_user_id, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (p_uid, d_uid, g_id, cname, resolved["seller_api_key"], resolved["application_id"], resolved["owner_user_id"], now, now),
+            )
+            entry_id = int(cur.lastrowid)
+    notify_db_write()
+    items = list_discord_managed_apps(platform_user_id=p_uid, discord_user_id=d_uid, guild_id=g_id)
+    created = next((x for x in items if int(x["id"]) == entry_id), None)
+    return True, f"Application '{cname}' linked via Seller API ({resolved['app_name']}).", created
+
+
+def _format_managed_app_row(row: Any, include_secret: bool = False) -> dict:
+    d = dict(row)
+    raw_k = d.get("seller_api_key") or ""
+    d["seller_api_key_masked"] = _mask_secret_key(raw_k)
+    if not include_secret:
+        d.pop("seller_api_key", None)
+    return d
+
+
+def list_discord_managed_apps(
+    *,
+    platform_user_id: int = 0,
+    discord_user_id: str = "",
+    guild_id: str = "",
+) -> list[dict]:
+    """List Seller API applications linked to a platform user and/or Discord user/guild."""
+    p_uid = int(platform_user_id or 0)
+    d_uid = (discord_user_id or "").strip()
+    g_id = (guild_id or "").strip()
+    clauses = []
+    params: list[Any] = []
+    if p_uid > 0:
+        clauses.append("m.platform_user_id = ?")
+        params.append(p_uid)
+    if d_uid:
+        clauses.append("m.discord_user_id = ?")
+        params.append(d_uid)
+    if g_id and not d_uid and p_uid <= 0:
+        clauses.append("m.guild_id = ?")
+        params.append(g_id)
+    if not clauses:
+        return []
+    where_sql = " OR ".join(clauses)
+    with get_conn() as conn:
+        rows = conn.execute(
+            f"""SELECT m.*, COALESCE(a.name, '') AS app_name, COALESCE(a.paused, 0) AS app_paused
+                FROM discord_managed_apps m
+                LEFT JOIN applications a ON a.id = m.application_id
+                WHERE ({where_sql})
+                ORDER BY m.id DESC""",
+            params,
+        ).fetchall()
+    return [_format_managed_app_row(r, include_secret=False) for r in rows]
+
+
+def resolve_discord_managed_app_for_exec(
+    query: str,
+    *,
+    platform_user_id: int = 0,
+    discord_user_id: str = "",
+    guild_id: str = "",
+) -> tuple[bool, str, Optional[dict]]:
+    """Find a user's linked Seller API app by ID or custom name and verify its Seller API is still active."""
+    p_uid = int(platform_user_id or 0)
+    d_uid = (discord_user_id or "").strip()
+    g_id = (guild_id or "").strip()
+    clauses = []
+    params: list[Any] = []
+    if p_uid > 0:
+        clauses.append("platform_user_id = ?")
+        params.append(p_uid)
+    if d_uid:
+        clauses.append("discord_user_id = ?")
+        params.append(d_uid)
+    if g_id and p_uid <= 0:
+        clauses.append("guild_id = ?")
+        params.append(g_id)
+    if not clauses:
+        return False, "No Discord or platform account linked.", None
+    where_sql = " OR ".join(clauses)
+    with get_conn() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM discord_managed_apps WHERE ({where_sql}) ORDER BY id DESC",
+            params,
+        ).fetchall()
+    if not rows:
+        return False, "No applications added yet. Add an application with your Seller API key first.", None
+
+    q = (query or "").strip().lower()
+    chosen = None
+    if not q:
+        chosen = dict(rows[0]) if len(rows) == 1 else None
+    else:
+        for r in rows:
+            if str(r["id"]) == q or str(r["custom_name"]).strip().lower() == q or str(r["application_id"]) == q:
+                chosen = dict(r)
+                break
+        if not chosen:
+            for r in rows:
+                if q in str(r["custom_name"]).strip().lower():
+                    chosen = dict(r)
+                    break
+    if not chosen:
+        return False, f"Application '{query}' not found in your Manage Application list.", None
+
+    ok, msg, resolved = resolve_seller_api_app(chosen["seller_api_key"])
+    if not ok or not resolved:
+        return False, msg, None
+    resolved["entry_id"] = int(chosen["id"])
+    resolved["custom_name"] = chosen["custom_name"]
+    return True, "OK", resolved
+
+
+def delete_discord_managed_app(
+    entry_id_or_name: Any,
+    *,
+    platform_user_id: int = 0,
+    discord_user_id: str = "",
+    is_superadmin: bool = False,
+) -> bool:
+    """Delete a managed application entry owned by platform user or Discord user."""
+    p_uid = int(platform_user_id or 0)
+    d_uid = (discord_user_id or "").strip()
+    q = str(entry_id_or_name or "").strip()
+    if not q:
+        return False
+    with get_conn() as conn:
+        if q.isdigit():
+            row = conn.execute("SELECT * FROM discord_managed_apps WHERE id=?", (int(q),)).fetchone()
+        else:
+            row = None
+        if not row:
+            clauses, params = [], []
+            if p_uid > 0:
+                clauses.append("platform_user_id=?"); params.append(p_uid)
+            if d_uid:
+                clauses.append("discord_user_id=?"); params.append(d_uid)
+            if clauses:
+                row = conn.execute(
+                    f"SELECT * FROM discord_managed_apps WHERE ({' OR '.join(clauses)}) AND lower(custom_name)=lower(?)",
+                    params + [q],
+                ).fetchone()
+        if not row:
+            return False
+        if not is_superadmin:
+            owns_p = p_uid > 0 and int(row["platform_user_id"] or 0) == p_uid
+            owns_d = bool(d_uid) and str(row["discord_user_id"] or "") == d_uid
+            if not (owns_p or owns_d):
+                return False
+        conn.execute("DELETE FROM discord_managed_apps WHERE id=?", (int(row["id"]),))
+    notify_db_write()
+    return True
+
+
+def claim_discord_free_seller_plan(
+    *,
+    discord_user_id: str,
+    gmail: str,
+    guild_id: str = "",
+    channel_id: str = "",
+    message_id: str = "",
+    days: int = 180,
+) -> dict:
+    """
+    Atomically verify Gmail registration and grant 6-month (180d) Free Seller Plan.
+    Enforces strict lifetime limit: 1 Discord Account = 1 Claim AND 1 Gmail/Website Account = 1 Claim.
+    """
+    import re
+    d_uid = (discord_user_id or "").strip()
+    em = (gmail or "").strip().lower()
+    if not d_uid:
+        return {"ok": False, "reaction": "❌", "code": "missing_discord_user", "message": "Discord User ID missing.", "gmail": em}
+    if not re.fullmatch(r"[a-z0-9._%+\-]+@(gmail\.com|googlemail\.com)", em):
+        return {"ok": False, "reaction": "❌", "code": "invalid_gmail", "message": "Only valid @gmail.com addresses are eligible.", "gmail": em}
+
+    grant_days = max(1, int(days or 180))
+    now = ts_display()
+    new_exp = add_days(grant_days)
+
+    with get_conn() as conn:
+        conn.isolation_level = None
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            # 1. One lifetime claim per Discord account (blocks testing a 2nd Gmail from same Discord account)
+            prev_discord = conn.execute(
+                "SELECT gmail, created_at FROM discord_promo_claims WHERE discord_user_id=? LIMIT 1",
+                (d_uid,),
+            ).fetchone()
+            if prev_discord:
+                conn.execute("ROLLBACK")
+                return {
+                    "ok": False,
+                    "reaction": "❌",
+                    "code": "discord_already_claimed",
+                    "message": "This Discord account has already claimed the 6-month Seller Plan.",
+                    "gmail": em,
+                }
+
+            # 2. Must be an existing registered account on the website with matching Gmail
+            u = conn.execute(
+                "SELECT id, username, email, role, plan, plan_expires_at, seller_api_enabled, seller_api_expires_at FROM platform_users WHERE lower(email)=? LIMIT 1",
+                (em,),
+            ).fetchone()
+            if not u:
+                conn.execute("ROLLBACK")
+                return {
+                    "ok": False,
+                    "reaction": "❌",
+                    "code": "gmail_not_registered",
+                    "message": "Gmail is not registered on ELITE AUTH website.",
+                    "gmail": em,
+                }
+            uid = int(u["id"])
+
+            # 3. One lifetime claim per Gmail / Website user account
+            prev_gmail = conn.execute(
+                "SELECT discord_user_id FROM discord_promo_claims WHERE lower(gmail)=? OR platform_user_id=? LIMIT 1",
+                (em, uid),
+            ).fetchone()
+            if prev_gmail:
+                conn.execute("ROLLBACK")
+                return {
+                    "ok": False,
+                    "reaction": "❌",
+                    "code": "gmail_already_claimed",
+                    "message": "This Gmail / account has already claimed the 6-month Seller Plan.",
+                    "gmail": em,
+                }
+
+            # 4. Must be a new/Free user with no active paid plan
+            u_role = (u["role"] or "free_user").strip().lower()
+            pkey = _plan_key(u["plan"] or "Free")
+            plan_exp = (u["plan_expires_at"] or "").strip()
+            has_active_paid = (u_role == "superadmin") or (
+                pkey in ("developer", "seller")
+                and (not plan_exp or plan_exp.lower() == "lifetime" or not is_expired(plan_exp))
+            )
+            if has_active_paid:
+                conn.execute("ROLLBACK")
+                return {
+                    "ok": False,
+                    "reaction": "❌",
+                    "code": "already_has_plan",
+                    "message": f"Account already has an active {u['plan']} plan.",
+                    "gmail": em,
+                }
+
+            # 5. Atomic claim insert + upgrade user to Seller Plan (180 days) + unpause apps
+            conn.execute(
+                """INSERT INTO discord_promo_claims
+                   (discord_user_id, gmail, platform_user_id, guild_id, channel_id, message_id, plan_granted, days_granted, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, 'Seller', ?, ?)""",
+                (d_uid, em, uid, (guild_id or "").strip(), (channel_id or "").strip(), (message_id or "").strip(), grant_days, now),
+            )
+            conn.execute(
+                """UPDATE platform_users
+                   SET role='admin', plan='Seller', plan_expires_at=?, seller_api_enabled=1, seller_api_expires_at=?
+                   WHERE id=?""",
+                (new_exp, new_exp, uid),
+            )
+            conn.execute("UPDATE applications SET paused=0 WHERE owner_user_id=?", (uid,))
+            conn.execute("COMMIT")
+        except sqlite3.IntegrityError:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            return {
+                "ok": False,
+                "reaction": "❌",
+                "code": "duplicate_claim",
+                "message": "This Discord account or Gmail has already claimed the promo.",
+                "gmail": em,
+            }
+        except Exception as exc:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            return {
+                "ok": False,
+                "reaction": "❌",
+                "code": "error",
+                "message": f"Claim failed: {exc}",
+                "gmail": em,
+            }
+    notify_db_write()
+    return {
+        "ok": True,
+        "reaction": "✅",
+        "code": "granted",
+        "message": f"6-Month Free Seller Plan activated for {em} until {new_exp}.",
+        "gmail": em,
+        "username": u["username"],
+        "plan": "Seller",
+        "expires_at": new_exp,
+    }
+
+
+def list_discord_promo_claims(limit: int = 50) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT c.*, COALESCE(u.username, '') AS username
+               FROM discord_promo_claims c
+               LEFT JOIN platform_users u ON u.id = c.platform_user_id
+               ORDER BY c.id DESC LIMIT ?""",
+            (int(limit),),
+        ).fetchall()
+    return [dict(r) for r in rows]
 
 
 # ── Subscription Plans, Limits, Auto-Pause & Seller API Gating ───────────────

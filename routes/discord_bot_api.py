@@ -1,257 +1,421 @@
 """
-SynDex / ELITE AUTH - Discord Bot API & Serverless HTTP Interactions Blueprint
-Supports both persistent Gateway bot (Docker/VPS) and 24/7 Serverless Slash Commands (Vercel).
+ELITE AUTH — Official Discord Bot API, Multi-App Seller API Manager & 6-Month Promo Endpoints
+Replaces per-user Bot Token hosting with one Official ELITE AUTH Discord Bot.
 """
 
+from __future__ import annotations
+
+import hmac
 import os
 from flask import Blueprint, jsonify, request
 from database import db
 from routes.platform_api import _platform_user, api_login_required
-from services import discord_bot_service, discord_interactions
+from services import discord_interactions
 
 discord_bp = Blueprint("discord_bot_api", __name__, url_prefix="/api/auth-platform/discord-bot")
 discord_interactions_bp = Blueprint("discord_interactions_api", __name__)
 
 
-def _is_serverless() -> bool:
-    return bool(
-        os.environ.get("VERCEL")
-        or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
-        or not discord_bot_service.DISCORD_AVAILABLE
-    )
+def _sync_db_async() -> None:
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
 
 
-def _interactions_url(owner_id: int) -> str:
+def _interactions_url() -> str:
     fwd_host = (request.headers.get("X-Forwarded-Host") or "").split(",")[0].strip()
     host = fwd_host or request.host or "www.eliteauth.online"
-    if "localhost" in host or "127.0.0.1" in host:
-        base = f"http://{host}"
-    else:
-        base = f"https://{host}"
-    return f"{base.rstrip('/')}/api/discord/interactions/{int(owner_id)}"
+    base = f"http://{host}" if ("localhost" in host or "127.0.0.1" in host) else f"https://{host}"
+    return f"{base.rstrip('/')}/api/discord/interactions"
 
 
-def _effective_status(conf: dict) -> dict:
-    if not _is_serverless():
-        st = dict(discord_bot_service.get_status())
-        st["mode"] = "gateway"
-        if conf.get("application_id") and not st.get("bot_id"):
-            st["bot_id"] = conf["application_id"]
-        return st
-    is_on = bool(int(conf.get("is_enabled") or 0) and conf.get("bot_token") and conf.get("public_key"))
+def _verify_worker_secret() -> bool:
+    conf = db.get_official_discord_settings()
+    expected = (conf.get("worker_secret") or "").strip()
+    if not expected:
+        return False
+    provided = (
+        request.headers.get("X-Bot-Secret")
+        or request.args.get("secret")
+        or (request.get_json(silent=True) or {}).get("secret")
+        or ""
+    ).strip()
+    return bool(provided) and hmac.compare_digest(expected, provided)
+
+
+def _linked_discord_id(user: dict) -> str:
+    if (user.get("oauth_provider") or "").lower() == "discord" and (user.get("oauth_id") or "").strip():
+        return str(user["oauth_id"]).strip()
+    return ""
+
+
+def _user_promo_status(user: dict, linked_discord_id: str) -> dict:
+    em = (user.get("email") or "").strip().lower()
+    uid = int(user["id"])
+    claimed_row = None
+    with db.get_conn() as conn:
+        if linked_discord_id:
+            claimed_row = conn.execute(
+                "SELECT * FROM discord_promo_claims WHERE platform_user_id=? OR lower(gmail)=? OR discord_user_id=? LIMIT 1",
+                (uid, em, linked_discord_id),
+            ).fetchone()
+        else:
+            claimed_row = conn.execute(
+                "SELECT * FROM discord_promo_claims WHERE platform_user_id=? OR lower(gmail)=? LIMIT 1",
+                (uid, em),
+            ).fetchone()
+    if claimed_row:
+        d = dict(claimed_row)
+        return {
+            "claimed": True,
+            "claimed_gmail": d.get("gmail") or em,
+            "plan_granted": d.get("plan_granted") or "Seller",
+            "days_granted": int(d.get("days_granted") or 180),
+            "claimed_at": d.get("created_at") or "",
+        }
     return {
-        "status": "online" if is_on else "offline",
-        "mode": "serverless",
-        "bot_user": conf.get("bot_name") or ("Serverless Slash Bot" if is_on else ""),
-        "bot_id": conf.get("application_id") or "",
-        "error_message": "",
+        "claimed": False,
+        "claimed_gmail": em,
+        "plan_granted": "",
+        "days_granted": 0,
+        "claimed_at": "",
     }
 
 
-def _check_superadmin():
-    user = _platform_user()
-    if not user:
-        return jsonify({"success": False, "message": "Authentication required"}), 401
-    if user.get("role") == "superadmin":
-        return None
-    if user.get("is_team_member"):
-        return jsonify({"success": False, "message": "Discord Bot management requires a Seller Plan owner account."}), 403
+def _build_overview_payload(user: dict) -> dict:
+    is_owner = (user.get("role") or "").lower() == "superadmin"
     sub = db.evaluate_user_subscription(user["id"], auto_pause=True)
-    if sub.get("is_expired") or not sub.get("discord_bot_active"):
-        return jsonify({
-            "success": False,
-            "discord_bot_locked": True,
-            "message": "Discord Bot access requires an active Seller Plan (₹399 / 30 Days or ₹1,500 / 1 Year).",
-        }), 403
-    return None
+    off = db.get_official_discord_settings()
+    d_uid = _linked_discord_id(user)
+    managed = db.list_discord_managed_apps(platform_user_id=user["id"], discord_user_id=d_uid)
+
+    # Helpful Seller API keys belonging to this user's apps so they can link quickly
+    own_keys = []
+    if is_owner or sub.get("seller_api_active"):
+        apps = db.list_applications(user["id"], user.get("role") or "free_user")
+        for a in apps[:20]:
+            try:
+                kinfo = db.get_or_create_app_api_key(int(a["owner_user_id"]), int(a["id"]))
+                own_keys.append({
+                    "application_id": int(a["id"]),
+                    "app_name": a["name"],
+                    "key_value": kinfo.get("key_value") or "",
+                })
+            except Exception:
+                pass
+
+    bot_configured = bool(off.get("bot_token") and off.get("bot_client_id"))
+    payload = {
+        "success": True,
+        "is_owner": is_owner,
+        "official_bot": {
+            "name": off.get("bot_name") or "ELITE AUTH Official",
+            "online": bool(off.get("bot_enabled") and bot_configured),
+            "configured": bot_configured,
+            "invite_url": off.get("bot_invite_url") or "",
+            "server_invite": off.get("server_invite") or "https://discord.gg/eliteauth",
+            "promo_channel_name": "#request-to-get-6month-seller-plan",
+        },
+        "linked_discord_id": d_uid,
+        "subscription": sub,
+        "promo_status": _user_promo_status(user, d_uid),
+        "managed_apps": managed,
+        "own_seller_keys": own_keys,
+        "logs": discord_interactions.get_owner_logs(1) if is_owner else [],
+    }
+
+    if is_owner:
+        tok = off.get("bot_token") or ""
+        payload["owner_config"] = {
+            "has_token": bool(tok),
+            "masked_token": "••••••••••••••••••••••••••••••••" if tok else "",
+            "bot_client_id": off.get("bot_client_id") or "",
+            "bot_public_key": off.get("bot_public_key") or "",
+            "bot_name": off.get("bot_name") or "ELITE AUTH Official",
+            "bot_invite_url": off.get("bot_invite_url") or "",
+            "server_invite": off.get("server_invite") or "https://discord.gg/eliteauth",
+            "guild_id": off.get("guild_id") or "",
+            "promo_channel_id": off.get("promo_channel_id") or "",
+            "bot_enabled": bool(off.get("bot_enabled")),
+            "interactions_url": _interactions_url(),
+            "worker_secret": off.get("worker_secret") or "",
+            "promo_claims": db.list_discord_promo_claims(30),
+        }
+
+    return payload
 
 
 @discord_bp.route("", methods=["GET"])
 @api_login_required
-def get_bot_settings():
-    err = _check_superadmin()
-    if err:
-        return err
-
+def get_discord_overview():
     user = _platform_user()
-    conf = db.get_discord_bot_config(user["id"])
-
-    raw_token = conf.get("bot_token") or ""
-    has_token = bool(raw_token)
-    masked_token = "••••••••••••••••••••••••••••••••" if has_token else ""
-
-    return jsonify({
-        "success": True,
-        "serverless_mode": _is_serverless(),
-        "interactions_url": _interactions_url(user["id"]),
-        "config": {
-            "has_token": has_token,
-            "bot_token": masked_token,
-            "masked_token": masked_token,
-            "guild_id": conf.get("guild_id") or "",
-            "role_id": conf.get("role_id") or "",
-            "channel_id": conf.get("channel_id") or "",
-            "public_key": conf.get("public_key") or "",
-            "application_id": conf.get("application_id") or "",
-            "bot_name": conf.get("bot_name") or "",
-            "bot_prefix": conf.get("bot_prefix") or "!",
-            "is_enabled": int(conf.get("is_enabled") or 0),
-            "activity_status": conf.get("activity_status") or "ELITE AUTH v2.0",
-        },
-        "status": _effective_status(conf),
-        "logs": discord_interactions.get_owner_logs(user["id"]) if _is_serverless() else discord_bot_service.get_logs(),
-    })
+    if not user:
+        return jsonify({"success": False, "message": "Authentication required"}), 401
+    return jsonify(_build_overview_payload(user))
 
 
-@discord_bp.route("", methods=["POST"])
+# ── User Multi-App Management (Custom Name + Seller API Key) & Key Gen ────────
+
+@discord_bp.route("/apps", methods=["POST"])
 @api_login_required
-def save_bot_settings():
-    err = _check_superadmin()
-    if err:
-        return err
-
+def add_managed_app_route():
     user = _platform_user()
-    data = request.json or {}
+    if not user:
+        return jsonify({"success": False, "message": "Authentication required"}), 401
+    body = request.json or {}
+    custom_name = (body.get("custom_name") or body.get("name") or "").strip()
+    seller_key = (body.get("seller_api_key") or body.get("seller_key") or "").strip()
+    d_uid = _linked_discord_id(user)
 
-    bot_token = (data.get("bot_token") or "").strip()
-    guild_id = (data.get("guild_id") or "").strip()
-    role_id = (data.get("role_id") or "").strip()
-    channel_id = (data.get("channel_id") or "").strip()
-    public_key = data.get("public_key")
-    bot_prefix = (data.get("bot_prefix") or "!").strip()
-    is_enabled = 1 if data.get("is_enabled") else 0
-    activity_status = (data.get("activity_status") or "ELITE AUTH v2.0").strip()
-
-    if "••••" in bot_token or not bot_token:
-        old_conf = db.get_discord_bot_config(user["id"])
-        if not bot_token and old_conf.get("bot_token"):
-            bot_token = old_conf.get("bot_token")
-        elif "••••" in bot_token:
-            bot_token = old_conf.get("bot_token") or ""
-
-    saved = db.save_discord_bot_config(
-        owner_user_id=user["id"],
-        bot_token=bot_token,
-        guild_id=guild_id,
-        role_id=role_id,
-        channel_id=channel_id,
-        bot_prefix=bot_prefix,
-        is_enabled=is_enabled,
-        activity_status=activity_status,
-        public_key=(str(public_key).strip() if public_key is not None and str(public_key).strip() else None),
+    ok, msg, created = db.add_discord_managed_app(
+        custom_name=custom_name,
+        seller_api_key=seller_key,
+        platform_user_id=user["id"],
+        discord_user_id=d_uid,
     )
+    if ok:
+        _sync_db_async()
+    return jsonify({
+        "success": ok,
+        "message": msg,
+        "app": created,
+        "managed_apps": db.list_discord_managed_apps(platform_user_id=user["id"], discord_user_id=d_uid),
+    }), (200 if ok else 400)
 
-    msg = "Discord bot configuration saved successfully!"
-    if is_enabled and bot_token:
-        if _is_serverless():
-            ok_sync, sync_msg, saved = discord_interactions.sync_slash_commands(user["id"])
-            msg = sync_msg if ok_sync else f"Saved, but command sync notice: {sync_msg}"
-        else:
-            curr_status = discord_bot_service.get_status()
-            if curr_status.get("status") != "online":
-                discord_bot_service.start_bot(user["id"])
-    elif not is_enabled and not _is_serverless():
-        discord_bot_service.stop_bot()
 
+@discord_bp.route("/apps/<int:entry_id>", methods=["DELETE"])
+@api_login_required
+def delete_managed_app_route(entry_id: int):
+    user = _platform_user()
+    if not user:
+        return jsonify({"success": False, "message": "Authentication required"}), 401
+    d_uid = _linked_discord_id(user)
+    is_sa = (user.get("role") or "").lower() == "superadmin"
+    ok = db.delete_discord_managed_app(
+        entry_id,
+        platform_user_id=user["id"],
+        discord_user_id=d_uid,
+        is_superadmin=is_sa,
+    )
+    if ok:
+        _sync_db_async()
+    return jsonify({
+        "success": ok,
+        "message": "Application removed." if ok else "Application entry not found.",
+        "managed_apps": db.list_discord_managed_apps(platform_user_id=user["id"], discord_user_id=d_uid),
+    }), (200 if ok else 404)
+
+
+@discord_bp.route("/genkey", methods=["POST"])
+@api_login_required
+def genkey_from_managed_app():
+    user = _platform_user()
+    if not user:
+        return jsonify({"success": False, "message": "Authentication required"}), 401
+    body = request.json or {}
+    app_sel = str(body.get("entry_id") or body.get("app") or "").strip()
+    if not app_sel:
+        return jsonify({"success": False, "message": "Select an application first."}), 400
+
+    try:
+        days = max(1, min(3650, int(body.get("days") or 30)))
+        count = max(1, min(25, int(body.get("count") or 1)))
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "message": "Days and count must be valid integers."}), 400
+
+    notes = (body.get("notes") or f"Generated via Discord Bot Panel ({user['username']})").strip()[:120]
+    d_uid = _linked_discord_id(user)
+    ok, msg, resolved = db.resolve_discord_managed_app_for_exec(
+        app_sel,
+        platform_user_id=user["id"],
+        discord_user_id=d_uid,
+    )
+    if not ok or not resolved:
+        return jsonify({"success": False, "message": msg}), 400
+
+    keys = [
+        db.create_license_key(
+            owner_user_id=int(resolved["owner_user_id"]),
+            application_id=int(resolved["application_id"]),
+            days=days,
+            notes=notes,
+        )["key_value"]
+        for _ in range(count)
+    ]
+    _sync_db_async()
     return jsonify({
         "success": True,
-        "message": msg,
-        "interactions_url": _interactions_url(user["id"]),
-        "config": {
-            **saved,
-            "bot_token": "••••••••••••••••••••••••••••••••" if saved.get("bot_token") else "",
-        },
-        "status": _effective_status(saved),
+        "message": f"Generated {len(keys)} key(s) for '{resolved['custom_name']}'.",
+        "keys": keys,
+        "app_name": resolved["custom_name"],
+        "platform_app": resolved["app_name"],
+        "days": days,
     })
+
+
+@discord_bp.route("/link-discord", methods=["POST"])
+@api_login_required
+def link_discord_user_id():
+    user = _platform_user()
+    if not user:
+        return jsonify({"success": False, "message": "Authentication required"}), 401
+    body = request.json or {}
+    d_uid = (body.get("discord_user_id") or "").strip()
+    if d_uid and not d_uid.isdigit():
+        return jsonify({"success": False, "message": "Discord User ID must contain digits only."}), 400
+    with db.get_conn() as conn:
+        if d_uid:
+            other = conn.execute(
+                "SELECT id FROM platform_users WHERE oauth_provider='discord' AND oauth_id=? AND id!=?",
+                (d_uid, int(user["id"])),
+            ).fetchone()
+            if other:
+                return jsonify({"success": False, "message": "This Discord User ID is already linked to another account."}), 409
+            conn.execute(
+                "UPDATE platform_users SET oauth_provider='discord', oauth_id=? WHERE id=?",
+                (d_uid, int(user["id"])),
+            )
+            # Attach existing Discord-only managed apps of that Discord user to this platform account too
+            conn.execute(
+                "UPDATE discord_managed_apps SET platform_user_id=? WHERE discord_user_id=? AND platform_user_id=0",
+                (int(user["id"]), d_uid),
+            )
+        else:
+            conn.execute(
+                "UPDATE platform_users SET oauth_id='' WHERE id=? AND oauth_provider='discord'",
+                (int(user["id"]),),
+            )
+    db.notify_db_write()
+    _sync_db_async()
+    return jsonify({
+        "success": True,
+        "message": "Discord User ID updated!" if d_uid else "Discord User ID unlinked.",
+        "linked_discord_id": d_uid,
+        "managed_apps": db.list_discord_managed_apps(platform_user_id=user["id"], discord_user_id=d_uid),
+    })
+
+
+# ── Main Owner Official Bot Setup Routes (Strictly Superadmin Only) ───────────
+
+@discord_bp.route("/owner-config", methods=["POST"])
+@api_login_required
+def save_owner_official_bot_config():
+    user = _platform_user()
+    if not user or (user.get("role") or "").lower() != "superadmin":
+        return jsonify({"success": False, "message": "Access denied: Main Owner only."}), 403
+    body = request.json or {}
+    update_fields: dict = {}
+    for k in (
+        "server_invite",
+        "bot_token",
+        "bot_client_id",
+        "bot_public_key",
+        "bot_name",
+        "bot_invite_url",
+        "guild_id",
+        "promo_channel_id",
+        "bot_enabled",
+        "rotate_worker_secret",
+    ):
+        if k in body:
+            update_fields[k] = body[k]
+
+    saved = db.save_official_discord_settings(update_fields)
+    msg = "Official Discord Bot configuration saved!"
+    if saved.get("bot_enabled") and saved.get("bot_token"):
+        ok_sync, sync_msg, saved = discord_interactions.sync_official_slash_commands()
+        msg = sync_msg if ok_sync else f"Saved, notice: {sync_msg}"
+    _sync_db_async()
+    refreshed = _build_overview_payload(user)
+    refreshed["message"] = msg
+    return jsonify(refreshed)
 
 
 @discord_bp.route("/sync-commands", methods=["POST"])
 @api_login_required
-def sync_bot_commands_action():
-    err = _check_superadmin()
-    if err:
-        return err
+def sync_official_commands_route():
     user = _platform_user()
-    ok, msg, conf = discord_interactions.sync_slash_commands(user["id"])
-    return jsonify({
-        "success": ok,
-        "message": msg,
-        "interactions_url": _interactions_url(user["id"]),
-        "status": _effective_status(conf),
-    }), (200 if ok else 400)
+    if not user or (user.get("role") or "").lower() != "superadmin":
+        return jsonify({"success": False, "message": "Access denied: Main Owner only."}), 403
+    ok, msg, _ = discord_interactions.sync_official_slash_commands()
+    _sync_db_async()
+    return jsonify({"success": ok, "message": msg, "interactions_url": _interactions_url()}), (200 if ok else 400)
 
 
-@discord_bp.route("/start", methods=["POST"])
-@api_login_required
-def start_bot_action():
-    err = _check_superadmin()
-    if err:
-        return err
+@discord_bp.route("/poll-promo", methods=["POST"])
+def poll_promo_channel_route():
     user = _platform_user()
-    if _is_serverless():
-        ok, msg, conf = discord_interactions.sync_slash_commands(user["id"])
-        return jsonify({"success": ok, "message": msg, "status": _effective_status(conf)})
-    ok, msg = discord_bot_service.start_bot(user["id"])
-    conf = db.get_discord_bot_config(user["id"])
-    return jsonify({"success": ok, "message": msg, "status": _effective_status(conf)})
-
-
-@discord_bp.route("/stop", methods=["POST"])
-@api_login_required
-def stop_bot_action():
-    err = _check_superadmin()
-    if err:
-        return err
-    user = _platform_user()
-    if _is_serverless():
-        conf = db.get_discord_bot_config(user["id"])
-        saved = db.save_discord_bot_config(
-            owner_user_id=user["id"],
-            bot_token=conf.get("bot_token") or "",
-            guild_id=conf.get("guild_id") or "",
-            role_id=conf.get("role_id") or "",
-            channel_id=conf.get("channel_id") or "",
-            bot_prefix=conf.get("bot_prefix") or "!",
-            is_enabled=0,
-            activity_status=conf.get("activity_status") or "ELITE AUTH v2.0",
-        )
-        return jsonify({"success": True, "message": "Serverless Discord Bot paused.", "status": _effective_status(saved)})
-    ok, msg = discord_bot_service.stop_bot()
-    conf = db.get_discord_bot_config(user["id"])
-    return jsonify({"success": ok, "message": msg, "status": _effective_status(conf)})
-
-
-@discord_bp.route("/restart", methods=["POST"])
-@api_login_required
-def restart_bot_action():
-    err = _check_superadmin()
-    if err:
-        return err
-    user = _platform_user()
-    if _is_serverless():
-        ok, msg, conf = discord_interactions.sync_slash_commands(user["id"])
-        return jsonify({"success": ok, "message": msg, "status": _effective_status(conf)})
-    ok, msg = discord_bot_service.restart_bot(user["id"])
-    conf = db.get_discord_bot_config(user["id"])
-    return jsonify({"success": ok, "message": msg, "status": _effective_status(conf)})
+    is_sa = bool(user and (user.get("role") or "").lower() == "superadmin")
+    if not (is_sa or _verify_worker_secret()):
+        return jsonify({"success": False, "message": "Access denied: Owner or Bot Secret required."}), 403
+    res = discord_interactions.poll_official_promo_channel()
+    if res.get("granted") or res.get("processed"):
+        _sync_db_async()
+    return jsonify({"success": bool(res.get("ok")), **res}), (200 if res.get("ok") else 400)
 
 
 @discord_bp.route("/logs", methods=["GET"])
 @api_login_required
-def get_bot_logs():
-    err = _check_superadmin()
-    if err:
-        return err
+def get_official_logs_route():
     user = _platform_user()
-    conf = db.get_discord_bot_config(user["id"])
-    return jsonify({
-        "success": True,
-        "logs": discord_interactions.get_owner_logs(user["id"]) if _is_serverless() else discord_bot_service.get_logs(),
-        "status": _effective_status(conf),
-    })
+    if not user or (user.get("role") or "").lower() != "superadmin":
+        return jsonify({"success": True, "logs": []})
+    return jsonify({"success": True, "logs": discord_interactions.get_owner_logs(1)})
 
 
-# ── Public Discord HTTP Interactions Endpoint (Ed25519 Signed, Strictly Per-User Isolated) ──
+# ── Gateway Bot Runner -> Live Backend Bridge (Secret-Authenticated) ──────────
+
+@discord_interactions_bp.route("/api/discord-bot/promo-claim", methods=["POST"])
+def bot_runner_promo_claim():
+    if not _verify_worker_secret():
+        return jsonify({"success": False, "message": "Invalid bot secret"}), 401
+    body = request.get_json(silent=True) or {}
+    d_uid = str(body.get("discord_user_id") or "").strip()
+    content = str(body.get("content") or body.get("gmail") or "").strip()
+    guild_id = str(body.get("guild_id") or "").strip()
+    channel_id = str(body.get("channel_id") or "").strip()
+    message_id = str(body.get("message_id") or "").strip()
+
+    candidate = discord_interactions.extract_email_candidate(content) or content
+    res = db.claim_discord_free_seller_plan(
+        discord_user_id=d_uid,
+        gmail=candidate,
+        guild_id=guild_id,
+        channel_id=channel_id,
+        message_id=message_id,
+        days=180,
+    )
+    if res.get("ok"):
+        discord_interactions.add_owner_log(1, "success", f"Gateway Promo ✅: {res.get('gmail')} (Discord {d_uid})", actor="GatewayBot")
+    else:
+        discord_interactions.add_owner_log(1, "warning", f"Gateway Promo ❌ ({res.get('code')}): {res.get('gmail') or content[:40]}", actor="GatewayBot")
+    _sync_db_async()
+    return jsonify({"success": True, **res}), 200
+
+
+@discord_interactions_bp.route("/api/discord-bot/interactions-bridge", methods=["POST"])
+def bot_runner_interactions_bridge():
+    if not _verify_worker_secret():
+        return jsonify({"success": False, "message": "Invalid bot secret"}), 401
+    payload = request.get_json(silent=True) or {}
+    result = discord_interactions.handle_official_interaction(payload)
+    _sync_db_async()
+    return jsonify(result), 200
+
+
+@discord_interactions_bp.route("/api/discord/promo-sync", methods=["POST", "GET"])
+def public_cron_promo_sync():
+    if not _verify_worker_secret():
+        return jsonify({"success": False, "message": "Invalid bot secret"}), 401
+    res = discord_interactions.poll_official_promo_channel()
+    if res.get("processed"):
+        _sync_db_async()
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+# ── Public Discord HTTP Interactions Endpoint (Ed25519 Signed) ──────────────
 
 @discord_interactions_bp.route("/api/discord/interactions", methods=["POST"])
 @discord_interactions_bp.route("/api/discord/interactions/<int:owner_id>", methods=["POST"])
@@ -261,24 +425,20 @@ def discord_interactions_endpoint(owner_id=None):
     ts = request.headers.get("X-Signature-Timestamp", "")
     payload = request.get_json(silent=True) or {}
 
-    conf = None
-    if owner_id is not None:
-        conf = db.get_discord_bot_config(int(owner_id))
-        # Extra isolation guard: if payload carries application_id and config has one, they must match!
-        req_app_id = str(payload.get("application_id") or "").strip()
-        cfg_app_id = str((conf or {}).get("application_id") or "").strip()
-        if req_app_id and cfg_app_id and req_app_id != cfg_app_id:
-            return jsonify({"error": "Application ID mismatch for this tenant endpoint"}), 401
-    else:
-        app_id = str(payload.get("application_id") or "").strip()
-        if app_id:
-            conf = db.get_discord_bot_config_by_app_id(app_id)
+    off = db.get_official_discord_settings()
+    pub_key = (off.get("bot_public_key") or "").strip()
 
-    if not conf or not (conf.get("public_key") or "").strip():
-        return jsonify({"error": "Discord bot public key not configured"}), 401
+    # Fallback to legacy per-owner config if Official Bot public key isn't set yet
+    if not pub_key and owner_id is not None:
+        legacy = db.get_discord_bot_config(int(owner_id))
+        pub_key = (legacy.get("public_key") or "").strip()
 
-    if not discord_interactions.verify_signature(conf["public_key"], sig, ts, raw_body):
+    if not pub_key:
+        return jsonify({"error": "Official Discord bot public key not configured"}), 401
+
+    if not discord_interactions.verify_signature(pub_key, sig, ts, raw_body):
         return jsonify({"error": "Invalid request signature"}), 401
 
-    result = discord_interactions.handle_interaction(int(conf["owner_user_id"]), payload)
+    result = discord_interactions.handle_official_interaction(payload)
+    _sync_db_async()
     return jsonify(result), 200

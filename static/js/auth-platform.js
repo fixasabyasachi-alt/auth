@@ -5659,11 +5659,7 @@ async function apBootstrap() {
       document.getElementById('ap-nav-ticket-history')?.style.setProperty('display', 'none', 'important');
       document.getElementById('ap-nav-anti-crack')?.style.setProperty('display', 'none', 'important');
       document.getElementById('ap-nav-owner-controls')?.style.setProperty('display', 'none', 'important');
-      if (AP_USER?.subscription?.discord_bot_active) {
-        document.getElementById('ap-nav-discord-bot')?.style.removeProperty('display');
-      } else {
-        document.getElementById('ap-nav-discord-bot')?.style.setProperty('display', 'none', 'important');
-      }
+      document.getElementById('ap-nav-discord-bot')?.style.removeProperty('display');
       if (AP_USER?.subscription?.telegram_bot_active) {
         document.getElementById('ap-nav-telegram-bot')?.style.removeProperty('display');
       } else {
@@ -8313,7 +8309,7 @@ async function apDeleteGlobalTeamMember(memberId) {
 
 
 
-// ── Page: Discord Bot Management ────────────────────────────────────────────
+// ── Page: Official Discord Bot + Multi-App Seller API + 6-Month Promo ────────
 
 let _apBotLogsTimer = null;
 
@@ -8329,332 +8325,317 @@ async function apDiscordBotPage() {
 
   let data = {};
   try {
-    const res = await apFetch('/discord-bot');
-    data = res || {};
-  } catch(e) {
-    console.error('Failed to load bot settings:', e);
+    data = (await apFetch('/discord-bot')) || {};
+  } catch (e) {
+    console.error('Failed to load Discord bot overview:', e);
   }
 
-  const conf = data.config || {};
-  const status = data.status || {};
+  const bot = data.official_bot || {};
+  const promo = data.promo_status || {};
+  const sub = data.subscription || {};
+  const managedApps = Array.isArray(data.managed_apps) ? data.managed_apps : [];
+  const ownKeys = Array.isArray(data.own_seller_keys) ? data.own_seller_keys : [];
+  const ownerConf = data.is_owner ? (data.owner_config || {}) : null;
   const logs = data.logs || [];
-  const interactionsUrl = data.interactions_url || (apGetServerUrl() + '/api/discord/interactions/' + (AP_USER?.id || 1));
 
-  const isOnline = status.status === 'online';
-  const isStarting = status.status === 'starting';
+  const isOnline = Boolean(bot.online);
+  const statusBadge = isOnline
+    ? `<span class="ap-badge ap-badge-green" style="padding:5px 12px; font-size:12px; font-weight:700;">🟢 Official Bot Live (${apEsc(bot.name || 'ELITE AUTH')})</span>`
+    : (bot.configured
+        ? `<span class="ap-badge ap-badge-gray" style="padding:5px 12px; font-size:12px; font-weight:700;">⏸️ Paused</span>`
+        : `<span class="ap-badge ap-badge-blue" style="padding:5px 12px; font-size:12px; font-weight:700;">⚙️ Setup Pending</span>`);
 
-  let statusBadge = '<span class="ap-badge ap-badge-gray" style="padding:5px 12px; font-size:12px; font-weight:700;">🔴 Offline</span>';
-  if (isOnline) {
-    statusBadge = `<span class="ap-badge ap-badge-green" style="padding:5px 12px; font-size:12px; font-weight:700;">🟢 ${status.mode === 'serverless' ? '24/7 Serverless Active' : 'Online'} (${apEsc(status.bot_user || 'Bot')})</span>`;
-  } else if (isStarting) {
-    statusBadge = '<span class="ap-badge ap-badge-blue" style="padding:5px 12px; font-size:12px; font-weight:700;">🟡 Connecting...</span>';
-  } else if (status.status === 'error') {
-    statusBadge = `<span class="ap-badge ap-badge-red" style="padding:5px 12px; font-size:12px; font-weight:700;" title="${apAttr(status.error_message || '')}">⚠️ Error</span>`;
-  }
+  const hasInviteUrl = Boolean(bot.invite_url);
 
   c.innerHTML = `
-    <div style="display:flex; flex-direction:column; gap:24px;">
-      
-      <!-- Top Action & Info Bar -->
-      <div class="ap-card" style="margin:0; padding:26px 30px; border-radius:18px;">
+    <div style="display:flex; flex-direction:column; gap:22px;">
+
+      <!-- 1. Official ELITE AUTH Discord Bot Hero -->
+      <div class="ap-card" style="margin:0; padding:26px 30px; border-radius:18px; border:1px solid rgba(88,101,242,0.35);">
         <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:16px;">
           <div style="display:flex; align-items:center; gap:14px;">
-            <div style="width:48px; height:48px; border-radius:14px; background:linear-gradient(135deg, rgba(88,101,242,0.22), rgba(239,35,60,0.22)); border:1px solid rgba(88,101,242,0.45); color:#818cf8; display:flex; align-items:center; justify-content:center; box-shadow:0 0 20px rgba(88,101,242,0.25);">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="26" height="26"><path d="M18 6h-2a6 6 0 0 0-12 0H2a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2a6 6 0 0 0 12 0h2a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2z"/><circle cx="8" cy="12" r="1.5"/><circle cx="16" cy="12" r="1.5"/><line x1="8" y1="2" x2="8" y2="4"/><line x1="16" y1="2" x2="16" y2="4"/></svg>
+            <div style="width:50px; height:50px; border-radius:14px; background:linear-gradient(135deg, rgba(88,101,242,0.24), rgba(239,35,60,0.24)); border:1px solid rgba(88,101,242,0.5); color:#818cf8; display:flex; align-items:center; justify-content:center;">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="26" height="26"><path d="M18 6h-2a6 6 0 0 0-12 0H2a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2a6 6 0 0 0 12 0h2a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2z"/><circle cx="8" cy="12" r="1.5"/><circle cx="16" cy="12" r="1.5"/></svg>
             </div>
             <div>
-              <div style="display:flex; align-items:center; gap:10px;">
-                <h3 style="font-size:20px; font-weight:800; color:var(--ap-text);">Discord Bot Manager</h3>
-                <span id="discord-bot-status-wrap">${statusBadge}</span>
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <h3 style="font-size:20px; font-weight:800; color:var(--ap-text); margin:0;">Official ELITE AUTH Discord Bot</h3>
+                ${statusBadge}
               </div>
-              <p style="font-size:13px; color:var(--ap-muted2); margin-top:4px;">
-                Control all applications, generate licenses, create user accounts, and reset HWIDs directly from Discord without opening this website.
+              <p style="font-size:13px; color:var(--ap-muted2); margin:5px 0 0;">
+                Invite the Official Bot to your Discord server, add 1 or more Applications using Seller API Keys, and generate license keys or manage users instantly.
               </p>
             </div>
           </div>
 
-          <!-- Controls -->
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-            ${(conf.application_id || status.bot_id) ? `
-              <a href="https://discord.com/oauth2/authorize?client_id=${apAttr(conf.application_id || status.bot_id)}&permissions=8&scope=bot%20applications.commands" target="_blank" class="ap-btn ap-btn-ghost" style="padding:10px 18px; font-weight:700; font-size:13px; border:1px solid rgba(88,101,242,0.4); color:#818cf8; text-decoration:none; display:inline-flex; align-items:center; gap:6px;" title="Invite YOUR personal Discord Bot to your server">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-                Authorize / Invite My Bot
+            ${hasInviteUrl ? `
+              <a href="${apAttr(bot.invite_url)}" target="_blank" rel="noopener" class="ap-btn ap-btn-primary" style="padding:11px 20px; font-weight:800; font-size:13px; background:linear-gradient(135deg,#5865f2,#4752c4); text-decoration:none; display:inline-flex; align-items:center; gap:7px;">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+                Invite Bot to Server
               </a>
             ` : `
-              <button type="button" class="ap-btn ap-btn-ghost" style="padding:10px 18px; font-weight:700; font-size:13px; border:1px solid rgba(148,163,184,0.3); color:#94a3b8;" onclick="apToast('Save your Discord Bot Token first to generate your personal Invite Link.', 'info')">
-                Save Token for Invite Link
+              <button type="button" class="ap-btn ap-btn-ghost" style="padding:10px 18px; font-weight:700; font-size:13px;" onclick="apToast('Owner has not linked the Official Bot Client ID yet.', 'info')">
+                Bot Invite Coming Soon
               </button>
             `}
-            ${isOnline ? `
-              <button class="ap-btn ap-btn-danger" style="padding:10px 20px; font-weight:700; font-size:13px;" onclick="apDiscordBotAction('stop', this)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14"><rect x="6" y="6" width="12" height="12"/></svg>
-                Stop Bot
-              </button>
-              <button class="ap-btn ap-btn-ghost" style="padding:10px 18px; font-weight:700; font-size:13px; border:1px solid var(--ap-border);" onclick="apDiscordBotAction('restart', this)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-                Restart
-              </button>
-            ` : `
-              <button class="ap-btn ap-btn-primary" style="padding:10px 22px; font-weight:700; font-size:13px; background:linear-gradient(135deg, #5865f2, #c8102e);" onclick="apDiscordBotAction('start', this)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                Start Bot
-              </button>
-            `}
+            <a href="${apAttr(bot.server_invite || 'https://discord.gg/eliteauth')}" target="_blank" rel="noopener" class="ap-btn ap-btn-ghost" style="padding:11px 18px; font-weight:700; font-size:13px; border:1px solid rgba(239,35,60,0.45); color:#fda4af; text-decoration:none; display:inline-flex; align-items:center; gap:7px;">
+              Join Official EX AUTH Server
+            </a>
           </div>
-        </div>
-
-        ${status.status === 'error' && status.error_message ? `
-          <div style="margin-top:16px; background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); border-radius:10px; padding:12px 16px; font-size:13px; color:#f87171; display:flex; align-items:center; gap:10px;">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-            <span><strong>Connection Error:</strong> ${apEsc(status.error_message)}</span>
-          </div>
-        ` : ''}
-
-        <!-- 24/7 Lifetime Free Vercel Interactions Endpoint Box -->
-        <div style="margin-top:18px; padding:14px 16px; border-radius:12px; background:rgba(88,101,242,0.12); border:1px solid rgba(88,101,242,0.38);">
-          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
-            <div>
-              <div style="font-size:12.5px; font-weight:800; color:#a5b4fc;">⚡ 24/7 Serverless Interactions Endpoint URL (Zero Render · Lifetime Free)</div>
-              <div style="font-size:11.5px; color:#cbd5e1; margin-top:3px;">1) Save your Bot Token below first (auto-syncs all 10 slash commands &amp; Public Key). 2) Paste this URL in <strong>Discord Developer Portal → General Information → Interactions Endpoint URL</strong> &amp; Save:</div>
-            </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" style="background:rgba(88,101,242,0.35); border:1px solid rgba(129,140,248,0.6);" onclick="apCopy('${apAttr(interactionsUrl)}')">Copy Endpoint URL</button>
-              <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apSyncDiscordCommands(this)">↻ Sync Slash Commands</button>
-            </div>
-          </div>
-          <div style="margin-top:8px; padding:8px 12px; border-radius:8px; background:rgba(0,0,0,0.45); font-family:var(--ap-mono); font-size:12px; color:#e2e8f0; word-break:break-all;">${apEsc(interactionsUrl)}</div>
         </div>
       </div>
 
-      <!-- Main Config Grid -->
-      <div style="display:grid; grid-template-columns:1.2fr 0.8fr; gap:24px;" class="ap-bot-grid">
-        
-        <!-- Left: Configuration Form -->
-        <div class="ap-card" style="margin:0; padding:28px 32px; border-radius:20px; background:linear-gradient(145deg, #120e24 0%, #0a0815 100%); border:1px solid rgba(239,68,68,0.3); box-shadow:0 10px 40px rgba(0,0,0,0.5);">
-          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:22px; padding-bottom:14px; border-bottom:1px solid rgba(255,255,255,0.06);">
-            <div style="display:flex; align-items:center; gap:10px;">
-              <div style="width:36px; height:36px; border-radius:10px; background:rgba(239,68,68,0.18); border:1px solid rgba(239,68,68,0.35); color:#ff4d6d; display:flex; align-items:center; justify-content:center;">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06-.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-              </div>
-              <div>
-                <h4 style="font-size:16px; font-weight:800; color:#f8fafc; margin:0;">Bot Authentication &amp; Access Locks</h4>
-                <p style="font-size:12px; color:var(--ap-muted2); margin:2px 0 0 0;">Secure credentials and restriction parameters for Discord</p>
-              </div>
+      <!-- 2. 6-Month Free Seller Plan Promo Banner -->
+      <div class="ap-card" style="margin:0; padding:20px 26px; border-radius:16px; background:${promo.claimed ? 'rgba(34,197,94,0.08)' : 'rgba(239,35,60,0.08)'}; border:1px solid ${promo.claimed ? 'rgba(34,197,94,0.35)' : 'rgba(239,35,60,0.35)'};">
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px;">
+          <div>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span style="font-size:15px; font-weight:800; color:#fff;">🎁 6-Month Free Seller Plan Verification</span>
+              ${promo.claimed
+                ? `<span class="ap-badge ap-badge-green">✅ Verified &amp; Claimed (${apEsc(promo.claimed_gmail)})</span>`
+                : (sub.seller_api_active
+                    ? `<span class="ap-badge ap-badge-blue">Active Plan: ${apEsc(sub.plan || 'Seller')}</span>`
+                    : `<span class="ap-badge ap-badge-red">Eligible for Free Users</span>`)}
             </div>
-            <span class="ap-badge ap-badge-red" style="font-size:11px; font-weight:700;">Live Sync</span>
+            <p style="font-size:12.5px; color:#cbd5e1; margin:6px 0 0; line-height:1.5;">
+              ${promo.claimed
+                ? `Your account claimed the 6-Month Free Seller Plan on <strong>${apEsc(promo.claimed_gmail)}</strong> (${apEsc(promo.claimed_at || '')}).`
+                : `New free users: join our Official Discord Server, open <code>${apEsc(bot.promo_channel_name || '#request-to-get-6month-seller-plan')}</code>, and send your registered Gmail (<strong>${apEsc(AP_USER?.email || 'your@gmail.com')}</strong>). Bot verifies automatically &rarr; ✅ = <strong>6 Months Free Seller Plan</strong>. <em>Strict limit: 1 Discord account = 1 lifetime Gmail claim.</em>`}
+            </p>
+          </div>
+          ${!promo.claimed ? `
+            <a href="${apAttr(bot.server_invite || 'https://discord.gg/eliteauth')}" target="_blank" rel="noopener" class="ap-btn ap-btn-primary ap-btn-sm" style="text-decoration:none; white-space:nowrap;">
+              Claim in Discord &rarr;
+            </a>
+          ` : ''}
+        </div>
+      </div>
+
+      <!-- 3. Manage Applications (Multi-Seller API) + Select App & Key Gen -->
+      <div style="display:grid; grid-template-columns:1.15fr 0.85fr; gap:22px;" class="ap-bot-grid">
+
+        <!-- Left: Manage Applications via Seller API -->
+        <div class="ap-card" style="margin:0; padding:26px 28px; border-radius:18px; border:1px solid rgba(239,35,60,0.28);">
+          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; padding-bottom:12px; border-bottom:1px solid rgba(255,255,255,0.06);">
+            <div>
+              <h4 style="font-size:16px; font-weight:800; color:#f8fafc; margin:0;">Manage Applications (Seller API)</h4>
+              <p style="font-size:12px; color:var(--ap-muted2); margin:3px 0 0;">Add multiple applications using their Seller API Keys, then select one for Key Gen or Discord slash commands.</p>
+            </div>
+            <span class="ap-badge ap-badge-red">${managedApps.length} Linked</span>
           </div>
 
-          <form onsubmit="apSaveDiscordBotConfig(event)">
-            
-            <!-- Bot Token (Securely Encrypted & Hidden) -->
-            <div style="margin-bottom:20px;">
-              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:7px;">
-                <label style="font-size:13px; font-weight:700; color:#f1f5f9; display:flex; align-items:center; gap:6px;">
-                  Discord Bot Token <span style="color:#ef4444; font-size:14px;">*</span>
-                  ${conf.has_token ? '<span class="ap-badge ap-badge-green" style="font-size:10.5px; padding:2px 8px; font-weight:700; margin-left:4px;">🔒 Encrypted &amp; Configured</span>' : ''}
-                </label>
-                <a href="https://discord.com/developers/applications" target="_blank" style="font-size:11.5px; color:#818cf8; text-decoration:none; display:flex; align-items:center; gap:3px;">
-                  Developer Portal
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="11" height="11"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-                </a>
-              </div>
-              <div class="ap-input-wrap">
-                <span class="ap-input-left-icon">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="17" height="17"><path d="M21 2l-2 2m-1-1l-2 2m-2-2l-2 2m-2-2l-2 2m-2-2l-2 2M3 21l9-9m3-3a4.24 4.24 0 1 0-6-6 4.24 4.24 0 0 0 6 6z"/></svg>
-                </span>
-                <input type="password" class="ap-input ap-input-padded-left ap-input-padded-right" id="bot-input-token" value="${conf.has_token ? '••••••••••••••••••••••••••••••••' : ''}" placeholder="${conf.has_token ? 'Token Configured (Hidden for Security)' : 'Paste Discord Bot Token from Developer Portal'}" autocomplete="off" style="font-family:var(--ap-mono); letter-spacing:1.5px;" onfocus="if(this.value.includes('•••')) this.value='';" onblur="if(!this.value && ${conf.has_token ? 'true' : 'false'}) this.value='••••••••••••••••••••••••••••••••';"/>
-                <div style="position:absolute; right:12px; top:50%; transform:translateY(-50%); display:flex; align-items:center; gap:5px; font-size:11px; color:#94a3b8; pointer-events:none; background:rgba(0,0,0,0.3); padding:4px 8px; border-radius:6px; border:1px solid rgba(255,255,255,0.06);">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                  Hidden
-                </div>
-              </div>
-              <div style="font-size:11.5px; color:#94a3b8; margin-top:5px; line-height:1.4;">
-                ${conf.has_token ? '🔒 Token is safely saved and hidden for security. To update or replace, paste a new token here and save.' : 'From Developer Portal &rarr; Bot &rarr; Reset Token. Make sure to toggle ON <strong>Message Content Intent</strong>.'}
-              </div>
+          <form onsubmit="apAddDiscordManagedApp(event)" style="display:flex; flex-direction:column; gap:14px; margin-bottom:20px;">
+            <div>
+              <label style="display:block; font-size:12.5px; font-weight:700; color:#e2e8f0; margin-bottom:6px;">Application Name *</label>
+              <input type="text" id="dbot-app-name" class="ap-input" placeholder="e.g. VIP Loader, Cheat Panel, My Store App" required maxlength="64"/>
             </div>
 
-            <!-- Discord Application Public Key (Auto-filled on Save) -->
-            <div style="margin-bottom:20px;">
-              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:7px;">
-                <label style="font-size:13px; font-weight:700; color:#f1f5f9; display:flex; align-items:center; gap:6px;">
-                  Discord Public Key <span class="ap-badge ap-badge-blue" style="font-size:10.5px; padding:2px 8px;">Auto-Detected</span>
-                </label>
-                <span style="font-size:11px; color:#64748b;">Auto-fetched from Bot Token</span>
+            <div>
+              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
+                <label style="font-size:12.5px; font-weight:700; color:#e2e8f0;">Seller API Key *</label>
+                ${ownKeys.length > 0 ? `
+                  <select id="dbot-quick-key" onchange="if(this.value){document.getElementById('dbot-seller-key').value=this.value; if(!document.getElementById('dbot-app-name').value) document.getElementById('dbot-app-name').value=this.options[this.selectedIndex].dataset.appname || '';}" style="background:#0f172a; color:#93c5fd; border:1px solid rgba(147,197,253,0.3); border-radius:6px; padding:3px 8px; font-size:11px;">
+                    <option value="">Quick-fill from my Apps...</option>
+                    ${ownKeys.map(ok => `<option value="${apAttr(ok.key_value)}" data-appname="${apAttr(ok.app_name)}">${apEsc(ok.app_name)} (${apEsc(ok.key_value.slice(0,10))}...)</option>`).join('')}
+                  </select>
+                ` : ''}
               </div>
-              <input type="text" class="ap-input" id="bot-input-pubkey" value="${apAttr(conf.public_key || '')}" placeholder="Auto-filled when you save Bot Token (or paste from General Information)" style="font-family:var(--ap-mono); font-size:12px;"/>
+              <input type="text" id="dbot-seller-key" class="ap-input" style="font-family:var(--ap-mono); font-size:12.5px;" placeholder="Paste Seller API key (e.g. elite_... or Owner ID)" required autocomplete="off"/>
             </div>
 
-            <!-- Allowed Server ID (Guild ID) -->
-            <div style="margin-bottom:20px;">
-              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:7px;">
-                <label style="font-size:13px; font-weight:700; color:#f1f5f9; display:flex; align-items:center; gap:6px;">
-                  Allowed Server ID <span class="ap-badge ap-badge-red" style="font-size:10.5px; padding:2px 8px;">Guild Lock</span>
-                </label>
-                <span style="font-size:11px; color:#64748b;">Optional</span>
-              </div>
-              <div class="ap-input-wrap">
-                <span class="ap-input-left-icon">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="17" height="17"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
-                </span>
-                <input type="text" class="ap-input ap-input-padded-left" id="bot-input-guild" value="${apAttr(conf.guild_id || '')}" placeholder="e.g. 112233445566778899" style="font-family:var(--ap-mono); font-size:13px;"/>
-              </div>
-              <div style="font-size:11.5px; color:#94a3b8; margin-top:5px;">
-                Locks the bot to your Discord server. Right-click your server icon &rarr; <em>Copy Server ID</em>.
-              </div>
-            </div>
-
-            <!-- Allowed Role ID (Manager / Admin Role) -->
-            <div style="margin-bottom:20px;">
-              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:7px;">
-                <label style="font-size:13px; font-weight:700; color:#f1f5f9; display:flex; align-items:center; gap:6px;">
-                  Allowed Manager Role ID <span class="ap-badge ap-badge-blue" style="font-size:10.5px; padding:2px 8px;">Permission Lock</span>
-                </label>
-                <span style="font-size:11px; color:#64748b;">Optional</span>
-              </div>
-              <div class="ap-input-wrap">
-                <span class="ap-input-left-icon">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="17" height="17"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                </span>
-                <input type="text" class="ap-input ap-input-padded-left" id="bot-input-role" value="${apAttr(conf.role_id || '')}" placeholder="e.g. 998877665544332211" style="font-family:var(--ap-mono); font-size:13px;"/>
-              </div>
-              <div style="font-size:11.5px; color:#94a3b8; margin-top:5px;">
-                Only users holding this Discord Role (or Administrators) can execute bot commands.
-              </div>
-            </div>
-
-            <!-- Allowed Channel ID (Channel Restriction Lock) -->
-            <div style="margin-bottom:20px;">
-              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:7px;">
-                <label style="font-size:13px; font-weight:700; color:#f1f5f9; display:flex; align-items:center; gap:6px;">
-                  Allowed Channel ID <span class="ap-badge ap-badge-green" style="font-size:10.5px; padding:2px 8px;">Channel Lock</span>
-                </label>
-                <span style="font-size:11px; color:#64748b;">Optional</span>
-              </div>
-              <div class="ap-input-wrap">
-                <span class="ap-input-left-icon">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="17" height="17"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg>
-                </span>
-                <input type="text" class="ap-input ap-input-padded-left" id="bot-input-channel" value="${apAttr(conf.channel_id || '')}" placeholder="e.g. 102938475610293847" style="font-family:var(--ap-mono); font-size:13px;"/>
-              </div>
-              <div style="font-size:11.5px; color:#94a3b8; margin-top:5px;">
-                Restricts all bot commands to run <strong>only</strong> in this channel (e.g. <code>#bot-commands</code>).
-              </div>
-            </div>
-
-            <!-- Prefix & Activity Row -->
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:22px;">
-              <div>
-                <label style="display:block; font-size:13px; font-weight:700; color:#f1f5f9; margin-bottom:7px;">Command Prefix</label>
-                <div class="ap-input-wrap">
-                  <span class="ap-input-left-icon">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-                  </span>
-                  <input type="text" class="ap-input ap-input-padded-left" id="bot-input-prefix" value="${apAttr(conf.bot_prefix || '!')}" style="font-family:var(--ap-mono); font-size:13px;"/>
-                </div>
-              </div>
-
-              <div>
-                <label style="display:block; font-size:13px; font-weight:700; color:#f1f5f9; margin-bottom:7px;">Playing Activity</label>
-                <div class="ap-input-wrap">
-                  <span class="ap-input-left-icon">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="6" cy="12" r="1.5"/><circle cx="18" cy="12" r="1.5"/><line x1="10" y1="12" x2="14" y2="12"/><line x1="12" y1="10" x2="12" y2="14"/></svg>
-                  </span>
-                  <input type="text" class="ap-input ap-input-padded-left" id="bot-input-activity" value="${apAttr(conf.activity_status || 'ELITE AUTH v2.0')}" style="font-size:13px;"/>
-                </div>
-              </div>
-            </div>
-
-            <!-- Auto-start modern toggle card -->
-            <label class="ap-switch-card" for="bot-input-enabled">
-              <div style="display:flex; align-items:center; gap:12px;">
-                <div style="width:36px; height:36px; border-radius:10px; background:rgba(34,197,94,0.15); border:1px solid rgba(34,197,94,0.3); color:#22c55e; display:flex; align-items:center; justify-content:center;">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                </div>
-                <div>
-                  <div style="font-size:13px; font-weight:700; color:#f8fafc;">Auto-Start Discord Bot on Server Launch</div>
-                  <div style="font-size:11.5px; color:#94a3b8; margin-top:2px;">Automatically connect and boot this bot when backend restarts</div>
-                </div>
-              </div>
-              <div class="ap-switch-slider-wrap">
-                <input type="checkbox" id="bot-input-enabled" ${conf.is_enabled ? 'checked' : ''}/>
-                <span class="ap-switch-slider"></span>
-              </div>
-            </label>
-
-            <button type="submit" class="ap-btn ap-btn-primary" id="bot-save-btn" style="padding:12px 28px; font-weight:800; font-size:13.5px; background:linear-gradient(135deg, #c8102e, #ef4444); border-radius:11px; box-shadow:0 6px 20px rgba(200,16,46,0.35);">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="16" height="16"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-              Save Configuration
+            <button type="submit" id="dbot-add-app-btn" class="ap-btn ap-btn-primary" style="padding:11px 20px; font-weight:800; font-size:13px;">
+              + Add Application
             </button>
           </form>
-        </div>
 
-        <!-- Right: Bot Command Cheatsheet -->
-        <div style="display:flex; flex-direction:column; gap:24px;">
-          
-          <div class="ap-card" style="margin:0; padding:24px 26px; border-radius:18px;">
-            <h4 style="font-size:15px; font-weight:800; color:var(--ap-text); margin-bottom:14px; display:flex; align-items:center; gap:8px;">
-              <span style="color:#38bdf8;">⚡</span> Discord Slash (/) &amp; Prefix Commands
-            </h4>
-            <div style="display:flex; flex-direction:column; gap:10px; font-size:12.5px;">
-              <div style="background:rgba(0,0,0,0.3); border:1px solid var(--ap-border); border-radius:8px; padding:8px 12px;">
-                <div style="font-family:var(--ap-mono); color:#ff4d6d; font-weight:700;">/genkey [app] [days] [count]</div>
-                <div style="color:var(--ap-muted2); font-size:11.5px; margin-top:2px;">Generate license keys with instant App selection dropdown</div>
+          <!-- Linked Apps List -->
+          <div style="font-size:12px; font-weight:800; color:#94a3b8; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:10px;">
+            Your Linked Applications
+          </div>
+          <div id="dbot-managed-apps-list" style="display:flex; flex-direction:column; gap:10px;">
+            ${managedApps.length === 0 ? `
+              <div style="padding:18px; border:1px dashed rgba(255,255,255,0.14); border-radius:12px; text-align:center; color:#94a3b8; font-size:12.5px;">
+                No applications added yet. Enter a custom Application Name and its Seller API Key above (you can add 3–4+ apps).
               </div>
-              <div style="background:rgba(0,0,0,0.3); border:1px solid var(--ap-border); border-radius:8px; padding:8px 12px;">
-                <div style="font-family:var(--ap-mono); color:#38bdf8; font-weight:700;">/createuser [app] [user] [pass] [days]</div>
-                <div style="color:var(--ap-muted2); font-size:11.5px; margin-top:2px;">Register user account with instant App selection dropdown</div>
+            ` : managedApps.map(a => `
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 14px; border-radius:12px; background:rgba(0,0,0,0.34); border:1px solid rgba(255,255,255,0.08);">
+                <div>
+                  <div style="font-size:13.5px; font-weight:800; color:#f8fafc;">${apEsc(a.custom_name)} <span class="ap-badge ap-badge-blue" style="font-size:10px; margin-left:6px;">${apEsc(a.app_name || 'App #' + a.application_id)}</span></div>
+                  <div style="font-family:var(--ap-mono); font-size:11.5px; color:#94a3b8; margin-top:3px;">Seller API: ${apEsc(a.seller_api_key_masked || '••••')}</div>
+                </div>
+                <button type="button" class="ap-btn ap-btn-danger ap-btn-sm" onclick="apDeleteDiscordManagedApp(${Number(a.id)})">Remove</button>
               </div>
-              <div style="background:rgba(0,0,0,0.3); border:1px solid var(--ap-border); border-radius:8px; padding:8px 12px;">
-                <div style="font-family:var(--ap-mono); color:#fbbf24; font-weight:700;">/resethwid [username] [app]</div>
-                <div style="color:var(--ap-muted2); font-size:11.5px; margin-top:2px;">Unlock &amp; reset user hardware ID lock immediately</div>
-              </div>
-              <div style="background:rgba(0,0,0,0.3); border:1px solid var(--ap-border); border-radius:8px; padding:8px 12px;">
-                <div style="font-family:var(--ap-mono); color:#22c55e; font-weight:700;">/userinfo [username] [app]</div>
-                <div style="color:var(--ap-muted2); font-size:11.5px; margin-top:2px;">Check user account status, expiration &amp; locked HWID</div>
-              </div>
-              <div style="background:rgba(0,0,0,0.3); border:1px solid var(--ap-border); border-radius:8px; padding:8px 12px;">
-                <div style="font-family:var(--ap-mono); color:#ec4899; font-weight:700;">/extenduser | /extendkey</div>
-                <div style="color:var(--ap-muted2); font-size:11.5px; margin-top:2px;">Extend user subscription or license key duration in days</div>
-              </div>
-              <div style="background:rgba(0,0,0,0.3); border:1px solid var(--ap-border); border-radius:8px; padding:8px 12px;">
-                <div style="font-family:var(--ap-mono); color:#f43f5e; font-weight:700;">/delkey | /deluser</div>
-                <div style="color:var(--ap-muted2); font-size:11.5px; margin-top:2px;">Permanently delete or reset a license key or user account</div>
-              </div>
-              <div style="background:rgba(0,0,0,0.3); border:1px solid var(--ap-border); border-radius:8px; padding:8px 12px;">
-                <div style="font-family:var(--ap-mono); color:#818cf8; font-weight:700;">/apps | /help</div>
-                <div style="color:var(--ap-muted2); font-size:11.5px; margin-top:2px;">View registered applications and quick command guide</div>
-              </div>
-            </div>
+            `).join('')}
           </div>
 
-          <!-- Live Activity Log Console -->
-          <div class="ap-card" style="margin:0; padding:22px 24px; border-radius:18px;">
-            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
-              <h4 style="font-size:14px; font-weight:800; color:var(--ap-text); display:flex; align-items:center; gap:6px;">
-                <span style="color:#22c55e;">●</span> Live Bot Activity Console
-              </h4>
-              <button class="ap-btn ap-btn-ghost ap-btn-sm" style="font-size:11px; padding:2px 8px;" onclick="apRefreshDiscordBotLogs()">
-                Refresh
-              </button>
+          <!-- Link Discord Account ID for Two-Way Sync -->
+          <div style="margin-top:20px; padding-top:16px; border-top:1px solid rgba(255,255,255,0.07);">
+            <label style="display:block; font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:6px;">
+              Sync Discord User ID (Optional — matches website apps with Discord <code>/genkey</code>)
+            </label>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <input type="text" id="dbot-link-discord-id" class="ap-input" style="flex:1; min-width:180px; font-family:var(--ap-mono); font-size:12.5px;" value="${apAttr(data.linked_discord_id || '')}" placeholder="Right-click profile in Discord -> Copy User ID"/>
+              <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apSaveLinkedDiscordId()">Save ID</button>
             </div>
-            <div id="discord-bot-logs-box" style="background:#09090d; border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:12px 14px; height:180px; overflow-y:auto; font-family:var(--ap-mono); font-size:11px; line-height:1.6; color:#94a3b8;">
-              ${apRenderBotLogsHtml(logs)}
+          </div>
+        </div>
+
+        <!-- Right: Select Application & Key Gen + Slash Commands -->
+        <div style="display:flex; flex-direction:column; gap:20px;">
+
+          <div class="ap-card" style="margin:0; padding:24px 26px; border-radius:18px; border:1px solid rgba(34,197,94,0.28);">
+            <h4 style="font-size:16px; font-weight:800; color:#f8fafc; margin:0 0 6px;">🔑 Key Gen (Select Application)</h4>
+            <p style="font-size:12px; color:#94a3b8; margin:0 0 16px;">Choose one of your Seller API applications below to generate license keys directly.</p>
+
+            <form onsubmit="apGenKeyFromDiscordPanel(event)" style="display:flex; flex-direction:column; gap:12px;">
+              <div>
+                <label style="display:block; font-size:12px; font-weight:700; color:#e2e8f0; margin-bottom:5px;">Select Application *</label>
+                <select id="dbot-keygen-app" class="ap-input" required>
+                  ${managedApps.length === 0
+                    ? `<option value="">Add an Application on the left first</option>`
+                    : managedApps.map(a => `<option value="${Number(a.id)}">${apEsc(a.custom_name)} — ${apEsc(a.app_name || 'App')}</option>`).join('')}
+                </select>
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+                <div>
+                  <label style="display:block; font-size:12px; font-weight:700; color:#e2e8f0; margin-bottom:5px;">Days</label>
+                  <input type="number" id="dbot-keygen-days" class="ap-input" value="30" min="1" max="3650" required/>
+                </div>
+                <div>
+                  <label style="display:block; font-size:12px; font-weight:700; color:#e2e8f0; margin-bottom:5px;">Count</label>
+                  <input type="number" id="dbot-keygen-count" class="ap-input" value="1" min="1" max="25" required/>
+                </div>
+              </div>
+              <button type="submit" id="dbot-keygen-btn" class="ap-btn ap-btn-primary" ${managedApps.length === 0 ? 'disabled' : ''} style="background:linear-gradient(135deg,#16a34a,#22c55e); font-weight:800;">
+                Generate License Key(s)
+              </button>
+            </form>
+
+            <div id="dbot-keygen-output" style="display:none; margin-top:14px; padding:12px; border-radius:10px; background:#09090d; border:1px solid rgba(34,197,94,0.35);"></div>
+          </div>
+
+          <div class="ap-card" style="margin:0; padding:22px 24px; border-radius:18px;">
+            <h4 style="font-size:15px; font-weight:800; color:var(--ap-text); margin:0 0 12px;">⚡ Official Bot Slash Commands</h4>
+            <div style="display:flex; flex-direction:column; gap:8px; font-size:12px;">
+              <div style="background:rgba(0,0,0,0.3); border:1px solid var(--ap-border); border-radius:8px; padding:8px 11px;">
+                <div style="font-family:var(--ap-mono); color:#ff4d6d; font-weight:700;">/manage-app action:add name:&lt;Name&gt; seller_key:&lt;Key&gt;</div>
+                <div style="color:var(--ap-muted2); font-size:11px; margin-top:2px;">Add 3-4+ applications with Seller API keys right inside Discord</div>
+              </div>
+              <div style="background:rgba(0,0,0,0.3); border:1px solid var(--ap-border); border-radius:8px; padding:8px 11px;">
+                <div style="font-family:var(--ap-mono); color:#22c55e; font-weight:700;">/genkey app:&lt;Select&gt; days:&lt;30&gt; count:&lt;1&gt;</div>
+                <div style="color:var(--ap-muted2); font-size:11px; margin-top:2px;">Select application from dropdown and generate keys</div>
+              </div>
+              <div style="background:rgba(0,0,0,0.3); border:1px solid var(--ap-border); border-radius:8px; padding:8px 11px;">
+                <div style="font-family:var(--ap-mono); color:#38bdf8; font-weight:700;">/createuser · /resethwid · /userinfo · /extenduser · /deluser</div>
+                <div style="color:var(--ap-muted2); font-size:11px; margin-top:2px;">Full user &amp; license control across all your added apps</div>
+              </div>
             </div>
           </div>
 
         </div>
       </div>
+
+      ${ownerConf ? apRenderOwnerDiscordConfigCard(ownerConf, logs) : ''}
 
     </div>
   `;
 
-  // Start polling logs every 4 seconds when viewing page
-  _apBotLogsTimer = setInterval(apRefreshDiscordBotLogs, 4000);
+  if (ownerConf) {
+    _apBotLogsTimer = setInterval(apRefreshDiscordBotLogs, 4500);
+  }
+}
+
+function apRenderOwnerDiscordConfigCard(ownerConf, logs) {
+  const claims = Array.isArray(ownerConf.promo_claims) ? ownerConf.promo_claims : [];
+  return `
+    <div class="ap-card" style="margin:0; padding:26px 28px; border-radius:18px; border:1px solid rgba(251,191,36,0.38); background:linear-gradient(145deg,#181024 0%,#0b0913 100%);">
+      <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:18px; padding-bottom:12px; border-bottom:1px solid rgba(255,255,255,0.08);">
+        <div>
+          <h4 style="font-size:16px; font-weight:800; color:#fde047; margin:0;">👑 Main Owner Only — Official Bot &amp; Promo Channel Setup</h4>
+          <p style="font-size:12px; color:#cbd5e1; margin:3px 0 0;">Configure the single Official ELITE AUTH Discord Bot token, Official Server invite link, and 6-Month Free Seller Plan verification channel ID.</p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apSyncDiscordCommands(this)">↻ Sync Commands</button>
+          <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" style="border-color:rgba(34,197,94,0.45); color:#86efac;" onclick="apPollPromoChannelNow(this)">✅ Check Promo Channel Now</button>
+        </div>
+      </div>
+
+      <form onsubmit="apSaveOwnerDiscordConfig(event)" style="display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:18px;">
+        <div>
+          <label style="display:block; font-size:12px; font-weight:700; color:#f1f5f9; margin-bottom:5px;">
+            Official Bot Token ${ownerConf.has_token ? '<span class="ap-badge ap-badge-green" style="font-size:10px;">Saved</span>' : ''}
+          </label>
+          <input type="password" id="owner-bot-token" class="ap-input" style="font-family:var(--ap-mono);" value="${ownerConf.has_token ? '••••••••••••••••••••••••••••••••' : ''}" placeholder="Paste Official Discord Bot Token" autocomplete="off" onfocus="if(this.value.includes('•••')) this.value='';" onblur="if(!this.value && ${ownerConf.has_token ? 'true' : 'false'}) this.value='••••••••••••••••••••••••••••••••';"/>
+        </div>
+        <div>
+          <label style="display:block; font-size:12px; font-weight:700; color:#f1f5f9; margin-bottom:5px;">Official EX AUTH Server Invite URL</label>
+          <input type="text" id="owner-server-invite" class="ap-input" value="${apAttr(ownerConf.server_invite || 'https://discord.gg/eliteauth')}" placeholder="https://discord.gg/your-invite"/>
+        </div>
+        <div>
+          <label style="display:block; font-size:12px; font-weight:700; color:#f1f5f9; margin-bottom:5px;">Official Server (Guild) ID</label>
+          <input type="text" id="owner-guild-id" class="ap-input" style="font-family:var(--ap-mono);" value="${apAttr(ownerConf.guild_id || '')}" placeholder="Right-click Server -> Copy Server ID"/>
+        </div>
+        <div>
+          <label style="display:block; font-size:12px; font-weight:700; color:#f1f5f9; margin-bottom:5px;">Promo Channel ID (#request-to-get-6month-seller-plan)</label>
+          <input type="text" id="owner-promo-channel" class="ap-input" style="font-family:var(--ap-mono);" value="${apAttr(ownerConf.promo_channel_id || '')}" placeholder="Right-click Channel -> Copy Channel ID"/>
+        </div>
+        <div>
+          <label style="display:block; font-size:12px; font-weight:700; color:#f1f5f9; margin-bottom:5px;">Bot Invite URL (Auto-generated from Client ID if empty)</label>
+          <input type="text" id="owner-bot-invite" class="ap-input" value="${apAttr(ownerConf.bot_invite_url || '')}" placeholder="https://discord.com/oauth2/authorize?client_id=..."/>
+        </div>
+        <div style="display:flex; align-items:flex-end; gap:12px;">
+          <label style="display:flex; align-items:center; gap:8px; font-size:13px; color:#f8fafc; padding-bottom:10px; cursor:pointer;">
+            <input type="checkbox" id="owner-bot-enabled" ${ownerConf.bot_enabled ? 'checked' : ''} style="accent-color:#22c55e; width:16px; height:16px;"/>
+            Official Bot Enabled
+          </label>
+          <button type="submit" id="owner-bot-save-btn" class="ap-btn ap-btn-primary" style="flex:1; font-weight:800;">Save Official Bot Setup</button>
+        </div>
+      </form>
+
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px; padding:12px 14px; border-radius:10px; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.08);">
+        <div>
+          <div style="font-size:11px; color:#94a3b8; font-weight:700;">Interactions Endpoint URL (Developer Portal -> General Info)</div>
+          <div style="display:flex; gap:6px; align-items:center; margin-top:4px;">
+            <code style="font-size:11.5px; color:#a5b4fc; word-break:break-all;">${apEsc(ownerConf.interactions_url || '')}</code>
+            <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apCopy('${apAttr(ownerConf.interactions_url || '')}')">Copy</button>
+          </div>
+        </div>
+        <div>
+          <div style="font-size:11px; color:#94a3b8; font-weight:700;">Gateway Worker Secret (for discord_bot_runner.py)</div>
+          <div style="display:flex; gap:6px; align-items:center; margin-top:4px;">
+            <code style="font-size:11.5px; color:#86efac; word-break:break-all;">${apEsc((ownerConf.worker_secret || '').slice(0, 12))}••••••••</code>
+            <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apCopy('${apAttr(ownerConf.worker_secret || '')}')">Copy Secret</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
+        <div>
+          <div style="font-size:12px; font-weight:800; color:#cbd5e1; margin-bottom:8px;">Recent 6-Month Promo Claims (${claims.length})</div>
+          <div style="background:#09090d; border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:10px 12px; height:160px; overflow-y:auto; font-size:11.5px; font-family:var(--ap-mono);">
+            ${claims.length === 0 ? '<div style="color:#64748b; padding-top:45px; text-align:center;">No promo claims yet.</div>' : claims.map(cl => `
+              <div style="margin-bottom:5px; color:#cbd5e1;">✅ <strong>${apEsc(cl.gmail)}</strong> · Discord <code>${apEsc(cl.discord_user_id)}</code> · <span style="color:#86efac;">${apEsc(cl.created_at)}</span></div>
+            `).join('')}
+          </div>
+        </div>
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <span style="font-size:12px; font-weight:800; color:#cbd5e1;">Live Official Bot Logs</span>
+            <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" style="font-size:11px; padding:2px 8px;" onclick="apRefreshDiscordBotLogs()">Refresh</button>
+          </div>
+          <div id="discord-bot-logs-box" style="background:#09090d; border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:10px 12px; height:160px; overflow-y:auto; font-family:var(--ap-mono); font-size:11px; line-height:1.55; color:#94a3b8;">
+            ${apRenderBotLogsHtml(logs)}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function apRenderBotLogsHtml(logs) {
   if (!logs || logs.length === 0) {
-    return `<div style="color:#64748b; text-align:center; padding-top:60px;">No bot activity logged yet.</div>`;
+    return `<div style="color:#64748b; text-align:center; padding-top:55px;">No bot activity logged yet.</div>`;
   }
   return logs.slice().reverse().map(l => {
     let color = '#94a3b8';
@@ -8662,7 +8643,6 @@ function apRenderBotLogsHtml(logs) {
     else if (l.level === 'error') color = '#ef4444';
     else if (l.level === 'warning') color = '#fbbf24';
     else if (l.level === 'info') color = '#38bdf8';
-
     return `<div style="margin-bottom:3px;"><span style="color:#64748b;">[${apEsc(l.time)}]</span> <span style="color:${color}; font-weight:700;">[${apEsc((l.level || 'info').toUpperCase())}]</span> <span style="color:#f8fafc;">${apEsc(l.message)}</span> ${l.user !== 'System' ? `<span style="color:#818cf8;">(${apEsc(l.user)})</span>` : ''}</div>`;
   }).join('');
 }
@@ -8672,45 +8652,95 @@ async function apRefreshDiscordBotLogs() {
   if (!box) return;
   try {
     const res = await apFetch('/discord-bot/logs');
-    if (res && res.logs) {
-      box.innerHTML = apRenderBotLogsHtml(res.logs);
-    }
-  } catch(e) {}
+    if (res && res.logs) box.innerHTML = apRenderBotLogsHtml(res.logs);
+  } catch (e) {}
 }
 
-async function apSaveDiscordBotConfig(e) {
+async function apAddDiscordManagedApp(e) {
   e.preventDefault();
-  const btn = document.getElementById('bot-save-btn');
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = `<div class="ap-spinner" style="width:14px; height:14px; margin-right:6px;"></div> Saving...`;
-  }
-
-  const rawTokenVal = (document.getElementById('bot-input-token')?.value || '').trim();
-  const tokenVal = rawTokenVal.includes('•••') ? '' : rawTokenVal;
-
-  const payload = {
-    bot_token: tokenVal,
-    public_key: (document.getElementById('bot-input-pubkey')?.value || '').trim(),
-    guild_id: (document.getElementById('bot-input-guild')?.value || '').trim(),
-    role_id: (document.getElementById('bot-input-role')?.value || '').trim(),
-    channel_id: (document.getElementById('bot-input-channel')?.value || '').trim(),
-    bot_prefix: (document.getElementById('bot-input-prefix')?.value || '!').trim(),
-    activity_status: (document.getElementById('bot-input-activity')?.value || 'ELITE AUTH v2.0').trim(),
-    is_enabled: document.getElementById('bot-input-enabled')?.checked ? 1 : 0,
-  };
-
-  const res = await apFetch('/discord-bot', 'POST', payload);
-
+  const btn = document.getElementById('dbot-add-app-btn');
+  const custom_name = (document.getElementById('dbot-app-name')?.value || '').trim();
+  const seller_api_key = (document.getElementById('dbot-seller-key')?.value || '').trim();
+  if (btn) { btn.disabled = true; btn.textContent = 'Validating Seller API...'; }
+  const res = await apFetch('/discord-bot/apps', 'POST', { custom_name, seller_api_key });
   if (res && res.success) {
-    apToast(res.message || 'Discord bot configuration saved successfully!', 'success');
+    apToast(res.message || 'Application linked!', 'success');
     await apDiscordBotPage();
   } else {
-    apToast(res?.message || 'Failed to save configuration', 'error');
-    if (btn) {
-      btn.disabled = false;
-      btn.innerHTML = 'Save Configuration';
+    apToast(res?.message || 'Failed to add application', 'error');
+    if (btn) { btn.disabled = false; btn.textContent = '+ Add Application'; }
+  }
+}
+
+async function apDeleteDiscordManagedApp(entryId) {
+  const res = await apFetch(`/discord-bot/apps/${Number(entryId)}`, 'DELETE');
+  if (res && res.success) {
+    apToast('Application removed.', 'success');
+    await apDiscordBotPage();
+  } else {
+    apToast(res?.message || 'Failed to remove application', 'error');
+  }
+}
+
+async function apSaveLinkedDiscordId() {
+  const discord_user_id = (document.getElementById('dbot-link-discord-id')?.value || '').trim();
+  const res = await apFetch('/discord-bot/link-discord', 'POST', { discord_user_id });
+  if (res && res.success) {
+    apToast(res.message || 'Discord User ID updated!', 'success');
+    await apDiscordBotPage();
+  } else {
+    apToast(res?.message || 'Failed to update Discord ID', 'error');
+  }
+}
+
+async function apGenKeyFromDiscordPanel(e) {
+  e.preventDefault();
+  const btn = document.getElementById('dbot-keygen-btn');
+  const out = document.getElementById('dbot-keygen-output');
+  const entry_id = (document.getElementById('dbot-keygen-app')?.value || '').trim();
+  const days = parseInt(document.getElementById('dbot-keygen-days')?.value || '30', 10);
+  const count = parseInt(document.getElementById('dbot-keygen-count')?.value || '1', 10);
+  if (btn) { btn.disabled = true; btn.textContent = 'Generating...'; }
+  const res = await apFetch('/discord-bot/genkey', 'POST', { entry_id, days, count });
+  if (btn) { btn.disabled = false; btn.textContent = 'Generate License Key(s)'; }
+  if (res && res.success && Array.isArray(res.keys)) {
+    apToast(res.message || 'Keys generated!', 'success');
+    if (out) {
+      const joined = res.keys.join('\n');
+      out.style.display = 'block';
+      out.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <span style="font-size:11.5px; font-weight:800; color:#86efac;">Generated for ${apEsc(res.app_name)} (${Number(res.days)}d)</span>
+          <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" data-copy="${apAttr(joined)}" onclick="apCopy(this.dataset.copy || '')">Copy Key(s)</button>
+        </div>
+        <pre style="margin:0; font-family:var(--ap-mono); font-size:12px; color:#f8fafc; white-space:pre-wrap; word-break:break-all;">${apEsc(joined)}</pre>
+      `;
     }
+  } else {
+    apToast(res?.message || 'Key generation failed', 'error');
+  }
+}
+
+async function apSaveOwnerDiscordConfig(e) {
+  e.preventDefault();
+  const btn = document.getElementById('owner-bot-save-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  const rawTok = (document.getElementById('owner-bot-token')?.value || '').trim();
+  const payload = {
+    bot_token: rawTok.includes('•••') ? '' : rawTok,
+    server_invite: (document.getElementById('owner-server-invite')?.value || '').trim(),
+    guild_id: (document.getElementById('owner-guild-id')?.value || '').trim(),
+    promo_channel_id: (document.getElementById('owner-promo-channel')?.value || '').trim(),
+    bot_invite_url: (document.getElementById('owner-bot-invite')?.value || '').trim(),
+    bot_enabled: Boolean(document.getElementById('owner-bot-enabled')?.checked),
+  };
+  const res = await apFetch('/discord-bot/owner-config', 'POST', payload);
+  if (res && res.success) {
+    apToast(res.message || 'Official Bot configuration saved!', 'success');
+    await apDiscordBotPage();
+  } else {
+    apToast(res?.message || 'Failed to save Official Bot configuration', 'error');
+    if (btn) { btn.disabled = false; btn.textContent = 'Save Official Bot Setup'; }
   }
 }
 
@@ -8721,42 +8751,20 @@ async function apSyncDiscordCommands(btnEl) {
     apToast(res.message || 'Slash commands synced!', 'success');
     await apDiscordBotPage();
   } else {
-    apToast(res?.message || 'Sync failed — save a valid Bot Token first.', 'error');
-    if (btnEl) { btnEl.disabled = false; btnEl.textContent = '↻ Sync Slash Commands'; }
+    apToast(res?.message || 'Sync failed — save Official Bot Token first.', 'error');
+    if (btnEl) { btnEl.disabled = false; btnEl.textContent = '↻ Sync Commands'; }
   }
 }
 
-async function apDiscordBotAction(action, btnEl) {
-  if (btnEl) {
-    btnEl.disabled = true;
-    btnEl.innerHTML = `<div class="ap-spinner" style="width:14px; height:14px; margin-right:6px;"></div> Working...`;
-  }
-
-  // If starting, auto-save any entered configuration first so user doesn't have to click save separately
-  if (action === 'start') {
-    const tokenInp = document.getElementById('bot-input-token');
-    const rawVal = tokenInp ? tokenInp.value.trim() : '';
-    if (rawVal && !rawVal.includes('•••')) {
-      const payload = {
-        bot_token: rawVal,
-        guild_id: (document.getElementById('bot-input-guild')?.value || '').trim(),
-        role_id: (document.getElementById('bot-input-role')?.value || '').trim(),
-        channel_id: (document.getElementById('bot-input-channel')?.value || '').trim(),
-        bot_prefix: (document.getElementById('bot-input-prefix')?.value || '!').trim(),
-        activity_status: (document.getElementById('bot-input-activity')?.value || 'ELITE AUTH v2.0').trim(),
-        is_enabled: document.getElementById('bot-input-enabled')?.checked ? 1 : 0,
-      };
-      await apFetch('/discord-bot', 'POST', payload);
-    }
-  }
-
-  const res = await apFetch(`/discord-bot/${action}`, 'POST');
+async function apPollPromoChannelNow(btnEl) {
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = 'Checking...'; }
+  const res = await apFetch('/discord-bot/poll-promo', 'POST', {});
+  if (btnEl) { btnEl.disabled = false; btnEl.textContent = '✅ Check Promo Channel Now'; }
   if (res && res.success) {
-    apToast(res.message || `Bot ${action} successful!`, 'success');
-    setTimeout(apDiscordBotPage, 1200);
+    apToast(res.message || 'Promo channel synced!', 'success');
+    await apDiscordBotPage();
   } else {
-    apToast(res?.message || `Failed to ${action} bot`, 'error');
-    setTimeout(apDiscordBotPage, 1500);
+    apToast(res?.message || 'Check failed — verify Bot Token & Promo Channel ID.', 'error');
   }
 }
 

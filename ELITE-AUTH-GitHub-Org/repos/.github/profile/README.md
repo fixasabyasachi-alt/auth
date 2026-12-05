@@ -10,6 +10,7 @@
 <div align="center">
 
 [![Website](https://img.shields.io/badge/WEBSITE-ELITEAUTH.ONLINE-ef233c?style=for-the-badge&logo=googlechrome&logoColor=white)](https://www.eliteauth.online)
+[![Discord](https://img.shields.io/badge/DISCORD-JOIN_EX_AUTH-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/eliteauth)
 [![Docs & SDKs](https://img.shields.io/badge/DOCS_%26_SDKS-VIEW_GUIDES-ef233c?style=for-the-badge&logo=gitbook&logoColor=white)](https://www.eliteauth.online/docs)
 [![Security](https://img.shields.io/badge/SECURITY-ELITE_SHIELD_V6.0-b91c1c?style=for-the-badge&logo=letsencrypt&logoColor=white)](https://www.eliteauth.online/security)
 [![Status](https://img.shields.io/badge/STATUS-4--CLUSTER_HA_ONLINE-22c55e?style=for-the-badge&logo=statuspage&logoColor=white)](https://www.eliteauth.online/status)
@@ -73,5 +74,6 @@
 ### 🌐 Connect With Us
 
 - Website: https://www.eliteauth.online
+- Discord Server: https://discord.gg/eliteauth
 - Documentation: https://www.eliteauth.online/docs
 - GitHub: https://github.com/EliteAuth

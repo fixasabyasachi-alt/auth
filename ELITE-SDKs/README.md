@@ -10,6 +10,7 @@
 <div align="center">
 
 [![Website](https://img.shields.io/badge/WEBSITE-ELITEAUTH.ONLINE-ef233c?style=for-the-badge&logo=googlechrome&logoColor=white)](https://www.eliteauth.online)
+[![Discord](https://img.shields.io/badge/DISCORD-JOIN_EX_AUTH-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/eliteauth)
 [![Security Spec](https://img.shields.io/badge/ELITE_SHIELD-V6.0-b91c1c?style=for-the-badge)](https://www.eliteauth.online/security)
 [![Live Status](https://img.shields.io/badge/STATUS-4--CLUSTER_HA_ONLINE-22c55e?style=for-the-badge)](https://www.eliteauth.online/status)
 [![SDK Manifest](https://img.shields.io/badge/SDK_VERSION-V6.0.0-38bdf8?style=for-the-badge)](https://www.eliteauth.online/api/sdk/manifest)
