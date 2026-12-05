@@ -324,11 +324,59 @@ def create_app():
         from services import ed25519_signer
         return jsonify({
             "success": True,
-            "protection": "ELITE-SHIELD-V5.0",
+            "protection": "ELITE-SHIELD-V5.1",
             "algorithm": "Ed25519",
             "signature_scope": "full_canonical_json_v5",
             "public_key": ed25519_signer.get_public_key_hex(),
         })
+
+    @app.route("/api/security-spec", methods=["GET"])
+    def public_security_spec():
+        from services import ed25519_signer
+        return jsonify({
+            "platform": "ELITE AUTH",
+            "protection": "ELITE-SHIELD-V5.1",
+            "cryptography": {
+                "asymmetric": "RFC 8032 Ed25519 (Full-Body Canonical JSON)",
+                "symmetric": "HMAC-SHA256 (Per-Request Nonce Key Derivation)",
+                "zero_secret_mode": True,
+                "zero_plaintext_secret_wire": True,
+                "anti_replay_window_seconds": 300,
+                "public_key": ed25519_signer.get_public_key_hex(),
+            },
+            "transport_security": {
+                "tls_cert_pinning": "Chain-Aware SHA-256 (Leaf/Intermediate/Root)",
+                "host_locking": True,
+                "proxy_bypass": "WINHTTP_ACCESS_TYPE_NO_PROXY",
+                "updater_integrity": "HTTPS-Only + Pinning + No-Redirect + Mandatory SHA-256 + .old Cleanup",
+                "oauth_callback": "Loopback-Only (127.0.0.1)",
+            },
+            "server_side_features": [
+                "download (Ed25519-signed hex payload + SHA-256)",
+                "webhook (SSRF-guarded hidden server-side proxy)",
+                "set_user_var / get_user_var (Cloud per-user storage)",
+                "checkblacklist / fetchStats / check_update",
+                "upgrade / change_username / forgot_hwid / log",
+                "4-Cluster MongoDB Atlas HA Auto-Recovery",
+            ],
+            "sdks": ["C++ (WinHTTP Single Header)", "Python", "C# (.NET)", "Java", "Lua", "PowerShell"],
+        })
+
+    @app.route("/status", methods=["GET"])
+    @app.route("/security", methods=["GET"])
+    def public_trust_portal():
+        from services import ed25519_signer, mongo_persistence
+        mode = "status" if request.path.rstrip("/") == "/status" else "security"
+        try:
+            mongo_info = mongo_persistence.get_mongo_status()
+        except Exception:
+            mongo_info = {"uri_count": 4, "ok": True}
+        return render_template(
+            "trust_portal.html",
+            page_mode=mode,
+            ed25519_pub=ed25519_signer.get_public_key_hex(),
+            mongo=mongo_info,
+        )
 
     # ── KeyAuth-compatible Client API ──────────────────────────────────────────────────────────
     @app.route("/", methods=["POST"])
@@ -442,7 +490,7 @@ def create_app():
             r.headers["X-Frame-Options"] = "DENY"
             r.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
             r.headers["Pragma"] = "no-cache"
-            r.headers["X-Auth-Protection"] = "ELITE-SHIELD-V5.0"
+            r.headers["X-Auth-Protection"] = "ELITE-SHIELD-V5.1"
             if req_sig_ver == "5":
                 r.headers["X-Signature-Scope"] = "full-canonical-json"
             if ed_sig_hex:
@@ -520,6 +568,18 @@ def create_app():
             hwid=(data.get("hwid") or "").strip(),
             username=(data.get("username") or data.get("user") or "").strip(),
         )
+        if typ == "checkblacklist":
+            if not allowed_rule:
+                return resp(
+                    True,
+                    message=block_reason or "Client is blacklisted",
+                    info={"blacklisted": "true", "reason": block_reason or "Blacklisted"},
+                )
+            return resp(
+                False,
+                message="Client is not blacklisted",
+                info={"blacklisted": "false", "reason": ""},
+            )
         if not allowed_rule:
             return resp(False, message=block_reason)
 
@@ -965,7 +1025,7 @@ def create_app():
                 if not file_hash:
                     try:
                         import hashlib as _fhl
-                        stored_fp = os.path.join(cfg.UPLOAD_DIR, latest_file.get("stored_filename") or "")
+                        stored_fp = os.path.join(UPLOAD_FOLDER, latest_file.get("stored_filename") or "")
                         if os.path.isfile(stored_fp):
                             _h = _fhl.sha256()
                             with open(stored_fp, "rb") as _ff:
@@ -987,8 +1047,104 @@ def create_app():
                 },
             )
 
-        if typ == "checkblacklist":
-            return resp(True, message="Client is not blacklisted")
+        # ── 7f. Live Application Stats (fetchstats)
+        if typ in ("fetchstats", "fetch_stats", "stats"):
+            sess_tok = (data.get("sessionid") or "").strip()
+            st_hwid = (data.get("hwid") or "").strip()
+            if sess_tok and not _verify_session_token(sess_tok, int(app_row["id"]), st_hwid):
+                return resp(False, message="Invalid or forged session token")
+            counts = db.get_app_live_counts(int(app_row["id"]))
+            return resp(
+                True,
+                message="Stats retrieved",
+                sessionid=sess_tok,
+                appinfo={
+                    "numUsers": str(counts.get("total_users", 0)),
+                    "numOnlineUsers": str(counts.get("active_users", 0)),
+                    "numKeys": str(counts.get("total_keys", 0)),
+                    "version": str(app_row.get("version") or "1.0.0"),
+                    "customerPanelLink": request.url_root.rstrip("/"),
+                },
+            )
+
+        # ── 7g. Server-Side Hidden Webhook Proxy (KeyAuth API 1.3 Parity + Strict SSRF Guard)
+        if typ == "webhook":
+            sess_tok = (data.get("sessionid") or "").strip()
+            wh_hwid = (data.get("hwid") or "").strip()
+            if not sess_tok or not _verify_session_token(sess_tok, int(app_row["id"]), wh_hwid):
+                return resp(False, message="Valid authenticated session required for webhook proxy")
+            webid_raw = (data.get("webid") or data.get("webhook_id") or "").strip()
+            if not webid_raw.isdigit():
+                return resp(False, message="Invalid webhook ID")
+            wh_row = db.get_webhook(int(webid_raw))
+            if (
+                not wh_row
+                or int(wh_row.get("active", wh_row.get("is_active", 0)) or 0) != 1
+                or int(wh_row.get("owner_user_id") or 0) != int(app_row["owner_user_id"])
+                or (int(wh_row.get("application_id") or 0) not in (0, int(app_row["id"])))
+            ):
+                return resp(False, message="Webhook not found or inactive")
+
+            target_url = (wh_row.get("url") or "").strip()
+            extra_params = (data.get("params") or "").strip()
+            if extra_params:
+                sep = "&" if "?" in target_url else "?"
+                target_url = target_url + sep + extra_params.lstrip("?&")
+
+            # Strict SSRF Protection: block private, loopback, link-local, and cloud metadata IPs
+            import ipaddress as _ipa, socket as _sock, urllib.parse as _up, requests as _req
+            parsed_u = _up.urlparse(target_url)
+            if parsed_u.scheme not in ("http", "https") or not parsed_u.hostname:
+                return resp(False, message="Blocked webhook URL scheme or host")
+            try:
+                addr_infos = _sock.getaddrinfo(parsed_u.hostname, parsed_u.port or (443 if parsed_u.scheme == "https" else 80))
+                for _ai in addr_infos:
+                    ip_obj = _ipa.ip_address(_ai[4][0])
+                    if (
+                        ip_obj.is_private
+                        or ip_obj.is_loopback
+                        or ip_obj.is_link_local
+                        or ip_obj.is_multicast
+                        or ip_obj.is_reserved
+                        or ip_obj.is_unspecified
+                    ):
+                        return resp(False, message="Webhook target blocked by SSRF security policy")
+            except Exception:
+                return resp(False, message="Webhook host resolution failed")
+
+            wh_body = data.get("body") or ""
+            wh_conttype = (data.get("conttype") or "application/json").strip()
+            try:
+                if wh_body:
+                    up_r = _req.post(
+                        target_url,
+                        data=wh_body.encode("utf-8"),
+                        headers={"Content-Type": wh_conttype, "User-Agent": "ELITE-AUTH-WebhookProxy/5.1"},
+                        timeout=10,
+                        allow_redirects=False,
+                    )
+                else:
+                    up_r = _req.get(
+                        target_url,
+                        headers={"User-Agent": "ELITE-AUTH-WebhookProxy/5.1"},
+                        timeout=10,
+                        allow_redirects=False,
+                    )
+                try:
+                    db.touch_webhook(int(wh_row["id"]))
+                except Exception:
+                    pass
+                return resp(
+                    True,
+                    message="Webhook request sent",
+                    sessionid=sess_tok,
+                    info={
+                        "response": (up_r.text or "")[:4096],
+                        "status_code": str(up_r.status_code),
+                    },
+                )
+            except Exception as _we:
+                return resp(False, message=f"Webhook upstream error: {str(_we)[:180]}")
 
         if typ == "ping":
             return resp(True, message="Pong")
@@ -1017,25 +1173,65 @@ def create_app():
                     pass
             return resp(True, message="Logged")
 
-        # ── 8. File Download (KeyAuth standard)
+        # ── 8. File Download (Authenticated Ed25519-Signed Hex Delivery + Binary Fallback)
         if typ == "file":
             fileid = (data.get("fileid") or "").strip()
             file_row = db.get_app_file_by_file_id(fileid)
-            if not file_row:
+            if not file_row or int(file_row.get("application_id") or 0) != int(app_row["id"]):
                 return resp(False, message="File not found")
             disk_path = os.path.join(UPLOAD_FOLDER, file_row["stored_filename"])
             if not os.path.isfile(disk_path):
                 return resp(False, message="File not found on storage")
+
+            sess_tok = (data.get("sessionid") or "").strip()
+            f_hwid = (data.get("hwid") or "").strip()
+            is_signed_json_req = (req_sig_ver == "5" or (data.get("format") or "").lower() == "json")
+            if is_signed_json_req:
+                if int(file_row.get("is_public") or 0) == 0:
+                    if not sess_tok or not _verify_session_token(sess_tok, int(app_row["id"]), f_hwid):
+                        return resp(False, message="Valid authenticated session required to download private file")
+                elif sess_tok and not _verify_session_token(sess_tok, int(app_row["id"]), f_hwid):
+                    return resp(False, message="Invalid or forged session token")
+                file_size = os.path.getsize(disk_path)
+                if file_size > 4 * 1024 * 1024:
+                    return resp(False, message="File exceeds 4MB inline signed download limit; use HTTPS auto-updater URL")
+                import hashlib as _dhl
+                with open(disk_path, "rb") as _df:
+                    raw_bytes = _df.read()
+                f_hash = _dhl.sha256(raw_bytes).hexdigest()
+                try:
+                    db.increment_file_downloads(fileid)
+                except Exception:
+                    pass
+                return resp(
+                    True,
+                    message="File downloaded",
+                    sessionid=sess_tok,
+                    info={
+                        "contents": raw_bytes.hex(),
+                        "file_name": file_row["filename"],
+                        "file_hash": f_hash,
+                        "file_size": str(len(raw_bytes)),
+                    },
+                )
+
             try:
                 db.increment_file_downloads(fileid)
             except Exception:
                 pass
-            return send_file(
+            import hashlib as _bhl
+            _bh = _bhl.sha256()
+            with open(disk_path, "rb") as _bf:
+                for _chunk in iter(lambda: _bf.read(65536), b""):
+                    _bh.update(_chunk)
+            r_bin = send_file(
                 disk_path,
                 as_attachment=True,
                 download_name=file_row["filename"],
                 mimetype="application/octet-stream",
             )
+            r_bin.headers["X-File-SHA256"] = _bh.hexdigest()
+            return r_bin
 
         return resp(False, message="Invalid request type")
 

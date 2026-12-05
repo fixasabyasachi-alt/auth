@@ -23,7 +23,7 @@ def _apply_base_url(content: str, base_url: str | None) -> str:
 
 SDK_TEMPLATES: dict[str, dict[str, str]] = {
     "python": {
-        "elite.py": r'''"""ELITE Auth SDK for Python — ELITE SHIELD v5.0 (Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 Dual Signing + Zero-Secret Mode + Host Lock + Verified SHA-256 Auto-Updater + Configurable Zero-False-Positive Anti-Crack)."""
+        "elite.py": r'''"""ELITE Auth SDK for Python — ELITE SHIELD v5.1 (Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 + Zero-Secret Mode + Server-Side Download/Webhook Proxy + Host Lock + Verified SHA-256 Auto-Updater)."""
 import requests
 import hashlib
 import hmac
@@ -841,6 +841,93 @@ class api:
             return self.response.success
         return False
 
+    def download(self, fileid: str) -> bytes:
+        """Download an authenticated Ed25519-signed file payload & verify its SHA-256 hash."""
+        self._check_init()
+        res = self._req({
+            "type": "file",
+            "fileid": fileid,
+            "sessionid": self.sessionid,
+            "name": self.name,
+            "ownerid": self.ownerid,
+            "hwid": self._get_hwid(),
+            "format": "json",
+        }, verify_sig=True)
+        if isinstance(res, dict):
+            self.response.success = bool(res.get("success", False))
+            self.response.message = res.get("message", "")
+            if self.response.success:
+                info = res.get("info") or {}
+                hex_data = str(info.get("contents") or "")
+                expected_hash = str(info.get("file_hash") or "").lower()
+                raw_bytes = bytes.fromhex(hex_data) if hex_data else b""
+                if expected_hash and not hmac.compare_digest(hashlib.sha256(raw_bytes).hexdigest(), expected_hash):
+                    self._trigger_anti_crack("file_download_sha256_mismatch", "mitm")
+                return raw_bytes
+        return b""
+
+    def webhook(self, webid: str, params: str = "", body: str = "", conttype: str = "application/json") -> str:
+        """Execute a server-side hidden webhook proxy (target URL never touches the client binary)."""
+        self._check_init()
+        res = self._req({
+            "type": "webhook",
+            "webid": str(webid),
+            "params": params,
+            "body": body,
+            "conttype": conttype,
+            "sessionid": self.sessionid,
+            "name": self.name,
+            "ownerid": self.ownerid,
+            "hwid": self._get_hwid(),
+        }, verify_sig=True)
+        if isinstance(res, dict):
+            self.response.success = bool(res.get("success", False))
+            self.response.message = res.get("message", "")
+            if self.response.success:
+                info = res.get("info") or {}
+                return str(info.get("response") or "")
+        return ""
+
+    def checkblacklist(self) -> bool:
+        """Returns True if this client's IP/HWID/username is blacklisted, False if clean."""
+        self._check_init()
+        res = self._req({
+            "type": "checkblacklist",
+            "hwid": self._get_hwid(),
+            "username": self.user_data.username or self._last_username,
+            "sessionid": self.sessionid,
+            "name": self.name,
+            "ownerid": self.ownerid,
+        }, verify_sig=True)
+        if isinstance(res, dict):
+            info = res.get("info") or {}
+            self.response.success = bool(res.get("success", False))
+            self.response.message = res.get("message", "")
+            return str(info.get("blacklisted", "false")).lower() == "true" or self.response.success
+        return False
+
+    def fetchStats(self) -> bool:
+        """Refresh live application statistics (numUsers, numOnlineUsers, numKeys, version)."""
+        self._check_init()
+        res = self._req({
+            "type": "fetchstats",
+            "sessionid": self.sessionid,
+            "name": self.name,
+            "ownerid": self.ownerid,
+            "hwid": self._get_hwid(),
+        }, verify_sig=True)
+        if isinstance(res, dict):
+            self.response.success = bool(res.get("success", False))
+            self.response.message = res.get("message", "")
+            if self.response.success:
+                ai = res.get("appinfo") or {}
+                self.app_data.numUsers = str(ai.get("numUsers", ""))
+                self.app_data.numOnlineUsers = str(ai.get("numOnlineUsers", ""))
+                self.app_data.numKeys = str(ai.get("numKeys", ""))
+                self.app_data.version = str(ai.get("version", ""))
+            return self.response.success
+        return False
+
     def login(self, username: str, password: str):
         self._check_init()
         self._last_username = username
@@ -1041,8 +1128,8 @@ class api:
     },
     "csharp": {
         "KeyAuth.cs": r"""// =====================================================
-// KeyAuth.cs — ELITE Auth SDK (.NET) — ELITE SHIELD v5.0
-// Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 Dual Signing (Zero-Secret Mode Supported)
+// KeyAuth.cs — ELITE Auth SDK (.NET) — ELITE SHIELD v5.1
+// Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 + Server-Side Download/Webhook Proxy
 // Chain-Aware TLS Cert Pinning + Host Locking + 18s Live Ban Monitor + Zero-Recursion MITM Guard
 // NtQueryInformationProcess + Inline API Hook + Injected DLL + Kernel Driver Shield
 // Usage: using Elite.Auth; (or using KeyAuth;)
@@ -1820,6 +1907,10 @@ namespace Elite.Auth
             [DataMember] public string createdate { get; set; }
             [DataMember] public string lastlogin  { get; set; }
             [DataMember] public List<SubscriptionData> subscriptions { get; set; }
+            [DataMember(IsRequired = false)] public string contents    { get; set; }
+            [DataMember(IsRequired = false)] public string file_hash   { get; set; }
+            [DataMember(IsRequired = false)] public string response    { get; set; }
+            [DataMember(IsRequired = false)] public string blacklisted { get; set; }
         }
 
         [DataContract]
@@ -2115,6 +2206,103 @@ namespace Elite.Auth
                 ["name"]      = name,
                 ["ownerid"]   = ownerid
             }, true, out _n, out _m);
+        }
+
+        public byte[] download(string fileid)
+        {
+            CheckInit();
+            string sentNonce, expectedMode;
+            var resp = req(new NameValueCollection
+            {
+                ["type"]      = "file",
+                ["fileid"]    = fileid,
+                ["sessionid"] = sessionid,
+                ["name"]      = name,
+                ["ownerid"]   = ownerid,
+                ["hwid"]      = GetHardenedHwid(),
+                ["format"]    = "json"
+            }, true, out sentNonce, out expectedMode);
+            var json = decoder.string_to_generic<ResponseStruct>(resp);
+            VerifyResponseSignature(json, sentNonce, expectedMode);
+            load_response(json);
+            if (!json.success || json.info == null || string.IsNullOrEmpty(json.info.contents)) return new byte[0];
+            byte[] data = HexToBytes(json.info.contents) ?? new byte[0];
+            if (!string.IsNullOrEmpty(json.info.file_hash))
+            {
+                using (var sha = SHA256.Create())
+                {
+                    string actual = BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "").ToLowerInvariant();
+                    if (!ConstantTimeEquals(actual, json.info.file_hash.ToLowerInvariant()))
+                        ReportCrackAndTerminate("file_download_sha256_mismatch", "mitm");
+                }
+            }
+            return data;
+        }
+
+        public string webhook(string webid, string param = "", string body = "", string conttype = "application/json")
+        {
+            CheckInit();
+            string sentNonce, expectedMode;
+            var resp = req(new NameValueCollection
+            {
+                ["type"]      = "webhook",
+                ["webid"]     = webid,
+                ["params"]    = param,
+                ["body"]      = body,
+                ["conttype"]  = conttype,
+                ["sessionid"] = sessionid,
+                ["name"]      = name,
+                ["ownerid"]   = ownerid,
+                ["hwid"]      = GetHardenedHwid()
+            }, true, out sentNonce, out expectedMode);
+            var json = decoder.string_to_generic<ResponseStruct>(resp);
+            VerifyResponseSignature(json, sentNonce, expectedMode);
+            load_response(json);
+            return (json.success && json.info != null) ? (json.info.response ?? "") : "";
+        }
+
+        public bool checkblacklist()
+        {
+            CheckInit();
+            string sentNonce, expectedMode;
+            var resp = req(new NameValueCollection
+            {
+                ["type"]      = "checkblacklist",
+                ["hwid"]      = GetHardenedHwid(),
+                ["username"]  = !string.IsNullOrEmpty(user_data.username) ? user_data.username : lastUsername,
+                ["sessionid"] = sessionid,
+                ["name"]      = name,
+                ["ownerid"]   = ownerid
+            }, true, out sentNonce, out expectedMode);
+            var json = decoder.string_to_generic<ResponseStruct>(resp);
+            VerifyResponseSignature(json, sentNonce, expectedMode);
+            load_response(json);
+            return json.success || (json.info != null && json.info.blacklisted == "true");
+        }
+
+        public bool fetchStats()
+        {
+            CheckInit();
+            string sentNonce, expectedMode;
+            var resp = req(new NameValueCollection
+            {
+                ["type"]      = "fetchstats",
+                ["sessionid"] = sessionid,
+                ["name"]      = name,
+                ["ownerid"]   = ownerid,
+                ["hwid"]      = GetHardenedHwid()
+            }, true, out sentNonce, out expectedMode);
+            var json = decoder.string_to_generic<ResponseStruct>(resp);
+            VerifyResponseSignature(json, sentNonce, expectedMode);
+            load_response(json);
+            if (json.success && json.appinfo != null)
+            {
+                app_data.numUsers = json.appinfo.numUsers;
+                app_data.numOnlineUsers = json.appinfo.numOnlineUsers;
+                app_data.numKeys = json.appinfo.numKeys;
+                app_data.version = json.appinfo.version;
+            }
+            return json.success;
         }
 
         // ── Login ───────────────────────────────────────────
@@ -2458,8 +2646,8 @@ namespace KeyAuth
         "Elite.java": r"""package elite.auth;
 
 // =====================================================
-// Elite.java — ELITE Auth SDK (Java 11+) — ELITE SHIELD v5.0
-// Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 Dual Signing (Zero-Secret Mode Supported)
+// Elite.java — ELITE Auth SDK (Java 11+) — ELITE SHIELD v5.1
+// Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 + Server-Side Download/Webhook Proxy
 // Host Locking + 18s Live Ban Monitor + Zero-Recursion MITM Guard + Loopback-Only web_login
 // =====================================================
 
@@ -3036,6 +3224,95 @@ public class api {
         data.put("name", name);
         data.put("ownerid", ownerid);
         reqAuth(data);
+    }
+
+    public byte[] download(String fileid) {
+        checkInit();
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "file");
+        data.put("fileid", fileid);
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+        data.put("hwid", getHardenedHwid());
+        data.put("format", "json");
+        String raw = reqAuth(data);
+        if (raw.isEmpty()) return new byte[0];
+        response.success = "true".equals(jsonVal(raw, "success"));
+        response.message = jsonVal(raw, "message");
+        if (!response.success) return new byte[0];
+        String hex = jsonVal(raw, "contents");
+        if (hex.isEmpty() || (hex.length() & 1) != 0) return new byte[0];
+        byte[] out = new byte[hex.length() / 2];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+        }
+        String expectedHash = jsonVal(raw, "file_hash").toLowerCase(Locale.ROOT);
+        if (!expectedHash.isEmpty()) {
+            try {
+                String actual = toHex(MessageDigest.getInstance("SHA-256").digest(out));
+                if (!MessageDigest.isEqual(actual.getBytes(StandardCharsets.UTF_8), expectedHash.getBytes(StandardCharsets.UTF_8))) {
+                    reportCrackAndTerminate("file_download_sha256_mismatch", "mitm", "", "");
+                }
+            } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    public String webhook(String webid, String params, String body, String conttype) {
+        checkInit();
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "webhook");
+        data.put("webid", webid);
+        data.put("params", params == null ? "" : params);
+        data.put("body", body == null ? "" : body);
+        data.put("conttype", (conttype == null || conttype.isEmpty()) ? "application/json" : conttype);
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+        data.put("hwid", getHardenedHwid());
+        String raw = reqAuth(data);
+        if (raw.isEmpty()) return "";
+        response.success = "true".equals(jsonVal(raw, "success"));
+        response.message = jsonVal(raw, "message");
+        return response.success ? jsonVal(raw, "response") : "";
+    }
+
+    public boolean checkblacklist() {
+        checkInit();
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "checkblacklist");
+        data.put("hwid", getHardenedHwid());
+        data.put("username", (user_data.username != null && !user_data.username.isEmpty()) ? user_data.username : lastUsername);
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+        String raw = reqAuth(data);
+        if (raw.isEmpty()) return false;
+        response.success = "true".equals(jsonVal(raw, "success"));
+        response.message = jsonVal(raw, "message");
+        return response.success || "true".equals(jsonVal(raw, "blacklisted"));
+    }
+
+    public boolean fetchStats() {
+        checkInit();
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "fetchstats");
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+        data.put("hwid", getHardenedHwid());
+        String raw = reqAuth(data);
+        if (raw.isEmpty()) return false;
+        response.success = "true".equals(jsonVal(raw, "success"));
+        response.message = jsonVal(raw, "message");
+        if (response.success) {
+            app_data.numUsers = jsonVal(raw, "numUsers");
+            app_data.numOnlineUsers = jsonVal(raw, "numOnlineUsers");
+            app_data.numKeys = jsonVal(raw, "numKeys");
+            app_data.version = jsonVal(raw, "version");
+        }
+        return response.success;
     }
 
     private void parseJsonStringArray(String raw, String fieldName, List<String> dest, boolean lower) {
@@ -3629,9 +3906,9 @@ public class api {
     "cpp": {
         "KeyAuth.hpp": r"""#pragma once
 // =====================================================
-// KeyAuth.hpp — ELITE C++ Client SDK (Single Header) — ELITE SHIELD v5.0
+// KeyAuth.hpp — ELITE C++ Client SDK (Single Header) — ELITE SHIELD v5.1
 // ZERO External Dependencies on Windows (Native RAII WinHTTP + RFC 8259 JSON + Ed25519 + ELITE_CRYPT)
-// Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 Dual Signing (Zero-Secret Mode Supported)
+// Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 + Server-Side Download/Webhook Proxy
 // Pre-Init Chain-Aware TLS Cert Pinning + Host Locking + Verified SHA-256 Auto-Updater (.old Cleanup)
 // Joinable RAII Watchdog (Zero UAF) + Loopback-Only web_login (127.0.0.1) + Configurable Anti-Crack
 // Server URL: https://auth.excheatsofficial.xyz/
@@ -4442,7 +4719,7 @@ struct SecurityConfig {
 };
 
 struct SecurityStatus {
-    std::string protectionVersion = "ELITE-SHIELD-V5.0";
+    std::string protectionVersion = "ELITE-SHIELD-V5.1";
     bool ed25519FullBodyActive = false;
     bool zeroSecretMode = false;
     bool hmacDualLayerActive = false;
@@ -5989,6 +6266,118 @@ public:
         return response.success;
     }
 
+    // Authenticated Ed25519-Signed File/Payload Download with Mandatory SHA-256 Verification
+    std::vector<uint8_t> download(const std::string& fileid) {
+        checkInit();
+        std::map<std::string, std::string> data = {
+            {"type", "file"},
+            {"fileid", fileid},
+            {"sessionid", sessionid},
+            {"name", name},
+            {"ownerid", ownerid},
+            {"hwid", getHwid()},
+            {"format", "json"}
+        };
+        detail::JsonValue root = reqAuthJson(data);
+        response.success = root.getBool("success");
+        response.message = root.getString("message");
+        if (!response.success) return {};
+        const detail::JsonValue* info = root.get("info");
+        if (!info || !info->isObject()) return {};
+        std::string hexStr = info->getString("contents");
+        if (hexStr.empty() || (hexStr.size() % 2) != 0) return {};
+        std::vector<uint8_t> out(hexStr.size() / 2);
+        auto hexNib = [](char c) -> int {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            return -1;
+        };
+        for (size_t i = 0; i < out.size(); ++i) {
+            int hi = hexNib(hexStr[i * 2]), lo = hexNib(hexStr[i * 2 + 1]);
+            if (hi < 0 || lo < 0) return {};
+            out[i] = static_cast<uint8_t>((hi << 4) | lo);
+        }
+        std::string expectedHash = toLower(info->getString("file_hash"));
+        if (!expectedHash.empty()) {
+            detail::Sha256 sha;
+            if (!out.empty()) sha.update(out.data(), out.size());
+            uint8_t dig[32];
+            sha.final(dig);
+            std::string actualHash = detail::toHex(dig, 32);
+            if (!detail::constantTimeEquals(actualHash, expectedHash)) {
+                handleSecurityViolation("file_download_sha256_mismatch", "mitm", "", "", /*allowServerReport=*/false);
+            }
+        }
+        return out;
+    }
+
+    // Server-Side Hidden Webhook Proxy (target Discord/API URL NEVER appears in client binary!)
+    std::string webhook(const std::string& webid, const std::string& params = "", const std::string& body = "", const std::string& conttype = "application/json") {
+        checkInit();
+        std::map<std::string, std::string> data = {
+            {"type", "webhook"},
+            {"webid", webid},
+            {"params", params},
+            {"body", body},
+            {"conttype", conttype},
+            {"sessionid", sessionid},
+            {"name", name},
+            {"ownerid", ownerid},
+            {"hwid", getHwid()}
+        };
+        detail::JsonValue root = reqAuthJson(data);
+        response.success = root.getBool("success");
+        response.message = root.getString("message");
+        if (!response.success) return "";
+        if (const detail::JsonValue* info = root.get("info"); info && info->isObject()) {
+            return info->getString("response");
+        }
+        return "";
+    }
+
+    bool checkblacklist() {
+        checkInit();
+        std::map<std::string, std::string> data = {
+            {"type", "checkblacklist"},
+            {"hwid", getHwid()},
+            {"username", !user_data.username.empty() ? user_data.username : lastUsername},
+            {"sessionid", sessionid},
+            {"name", name},
+            {"ownerid", ownerid}
+        };
+        detail::JsonValue root = reqAuthJson(data);
+        response.success = root.getBool("success");
+        response.message = root.getString("message");
+        if (const detail::JsonValue* info = root.get("info"); info && info->isObject()) {
+            if (info->getBool("blacklisted")) return true;
+        }
+        return response.success;
+    }
+
+    bool fetchStats() {
+        checkInit();
+        std::map<std::string, std::string> data = {
+            {"type", "fetchstats"},
+            {"sessionid", sessionid},
+            {"name", name},
+            {"ownerid", ownerid},
+            {"hwid", getHwid()}
+        };
+        detail::JsonValue root = reqAuthJson(data);
+        response.success = root.getBool("success");
+        response.message = root.getString("message");
+        if (response.success) {
+            if (const detail::JsonValue* ai = root.get("appinfo"); ai && ai->isObject()) {
+                app_data.numUsers = ai->getString("numUsers");
+                app_data.numOnlineUsers = ai->getString("numOnlineUsers");
+                app_data.numKeys = ai->getString("numKeys");
+                app_data.version = ai->getString("version");
+            }
+        }
+        return response.success;
+    }
+
     bool has_active_subscription() const {
         if (user_data.subscriptions.empty()) return false;
         long long now = static_cast<long long>(std::time(nullptr));
@@ -6010,8 +6399,8 @@ namespace elite {
     },
     "lua": {
         "elite.lua": r"""-- =====================================================
--- elite.lua — ELITE Auth SDK (Lua 5.1–5.4 / LuaJIT) — ELITE SHIELD v5.0
--- Full-Body Canonical JSON HMAC-SHA256 + XOR-Obfuscated Runtime Secret (Zero Deps)
+-- elite.lua — ELITE Auth SDK (Lua 5.1–5.4 / LuaJIT) — ELITE SHIELD v5.1
+-- Full-Body Canonical JSON HMAC-SHA256 + Server-Side Download/Webhook Proxy (Zero Deps)
 -- Zero-Plaintext-Secret Challenge-Response + Host Locking + Zero-Recursion MITM Guard
 -- =====================================================
 
@@ -6988,15 +7377,95 @@ function Elite:has_active_subscription()
     return false
 end
 
+function Elite:download(fileid)
+    self:checkInit()
+    local raw = self:postAuth({
+        type = "file",
+        fileid = tostring(fileid or ""),
+        sessionid = self.sessionid,
+        name = self.name,
+        ownerid = self.ownerid,
+        hwid = self:get_hwid(),
+        format = "json"
+    })
+    if raw == "" then return "" end
+    self.response.success = (self:jsonVal(raw, "success") == "true")
+    self.response.message = self:jsonVal(raw, "message")
+    if not self.response.success then return "" end
+    local hex = self:jsonVal(raw, "contents")
+    local bytes = (hex:gsub("..", function(cc) return string.char(tonumber(cc, 16) or 0) end))
+    local expected_hash = self:jsonVal(raw, "file_hash"):lower()
+    if expected_hash ~= "" and not const_eq(sha256_hex(bytes), expected_hash) then
+        self:triggerAntiCrack("file_download_sha256_mismatch", "mitm")
+    end
+    return bytes
+end
+
+function Elite:webhook(webid, params, body, conttype)
+    self:checkInit()
+    local raw = self:postAuth({
+        type = "webhook",
+        webid = tostring(webid or ""),
+        params = tostring(params or ""),
+        body = tostring(body or ""),
+        conttype = tostring(conttype or "application/json"),
+        sessionid = self.sessionid,
+        name = self.name,
+        ownerid = self.ownerid,
+        hwid = self:get_hwid()
+    })
+    if raw == "" then return "" end
+    self.response.success = (self:jsonVal(raw, "success") == "true")
+    self.response.message = self:jsonVal(raw, "message")
+    return self.response.success and self:jsonVal(raw, "response") or ""
+end
+
+function Elite:checkblacklist()
+    self:checkInit()
+    local raw = self:postAuth({
+        type = "checkblacklist",
+        hwid = self:get_hwid(),
+        username = (self.user_data.username ~= "" and self.user_data.username) or self.last_username,
+        sessionid = self.sessionid,
+        name = self.name,
+        ownerid = self.ownerid
+    })
+    if raw == "" then return false end
+    self.response.success = (self:jsonVal(raw, "success") == "true")
+    self.response.message = self:jsonVal(raw, "message")
+    return self.response.success or (self:jsonVal(raw, "blacklisted") == "true")
+end
+
+function Elite:fetchStats()
+    self:checkInit()
+    local raw = self:postAuth({
+        type = "fetchstats",
+        sessionid = self.sessionid,
+        name = self.name,
+        ownerid = self.ownerid,
+        hwid = self:get_hwid()
+    })
+    if raw == "" then return false end
+    self.response.success = (self:jsonVal(raw, "success") == "true")
+    self.response.message = self:jsonVal(raw, "message")
+    if self.response.success then
+        self.app_data.numUsers = self:jsonVal(raw, "numUsers")
+        self.app_data.numOnlineUsers = self:jsonVal(raw, "numOnlineUsers")
+        self.app_data.numKeys = self:jsonVal(raw, "numKeys")
+        self.app_data.version = self:jsonVal(raw, "version")
+    end
+    return self.response.success
+end
+
 return Elite
 """
     },
     "powershell": {
         "Elite.psm1": r"""<#
 .SYNOPSIS
-    ELITE Auth SDK for PowerShell - ELITE SHIELD v5.0.
+    ELITE Auth SDK for PowerShell - ELITE SHIELD v5.1.
 .DESCRIPTION
-    Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 Dual Signing (Zero-Secret Mode Supported)
+    Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 + Server-Side Download/Webhook Proxy
     + Chain-Aware TLS Cert Pinning + Host Locking + Zero-Recursion MITM Guard
     + NtQuery/Injected-DLL/Kernel-Driver/Cloud-Vars/Auto-Update/Live-Heartbeat Shield.
 #>
@@ -8096,11 +8565,116 @@ function Send-EliteLog {
     return $script:Response.Success
 }
 
+function Get-EliteFile {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$FileId)
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return [byte[]]@() }
+    $resp = Invoke-EliteRequest -Body @{
+        type      = "file"
+        fileid    = $FileId
+        sessionid = $script:SessionID
+        name      = $script:AppName
+        ownerid   = $script:OwnerID
+        hwid      = (Get-HWID)
+        format    = "json"
+    }
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") { return [byte[]]@() }
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    if (-not $script:Response.Success -or -not $resp.info -or -not $resp.info.contents) { return [byte[]]@() }
+    $hex = [string]$resp.info.contents
+    $bytes = New-Object byte[] ($hex.Length / 2)
+    for ($i = 0; $i -lt $bytes.Length; $i++) {
+        $bytes[$i] = [Convert]::ToByte($hex.Substring($i * 2, 2), 16)
+    }
+    $expectedHash = ([string]$resp.info.file_hash).ToLowerInvariant()
+    if ($expectedHash) {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $actual = ([System.BitConverter]::ToString($sha.ComputeHash($bytes)).Replace("-", "").ToLowerInvariant())
+            if (-not (Test-EliteConstantTimeEqual -A $actual -B $expectedHash)) {
+                Invoke-EliteTriggerAntiCrack -DetectedTool "file_download_sha256_mismatch" -DetectionType "mitm"
+            }
+        } finally { $sha.Dispose() }
+    }
+    return ,$bytes
+}
+
+function Invoke-EliteWebhook {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$WebId,
+        [string]$Params = "",
+        [string]$Body = "",
+        [string]$ContentType = "application/json"
+    )
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return "" }
+    $resp = Invoke-EliteRequest -Body @{
+        type      = "webhook"
+        webid     = $WebId
+        params    = $Params
+        body      = $Body
+        conttype  = $ContentType
+        sessionid = $script:SessionID
+        name      = $script:AppName
+        ownerid   = $script:OwnerID
+        hwid      = (Get-HWID)
+    }
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") { return "" }
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    if ($script:Response.Success -and $resp.info -and $null -ne $resp.info.response) { return [string]$resp.info.response }
+    return ""
+}
+
+function Test-EliteBlacklist {
+    [CmdletBinding()]
+    param()
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return $false }
+    $u = if ($script:UserData.Username) { $script:UserData.Username } else { $script:LastUsername }
+    $resp = Invoke-EliteRequest -Body @{
+        type      = "checkblacklist"
+        hwid      = (Get-HWID)
+        username  = $u
+        sessionid = $script:SessionID
+        name      = $script:AppName
+        ownerid   = $script:OwnerID
+    }
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") { return $false }
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    return ($script:Response.Success -or ($resp.info -and $resp.info.blacklisted -eq "true"))
+}
+
+function Get-EliteStats {
+    [CmdletBinding()]
+    param()
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return $false }
+    $resp = Invoke-EliteRequest -Body @{
+        type      = "fetchstats"
+        sessionid = $script:SessionID
+        name      = $script:AppName
+        ownerid   = $script:OwnerID
+        hwid      = (Get-HWID)
+    }
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") { return $false }
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    if ($script:Response.Success -and $resp.appinfo) {
+        $script:AppData.NumUsers       = [string]$resp.appinfo.numUsers
+        $script:AppData.NumOnlineUsers = [string]$resp.appinfo.numOnlineUsers
+        $script:AppData.NumKeys        = [string]$resp.appinfo.numKeys
+        $script:AppData.Version        = [string]$resp.appinfo.version
+    }
+    return $script:Response.Success
+}
+
 Set-Alias -Name Initialize-SynDex -Value Initialize-Elite
 Export-ModuleMember -Function Initialize-Elite, Invoke-EliteLogin, Invoke-EliteLicense, Invoke-EliteRegister, `
     Invoke-EliteLogout, Invoke-EliteWebLogin, Invoke-EliteForgot, Invoke-EliteForgotHwid, Invoke-EliteCheck, `
     Get-EliteVar, Set-EliteUserVar, Get-EliteUserVar, Invoke-EliteUpgrade, Invoke-EliteChangeUsername, `
-    Invoke-EliteCheckUpdate, Send-EliteLog, Set-EliteAllowedHosts, Add-ElitePinnedCert, `
+    Invoke-EliteCheckUpdate, Send-EliteLog, Get-EliteFile, Invoke-EliteWebhook, Test-EliteBlacklist, Get-EliteStats, `
+    Set-EliteAllowedHosts, Add-ElitePinnedCert, `
     Get-ExpiryDaysLeft, Test-EliteAntiCrack, Test-EliteEd25519Hex -Alias Initialize-SynDex
 """
     }

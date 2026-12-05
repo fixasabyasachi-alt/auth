@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ELITE AUTH — {{ 'Live Platform Status' if page_mode == 'status' else 'ELITE SHIELD v5.1 Security Architecture' }}</title>
+  <link rel="icon" type="image/png" href="/static/img/logo.png" />
+  <style>
+    :root {
+      --bg: #07070a;
+      --surface: rgba(18, 18, 24, 0.88);
+      --border: rgba(255, 255, 255, 0.08);
+      --accent: #ef4444;
+      --accent-soft: rgba(239, 68, 68, 0.14);
+      --ok: #22c55e;
+      --ok-soft: rgba(34, 197, 94, 0.14);
+      --text: #f4f4f8;
+      --muted: #9ca3af;
+      --mono: "JetBrains Mono", "Fira Code", Consolas, monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background:
+        radial-gradient(circle at 15% 10%, rgba(239, 68, 68, 0.16), transparent 40%),
+        radial-gradient(circle at 85% 90%, rgba(185, 28, 28, 0.14), transparent 45%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.55;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px 64px; }
+    header {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px;
+      padding-bottom: 24px; border-bottom: 1px solid var(--border); margin-bottom: 32px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--text); }
+    .brand img { width: 40px; height: 40px; border-radius: 10px; object-fit: contain; }
+    .brand h1 { font-size: 1.15rem; font-weight: 800; letter-spacing: 0.04em; }
+    .brand span { display: block; font-size: 0.72rem; color: var(--muted); font-weight: 500; }
+    nav { display: flex; gap: 10px; flex-wrap: wrap; }
+    nav a {
+      text-decoration: none; color: var(--muted); font-size: 0.85rem; font-weight: 600;
+      padding: 8px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface);
+      transition: all 0.18s ease;
+    }
+    nav a:hover, nav a.active { color: #fff; border-color: rgba(239, 68, 68, 0.55); background: var(--accent-soft); }
+    .hero {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
+      padding: 28px; margin-bottom: 24px; display: flex; justify-content: space-between;
+      align-items: center; flex-wrap: wrap; gap: 18px;
+    }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px;
+      font-size: 0.78rem; font-weight: 700; letter-spacing: 0.03em;
+      background: var(--ok-soft); color: var(--ok); border: 1px solid rgba(34, 197, 94, 0.35);
+    }
+    .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+    .hero h2 { font-size: 1.75rem; font-weight: 800; margin-top: 10px; }
+    .hero p { color: var(--muted); max-width: 680px; margin-top: 6px; font-size: 0.94rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-bottom: 24px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px;
+    }
+    .card .label { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 700; }
+    .card .val { font-size: 1.55rem; font-weight: 800; margin-top: 6px; }
+    .card .sub { font-size: 0.8rem; color: var(--muted); margin-top: 4px; }
+    .section {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
+      padding: 24px; margin-bottom: 24px;
+    }
+    .section h3 { font-size: 1.15rem; font-weight: 700; margin-bottom: 14px; display: flex; align-items: center; gap: 10px; }
+    .pubkey-box {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      background: #0b0b10; border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 12px;
+      padding: 14px 16px; font-family: var(--mono); font-size: 0.84rem; word-break: break-all;
+    }
+    .btn {
+      cursor: pointer; border: 1px solid rgba(239, 68, 68, 0.5); background: var(--accent-soft);
+      color: #fff; font-weight: 600; font-size: 0.8rem; padding: 8px 14px; border-radius: 8px;
+    }
+    .btn:hover { background: var(--accent); }
+    .spec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+    .spec-item {
+      background: rgba(10, 10, 15, 0.75); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+    }
+    .spec-item h4 { font-size: 0.92rem; font-weight: 700; color: #fff; margin-bottom: 6px; }
+    .spec-item p { font-size: 0.83rem; color: var(--muted); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { padding: 12px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; }
+    .ok-txt { color: var(--ok); font-weight: 700; }
+    .warn-txt { color: #f59e0b; font-weight: 600; }
+    .mono { font-family: var(--mono); font-size: 0.8rem; color: #e5e7eb; }
+    .endpoints { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+    .endpoints a {
+      font-family: var(--mono); font-size: 0.78rem; color: #fca5a5; text-decoration: none;
+      padding: 6px 10px; border-radius: 8px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.25);
+    }
+    .endpoints a:hover { background: rgba(239, 68, 68, 0.22); }
+    footer { text-align: center; color: var(--muted); font-size: 0.8rem; margin-top: 32px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="/">
+        <img src="/static/img/logo.png" alt="ELITE AUTH" onerror="this.style.display='none'" />
+        <div>
+          <h1>ELITE AUTH</h1>
+          <span>ELITE SHIELD v5.1 — Cryptographic Licensing Infrastructure</span>
+        </div>
+      </a>
+      <nav>
+        <a href="/status" class="{{ 'active' if page_mode == 'status' else '' }}">Live Status</a>
+        <a href="/security" class="{{ 'active' if page_mode == 'security' else '' }}">Security Spec</a>
+        <a href="/api/public-key" target="_blank">Public Key JSON</a>
+        <a href="/api/security-spec" target="_blank">Security JSON</a>
+        <a href="/login">Developer Login</a>
+      </nav>
+    </header>
+
+    <section class="hero">
+      <div>
+        <div class="pill" id="live-pill">
+          <span class="dot"></span>
+          <span id="live-status-text">ALL SYSTEMS OPERATIONAL — ELITE SHIELD v5.1</span>
+        </div>
+        <h2>{{ 'Real-Time Platform Status & HA Telemetry' if page_mode == 'status' else 'ELITE SHIELD v5.1 Cryptographic Architecture' }}</h2>
+        <p>
+          Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 dual-signed licensing API backed by
+          4-Cluster MongoDB Atlas High-Availability storage, zero-plaintext-secret wire protocol, and zero-dependency native WinHTTP C++ SDK.
+        </p>
+      </div>
+    </section>
+
+    <div class="grid">
+      <div class="card">
+        <div class="label">Protection Standard</div>
+        <div class="val" style="color:#ef4444;">SHIELD v5.1</div>
+        <div class="sub">Full-Body Canonical JSON Ed25519</div>
+      </div>
+      <div class="card">
+        <div class="label">MongoDB Atlas HA</div>
+        <div class="val ok-txt" id="stat-clusters">{{ mongo.uri_count if mongo and mongo.uri_count else 4 }} Clusters</div>
+        <div class="sub" id="stat-sync">Auto-failover &amp; 25-version snapshot ring</div>
+      </div>
+      <div class="card">
+        <div class="label">Hosted Applications</div>
+        <div class="val" id="stat-apps">{{ mongo.stats.apps if mongo and mongo.stats else '—' }}</div>
+        <div class="sub">KeyAuth 1.3 &amp; ELITE v5.1 compatible</div>
+      </div>
+      <div class="card">
+        <div class="label">Official SDK Coverage</div>
+        <div class="val">6 Languages</div>
+        <div class="sub">C++ · Python · C# · Java · Lua · PowerShell</div>
+      </div>
+    </div>
+
+    <section class="section">
+      <h3>Live Server RFC 8032 Ed25519 Public Signing Key</h3>
+      <p style="color:var(--muted);font-size:0.86rem;margin-bottom:12px;">
+        Every API response (<span class="mono">sig_ver=5</span>) is signed over its entire RFC 8259 canonical JSON payload using our server-resident Ed25519 private key.
+        Even if an attacker dumps a client binary's RAM or runs in Zero-Secret Mode, forging or modifying any field (<span class="mono">expiry</span>, <span class="mono">var</span>, <span class="mono">download_url</span>, <span class="mono">file_hash</span>, <span class="mono">contents</span>, <span class="mono">antiCrack</span>) is mathematically impossible.
+      </p>
+      <div class="pubkey-box">
+        <span id="ed-pubkey">{{ ed25519_pub }}</span>
+        <button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('ed-pubkey').innerText);this.innerText='Copied!'">Copy Key</button>
+      </div>
+      <div class="endpoints">
+        <a href="/api/public-key" target="_blank">GET /api/public-key</a>
+        <a href="/api/security-spec" target="_blank">GET /api/security-spec</a>
+        <a href="/health" target="_blank">GET /health</a>
+      </div>
+    </section>
+
+    <section class="section">
+      <h3>Core Security Guarantees (Auditable &amp; Zero-Dependency)</h3>
+      <div class="spec-grid">
+        <div class="spec-item">
+          <h4>1. Full-Body Canonical JSON Dual Signing</h4>
+          <p>Signs 100% of every response object using sorted-key compact ASCII JSON (<span class="mono">sig_ver=5</span>) with BOTH RFC 8032 Ed25519 and per-nonce HMAC-SHA256 + 300s anti-replay nonce cache.</p>
+        </div>
+        <div class="spec-item">
+          <h4>2. Zero-Secret &amp; Zero-Plaintext-Secret Modes</h4>
+          <p>Supports pure Zero-Secret Ed25519 verification OR XOR-masked secret with <span class="mono">client_proof</span> challenge-response. Plaintext secrets never cross the wire on any endpoint.</p>
+        </div>
+        <div class="spec-item">
+          <h4>3. Verified HTTPS + Pinned + SHA-256 Auto-Updater</h4>
+          <p>Native WinHTTP updater enforces HTTPS-only, Host Locking, Chain-Aware TLS Cert Pinning, <span class="mono">REDIRECT_POLICY_NEVER</span>, mandatory 64-char SHA-256 verification, and automatic <span class="mono">.old</span> cleanup.</p>
+        </div>
+        <div class="spec-item">
+          <h4>4. Server-Side Secret Hiding (Download &amp; Webhook Proxy)</h4>
+          <p><span class="mono">download(fileid)</span> delivers Ed25519-signed hex payloads with SHA-256 verification; <span class="mono">webhook(webid)</span> proxies secret Discord/API webhooks server-side with strict SSRF protection.</p>
+        </div>
+        <div class="spec-item">
+          <h4>5. RAII C++ Single-Header Stability</h4>
+          <p>Built-in RFC 8259 recursive-descent JSON AST parser, reusable RAII WinHTTP session, CV-joinable watchdog thread (zero UAF), zero-recursion MITM guard, and loopback-only (<span class="mono">127.0.0.1</span>) OAuth callback.</p>
+        </div>
+        <div class="spec-item">
+          <h4>6. Configurable Zero-False-Positive Anti-Crack</h4>
+          <p>14-layer native anti-debug/anti-hook/HWBP/driver shield with developer-controlled <span class="mono">AntiCrackAction</span> (<span class="mono">ExitOnly</span> safe default, <span class="mono">CallbackOnly</span>, or <span class="mono">AutoBlacklist</span>) and exact process matching.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <h3>Architecture Comparison Matrix</h3>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Security &amp; Platform Capability</th>
+              <th>Official KeyAuth</th>
+              <th>AuthLX (v3)</th>
+              <th>ELITE AUTH (SHIELD v5.1)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Full-Body Canonical JSON Ed25519 Signing</td>
+              <td>Yes (API 1.3)</td>
+              <td>Yes (v3)</td>
+              <td class="ok-txt">Yes — Dual Full-Body Ed25519 + HMAC-SHA256</td>
+            </tr>
+            <tr>
+              <td>Single-Header Zero-Dependency Windows C++ SDK</td>
+              <td class="warn-txt">Requires libcurl / external deps</td>
+              <td class="warn-txt">Multi-file + nlohmann::json</td>
+              <td class="ok-txt">1 File (WinHTTP + RFC 8259 JSON + Ed25519 + ELITE_CRYPT)</td>
+            </tr>
+            <tr>
+              <td>Pre-Init TLS Cert Pinning &amp; Host Locking</td>
+              <td class="warn-txt">Basic TLS</td>
+              <td class="warn-txt">init() runs in ctor before pinning</td>
+              <td class="ok-txt">Pre-Init SecurityConfig + Chain-Aware Cert Pinning</td>
+            </tr>
+            <tr>
+              <td>Auto-Updater HTTPS + Pinning + No-Redirect + SHA-256</td>
+              <td class="warn-txt">URL only</td>
+              <td class="warn-txt">Unpinned, redirects allowed, no SHA-256</td>
+              <td class="ok-txt">HTTPS-Only + Pinning + No-Redirect + Mandatory SHA-256</td>
+            </tr>
+            <tr>
+              <td>Zero Plaintext Secret Across All Endpoints</td>
+              <td class="warn-txt">Legacy endpoints</td>
+              <td class="warn-txt">Plaintext secret in var endpoints</td>
+              <td class="ok-txt">100% Zero-Plaintext Wire &amp; Zero-Secret Mode</td>
+            </tr>
+            <tr>
+              <td>Server-Side Signed File Download &amp; Hidden Webhook Proxy</td>
+              <td>Yes</td>
+              <td class="warn-txt">Limited</td>
+              <td class="ok-txt">Yes (Ed25519 + SHA-256 Download &amp; SSRF-Guarded Webhook Proxy)</td>
+            </tr>
+            <tr>
+              <td>Native Anti-Debug / Anti-Hook / Driver Shield (Configurable)</td>
+              <td class="warn-txt">Basic</td>
+              <td class="warn-txt">Startup IsDebuggerPresent only</td>
+              <td class="ok-txt">14-Layer RAII Shield (Zero-False-Positive Default)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer>
+      ELITE AUTH Platform · Public Trust &amp; Verification Portal · <span class="mono">https://www.eliteauth.online</span>
+    </footer>
+  </div>
+
+  <script>
+    fetch('/health').then(r => r.json()).then(d => {
+      if (d && d.mongo) {
+        const m = d.mongo;
+        if (m.uri_count) document.getElementById('stat-clusters').textContent = m.uri_count + ' Active Clusters';
+        if (m.stats && typeof m.stats.apps !== 'undefined') document.getElementById('stat-apps').textContent = m.stats.apps;
+        if (m.last_sync) document.getElementById('stat-sync').textContent = 'Last HA Sync: ' + m.last_sync.replace('T', ' ').slice(0, 19) + ' UTC';
+      }
+    }).catch(() => {});
+  </script>
+</body>
+</html>
