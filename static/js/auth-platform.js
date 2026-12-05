@@ -263,6 +263,7 @@ const AP_PAGES = {
   variables:        { title: 'Variables Management', bc: 'Variables' },
   'security-rules': { title: 'Blacklists & Whitelists', bc: 'Security Rules' },
   'anti-crack':     { title: 'Anti-Crack & Auto-Blacklist Shield', bc: 'Anti-Crack Shield' },
+  'owner-controls': { title: 'Owner Maintenance & Global Notices', bc: 'Maintenance & Notices' },
   credentials:      { title: 'Create User',     bc: 'Create User' },
   keys:             { title: 'Licenses',        bc: 'Licenses' },
   webhooks:         { title: 'Webhooks',        bc: 'Webhooks' },
@@ -345,6 +346,14 @@ async function apRenderPage(page) {
           return;
         }
         await apAntiCrackPage();
+        break;
+      case 'owner-controls':
+        if (AP_USER?.role !== 'superadmin') {
+          if (spinnerTimer) clearTimeout(spinnerTimer);
+          apNav('applications', document.querySelector('.ap-nav-item[data-page="applications"]'));
+          return;
+        }
+        await window.apOwnerControlsPage();
         break;
       case 'ap-integration': apIntegration(); break;
       case 'create-account':
@@ -5082,6 +5091,9 @@ curl -X POST "${serverUrl}/" \\
         <button class="ap-btn sdk-lang-btn ${apSdkCurrentLang === 'csharp' ? 'ap-btn-primary' : 'ap-btn-secondary'}" data-lang="csharp" style="padding:8px 18px; font-size:13px; font-weight:700;" onclick="apSelectSdkLang('csharp')">C# (.NET)</button>
         <button class="ap-btn sdk-lang-btn ${apSdkCurrentLang === 'python' ? 'ap-btn-primary' : 'ap-btn-secondary'}" data-lang="python" style="padding:8px 18px; font-size:13px; font-weight:700;" onclick="apSelectSdkLang('python')">Python</button>
         <button class="ap-btn sdk-lang-btn ${apSdkCurrentLang === 'curl' ? 'ap-btn-primary' : 'ap-btn-secondary'}" data-lang="curl" style="padding:8px 18px; font-size:13px; font-weight:700;" onclick="apSelectSdkLang('curl')">cURL Handshake</button>
+        <a href="https://github.com/fixasabyasachi-alt/auth/tree/main/ELITE-SDKs" target="_blank" rel="noopener" class="ap-btn ap-btn-ghost" style="margin-left:auto; padding:8px 16px; font-size:12.5px; font-weight:700; border:1px solid rgba(255,255,255,0.16); color:#e2e8f0; text-decoration:none;">
+          GitHub Open-Source SDKs ↗
+        </a>
       </div>
 
       <!-- Code Box -->
@@ -5637,11 +5649,16 @@ async function apBootstrap() {
       document.getElementById('ap-nav-telegram-bot')?.style.removeProperty('display');
       document.getElementById('ap-nav-ticket-history')?.style.removeProperty('display');
       document.getElementById('ap-nav-anti-crack')?.style.removeProperty('display');
+      document.getElementById('ap-nav-owner-controls')?.style.removeProperty('display');
+      if (typeof window.apSyncMaintenanceBanner === 'function') {
+        window.apSyncMaintenanceBanner();
+      }
     } else {
       document.getElementById('ap-nav-create-account')?.style.setProperty('display', 'none', 'important');
       document.getElementById('ap-nav-pUsers')?.style.setProperty('display', 'none', 'important');
       document.getElementById('ap-nav-ticket-history')?.style.setProperty('display', 'none', 'important');
       document.getElementById('ap-nav-anti-crack')?.style.setProperty('display', 'none', 'important');
+      document.getElementById('ap-nav-owner-controls')?.style.setProperty('display', 'none', 'important');
       if (AP_USER?.subscription?.discord_bot_active) {
         document.getElementById('ap-nav-discord-bot')?.style.removeProperty('display');
       } else {
@@ -5693,7 +5710,7 @@ async function apBootstrap() {
         const hashMatch = hash.match(/^#\/([a-zA-Z0-9_-]+)/);
         const pageFromUrl = (pathMatch && pathMatch[1] !== 'app') ? pathMatch[1] : (hashMatch ? hashMatch[1] : null);
         const savedPage = pageFromUrl || (sessionStorage.getItem('ap-current-page') || 'applications');
-        const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'anti-crack', 'plans', 'tickets', 'ticket-history'];
+        const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'anti-crack', 'owner-controls', 'plans', 'tickets', 'ticket-history'];
         const targetPage = validPages.includes(savedPage) ? savedPage : 'applications';
 
         const navItem = document.querySelector(`.ap-nav-item[data-page="${targetPage}"]`);
@@ -5725,7 +5742,7 @@ function apHandleRouteNavigation() {
     const pathMatch = path.match(/\/dashboard\/([a-zA-Z0-9_-]+)/);
     const hashMatch = hash.match(/^#\/([a-zA-Z0-9_-]+)/);
     const targetPage = (pathMatch && pathMatch[1] !== 'app') ? pathMatch[1] : (hashMatch ? hashMatch[1] : 'applications');
-    const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'anti-crack', 'plans', 'tickets', 'ticket-history'];
+    const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'anti-crack', 'owner-controls', 'plans', 'tickets', 'ticket-history'];
     const resolvedPage = validPages.includes(targetPage) ? targetPage : 'applications';
     if (apActiveApp) {
       document.getElementById('ap-sb-app-workspace')?.style.setProperty('display', 'none');

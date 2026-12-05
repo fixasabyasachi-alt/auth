@@ -5,9 +5,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
 <title>ELITE AUTH — API & SDK Documentation</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
-<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;600;700&family=Outfit:wght@300;400;500;600;700&family=Space+Mono:wght@400;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;600;700&family=Outfit:wght@300;400;500;600;700&family=Space+Mono:wght@400;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'"/>
 <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}?v=7.0"/>
-<script src="{{ url_for('static', filename='js/site-guard.js') }}?v=2.0"></script>
+<script src="{{ url_for('static', filename='js/fast-nav.js') }}?v=1.0"></script>
+<script src="{{ url_for('static', filename='js/site-guard.js') }}?v=2.0" defer></script>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}?v=55.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/auth-platform.css') }}?v=54.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/lighting.css') }}?v=1.0"/>
@@ -52,6 +54,28 @@ body { overflow-x: hidden !important; overflow-y: auto !important; background: #
 </div>
 
 <div class="docs-container" data-animated-content data-distance="60" data-duration="0.75" data-stagger="0.1" data-blur="4">
+  <!-- Open-Source GitHub + Instant SDK Downloads -->
+  <div class="ap-card" style="margin-bottom:28px; padding:24px 28px; border-radius:16px; border:1px solid rgba(56,189,248,0.28); background:rgba(15,23,42,0.55);">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:12px;">
+      <div>
+        <h3 style="font-size:19px; font-weight:800; color:#ffffff; margin:0 0 4px 0;">Official Open-Source SDKs (ELITE SHIELD v6.0)</h3>
+        <p style="color:#94a3b8; font-size:13.5px; margin:0;">Download verified v6.0 single-file SDKs directly or inspect the public repository on GitHub.</p>
+      </div>
+      <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <a href="https://github.com/fixasabyasachi-alt/auth/tree/main/ELITE-SDKs" target="_blank" rel="noopener" style="padding:8px 14px; border-radius:8px; background:rgba(56,189,248,0.16); border:1px solid rgba(56,189,248,0.4); color:#7dd3fc; font-weight:700; font-size:13px; text-decoration:none;">GitHub SDK Repo</a>
+        <a href="/api/sdk/manifest" target="_blank" style="padding:8px 14px; border-radius:8px; background:rgba(34,197,94,0.14); border:1px solid rgba(34,197,94,0.35); color:#86efac; font-weight:700; font-size:13px; text-decoration:none;">Live SDK Manifest</a>
+      </div>
+    </div>
+    <div style="display:flex; flex-wrap:wrap; gap:8px;">
+      <a href="/api/sdk/public/cpp" style="padding:6px 12px; border-radius:7px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.14); color:#e2e8f0; font-size:12.5px; font-family:monospace; text-decoration:none;">C++ (KeyAuth.hpp)</a>
+      <a href="/api/sdk/public/python" style="padding:6px 12px; border-radius:7px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.14); color:#e2e8f0; font-size:12.5px; font-family:monospace; text-decoration:none;">Python (elite.py)</a>
+      <a href="/api/sdk/public/csharp" style="padding:6px 12px; border-radius:7px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.14); color:#e2e8f0; font-size:12.5px; font-family:monospace; text-decoration:none;">C# (KeyAuth.cs)</a>
+      <a href="/api/sdk/public/java" style="padding:6px 12px; border-radius:7px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.14); color:#e2e8f0; font-size:12.5px; font-family:monospace; text-decoration:none;">Java (Elite.java)</a>
+      <a href="/api/sdk/public/lua" style="padding:6px 12px; border-radius:7px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.14); color:#e2e8f0; font-size:12.5px; font-family:monospace; text-decoration:none;">Lua (elite.lua)</a>
+      <a href="/api/sdk/public/powershell" style="padding:6px 12px; border-radius:7px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.14); color:#e2e8f0; font-size:12.5px; font-family:monospace; text-decoration:none;">PowerShell (Elite.psm1)</a>
+    </div>
+  </div>
+
   <!-- Endpoint Card -->
   <div class="ap-card" style="margin-bottom:28px; padding:24px 28px; border-radius:16px; border:1px solid rgba(168,85,247,0.25);">
     <h3 style="font-size:19px; font-weight:800; color:#ffffff; margin:0 0 12px 0;">Primary KeyAuth-Compatible Client Endpoint</h3>

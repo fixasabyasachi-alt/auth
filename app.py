@@ -75,7 +75,14 @@ def create_app():
         if _is_vercel and not request.path.startswith("/static/") and request.path != "/health":
             try:
                 from services import mongo_persistence
-                mongo_persistence.refresh_from_mongo_if_newer(12.0)
+                p = request.path or "/"
+                is_html_nav = request.method == "GET" and (
+                    p in ("/", "/login", "/register", "/docs", "/integrate", "/status", "/security", "/dashboard")
+                    or p.startswith("/dashboard/")
+                ) and not (request.args.get("type") or request.args.get("ownerid"))
+                cooldown = 35.0 if is_html_nav else 10.0
+                if mongo_persistence.refresh_from_mongo_if_newer(cooldown):
+                    db.invalidate_settings_cache()
             except Exception:
                 pass
 
@@ -203,6 +210,55 @@ def create_app():
         if not allowed:
             return security.rate_limit_response(retry_after)
 
+        # Dual-Mode Maintenance Enforcement (website_only vs full_shutdown + Owner Bypass)
+        p_req = request.path or "/"
+        try:
+            maint_policy = db.get_owner_control_state()
+        except Exception:
+            maint_policy = {"maintenance_mode": "off"}
+        m_mode = maint_policy.get("maintenance_mode", "off")
+        if m_mode != "off":
+            sess_role = (session.get("role") or "").strip().lower()
+            is_owner_session = sess_role == "superadmin"
+            bypass_prefixes = (
+                "/static/",
+                "/api/security/verify",
+                "/api/auth/login",
+                "/api/auth/logout",
+                "/api/auth/impersonate/revert",
+                "/api/auth-platform/maintenance-status",
+            )
+            is_owner_login_link = (p_req == "/login" and request.args.get("owner") == "1")
+            is_bypass = (p_req == "/health") or is_owner_login_link or any(p_req.startswith(bp) for bp in bypass_prefixes)
+            if not is_owner_session and not is_bypass:
+                is_client_api = (
+                    p_req.startswith("/api/1.")
+                    or p_req.startswith("/api/sdk/")
+                    or p_req.startswith("/api/v1/")
+                    or (p_req == "/" and (request.method == "POST" or bool(request.args.get("type") or request.args.get("ownerid"))))
+                )
+                if is_client_api:
+                    if m_mode == "full_shutdown":
+                        reason = maint_policy.get("maintenance_reason") or "Scheduled platform maintenance in progress."
+                        return jsonify({
+                            "success": False,
+                            "maintenance": True,
+                            "message": f"Service paused for maintenance: {reason}",
+                        }), 503
+                elif p_req.startswith("/api/"):
+                    return jsonify({
+                        "success": False,
+                        "maintenance": True,
+                        "message": maint_policy.get("maintenance_reason") or "Platform is currently in maintenance mode (Owner access only).",
+                    }), 503
+                else:
+                    return render_template(
+                        "maintenance.html",
+                        mode=m_mode,
+                        reason=maint_policy.get("maintenance_reason") or "Upgrading platform security and performance.",
+                        eta=maint_policy.get("maintenance_eta") or "",
+                    ), 503
+
         # Automatic Browser Verification Gate (Cloudflare Turnstile or built-in signed PoW)
         if ENABLE_VERIFY_GATE and request.method == "GET":
             p = request.path or "/"
@@ -322,23 +378,34 @@ def create_app():
     @app.route("/api/public-key", methods=["GET"])
     def public_signing_key():
         from services import ed25519_signer
+        policy = db.get_owner_control_state()
         return jsonify({
             "success": True,
-            "protection": "ELITE-SHIELD-V5.1",
+            "protection": "ELITE-SHIELD-V6.0",
             "algorithm": "Ed25519",
             "signature_scope": "full_canonical_json_v5",
+            "min_sdk_version": policy.get("min_sdk_version", "6.0.0"),
+            "latest_sdk_version": policy.get("latest_sdk_version", "6.0.0"),
+            "github_sdk_url": policy.get("sdk_github_url", ""),
             "public_key": ed25519_signer.get_public_key_hex(),
         })
 
     @app.route("/api/security-spec", methods=["GET"])
     def public_security_spec():
         from services import ed25519_signer
+        policy = db.get_owner_control_state()
         return jsonify({
             "platform": "ELITE AUTH",
-            "protection": "ELITE-SHIELD-V5.1",
+            "protection": "ELITE-SHIELD-V6.0",
+            "sdk_policy": {
+                "min_sdk_version": policy.get("min_sdk_version", "6.0.0"),
+                "latest_sdk_version": policy.get("latest_sdk_version", "6.0.0"),
+                "strict_integrity_seal": bool(policy.get("sdk_strict_integrity", True)),
+                "github_sdk_url": policy.get("sdk_github_url", ""),
+            },
             "cryptography": {
-                "asymmetric": "RFC 8032 Ed25519 (Full-Body Canonical JSON)",
-                "symmetric": "HMAC-SHA256 (Per-Request Nonce Key Derivation)",
+                "asymmetric": "RFC 8032 Ed25519 (Full-Body Canonical JSON + KAT Self-Test)",
+                "symmetric": "HMAC-SHA256 (Per-Request Nonce Key Derivation + Core Integrity Proof)",
                 "zero_secret_mode": True,
                 "zero_plaintext_secret_wire": True,
                 "anti_replay_window_seconds": 300,
@@ -357,10 +424,63 @@ def create_app():
                 "set_user_var / get_user_var (Cloud per-user storage)",
                 "checkblacklist / fetchStats / check_update",
                 "upgrade / change_username / forgot_hwid / log",
+                "SDK Core Self-Attestation & Outdated SDK Blocking",
                 "4-Cluster MongoDB Atlas HA Auto-Recovery",
             ],
             "sdks": ["C++ (WinHTTP Single Header)", "Python", "C# (.NET)", "Java", "Lua", "PowerShell"],
         })
+
+    @app.route("/api/sdk/manifest", methods=["GET"])
+    def public_sdk_manifest():
+        from services import ed25519_signer, sdk_generator
+        policy = db.get_owner_control_state()
+        files_meta = {}
+        for lang_key, files in sdk_generator.SDK_TEMPLATES.items():
+            fname = next(iter(files.keys()))
+            files_meta[lang_key] = {
+                "filename": fname,
+                "version": policy.get("latest_sdk_version", "6.0.0"),
+                "download_url": f"/api/sdk/public/{lang_key}",
+            }
+        return jsonify({
+            "success": True,
+            "protection": "ELITE-SHIELD-V6.0",
+            "min_sdk_version": policy.get("min_sdk_version", "6.0.0"),
+            "latest_sdk_version": policy.get("latest_sdk_version", "6.0.0"),
+            "strict_integrity": bool(policy.get("sdk_strict_integrity", True)),
+            "update_notice": policy.get("sdk_update_notice", ""),
+            "github_url": policy.get("sdk_github_url", ""),
+            "public_key": ed25519_signer.get_public_key_hex(),
+            "sdks": files_meta,
+        })
+
+    @app.route("/api/sdk/public/<lang>", methods=["GET"])
+    def public_sdk_download(lang):
+        from flask import Response
+        from services import sdk_generator
+        lang_clean = (lang or "").strip().lower()
+        aliases = {"cs": "csharp", "c#": "csharp", "py": "python", "ps": "powershell", "ps1": "powershell", "c++": "cpp"}
+        lang_clean = aliases.get(lang_clean, lang_clean)
+        if lang_clean not in sdk_generator.SDK_TEMPLATES:
+            return jsonify({"success": False, "message": f"Unsupported SDK language: {lang}"}), 404
+        fname = next(iter(sdk_generator.SDK_TEMPLATES[lang_clean].keys()))
+        base_url = request.url_root.rstrip("/")
+        code = sdk_generator.get_sdk_file(
+            lang_clean,
+            fname,
+            api_key="YOUR_API_KEY_HERE",
+            app_id="YOUR_APP_ID_HERE",
+            app_name="YOUR_APP_NAME_HERE",
+            owner_id_str="YOUR_OWNER_ID_HERE",
+            base_url=base_url,
+            app_secret="",
+        )
+        headers = {
+            "Content-Disposition": f'attachment; filename="{fname}"',
+            "X-SDK-Version": "6.0.0",
+            "X-Auth-Protection": "ELITE-SHIELD-V6.0",
+        }
+        return Response(code, mimetype="text/plain; charset=utf-8", headers=headers)
 
     @app.route("/status", methods=["GET"])
     @app.route("/security", methods=["GET"])
@@ -428,10 +548,22 @@ def create_app():
         req_sig_mode = (data.get("sig_mode") or "").strip().lower()
         req_sig_ver = (data.get("sig_ver") or "").strip()
         req_client_proof = (data.get("client_proof") or "").strip().lower()
+        req_sdk_ver = (data.get("sdk_ver") or "").strip()
+        req_shield_mask = (data.get("shield_mask") or "").strip().lower()
+        req_shield_proof = (data.get("shield_proof") or "").strip().lower()
         _resolved_app_secret = ""
         _resolved_app_name = name
 
-        def resp(success, message="", sessionid="", info=None, appinfo=None, ownerid_val=""):
+        def _parse_semver(v: str):
+            parts = []
+            for seg in (v or "").strip().lstrip("vV").split("."):
+                digits = "".join(ch for ch in seg if ch.isdigit())
+                parts.append(int(digits) if digits else 0)
+            while len(parts) < 3:
+                parts.append(0)
+            return tuple(parts[:3])
+
+        def resp(success, message="", sessionid="", info=None, appinfo=None, ownerid_val="", **extra):
             if not success:
                 _KEYAUTH_FAILED_ATTEMPTS.setdefault(client_ip, []).append(time.time())
             else:
@@ -448,6 +580,9 @@ def create_app():
                 out["info"] = info
             if appinfo is not None:
                 out["appinfo"] = appinfo
+            for _ek, _ev in extra.items():
+                if _ev is not None:
+                    out[_ek] = _ev
 
             # Dual Full-Body Cryptographic Response Signing (ELITE SHIELD v5.0):
             # When sig_ver=5: signs the ENTIRE canonical JSON payload (every single field including
@@ -490,7 +625,7 @@ def create_app():
             r.headers["X-Frame-Options"] = "DENY"
             r.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
             r.headers["Pragma"] = "no-cache"
-            r.headers["X-Auth-Protection"] = "ELITE-SHIELD-V5.1"
+            r.headers["X-Auth-Protection"] = "ELITE-SHIELD-V6.0"
             if req_sig_ver == "5":
                 r.headers["X-Signature-Scope"] = "full-canonical-json"
             if ed_sig_hex:
@@ -509,7 +644,7 @@ def create_app():
         if not typ:
             return "KeyAuth_Invalid"
 
-        # Anti-Replay Protection (Nonce + 5-min Timestamp Window) for ELITE v2.5 hardened SDKs
+        # Anti-Replay Protection (Nonce + 5-min Timestamp Window) for ELITE v2.5+ hardened SDKs
         if req_nonce and typ not in ("anticrack", "report_crack", "ban"):
             if len(_KEYAUTH_USED_NONCES) > 4000:
                 cutoff = now_ts - 300
@@ -527,6 +662,74 @@ def create_app():
                 return resp(False, message="Replay attack detected: duplicate request nonce blocked")
             _KEYAUTH_USED_NONCES[req_nonce] = now_ts
 
+        # Outdated SDK Blocking + ELITE SHIELD v6.0 Core Self-Attestation Gate
+        owner_ctrl = db.get_owner_control_state()
+        detected_tool = (data.get("detected_tool") or data.get("threat") or data.get("tool") or "").strip()
+        if typ not in ("anticrack", "report_crack", "ban") and not detected_tool:
+            min_sdk_ver = (owner_ctrl.get("min_sdk_version") or "6.0.0").strip()
+            if not req_sdk_ver or _parse_semver(req_sdk_ver) < _parse_semver(min_sdk_ver):
+                upd_msg = owner_ctrl.get("sdk_update_notice") or f"Outdated SDK blocked (minimum v{min_sdk_ver} required). Download latest ELITE SHIELD SDK."
+                return resp(
+                    False,
+                    message=upd_msg,
+                    update_required=True,
+                    min_sdk_version=min_sdk_ver,
+                    latest_sdk_version=owner_ctrl.get("latest_sdk_version", "6.0.0"),
+                    sdk_download_url=owner_ctrl.get("sdk_github_url") or "/api/sdk/manifest",
+                )
+            if owner_ctrl.get("sdk_strict_integrity", True):
+                if req_shield_mask != "77cbd1" or not req_nonce or not req_ts or not req_shield_proof:
+                    from services import anti_crack
+                    res_ac = anti_crack.handle_crack_detection(
+                        app_row=app_row,
+                        detected_tool=f"sdk_core_tamper:mask={req_shield_mask or 'missing'}",
+                        detection_type="sdk_tamper",
+                        username=(data.get("username") or data.get("user") or "").strip(),
+                        license_key=(data.get("key") or data.get("license") or "").strip(),
+                        hwid=(data.get("hwid") or "").strip(),
+                        ip=client_ip,
+                    )
+                    return resp(
+                        False,
+                        message=res_ac.get("custom_notice") or "SDK security core integrity verification failed (modified or stripped SDK blocked).",
+                        alert_title=res_ac.get("alert_title") or "",
+                        sdk_tamper=True,
+                    )
+                import hashlib as _hl, hmac as _hm
+                use_secret_key = (req_sig_mode == "v2" and bool(_resolved_app_secret))
+                candidate_keys = (
+                    [_resolved_app_secret]
+                    if use_secret_key
+                    else [f"EA2:{ownerid}:{_resolved_app_name}", f"EA2:{ownerid}:{name}"]
+                )
+                proof_ok = False
+                for _ck in candidate_keys:
+                    for _cname in ({_resolved_app_name, name} if not use_secret_key else {_resolved_app_name, name}):
+                        cand_msg = f"{req_nonce}|{req_ts}|{req_sdk_ver}|{req_shield_mask}|{ownerid}|{_cname}".encode("utf-8")
+                        exp_hex = _hm.new(_ck.encode("utf-8"), cand_msg, _hl.sha256).hexdigest()
+                        if _hm.compare_digest(req_shield_proof, exp_hex):
+                            proof_ok = True
+                            break
+                    if proof_ok:
+                        break
+                if not proof_ok:
+                    from services import anti_crack
+                    res_ac = anti_crack.handle_crack_detection(
+                        app_row=app_row,
+                        detected_tool="sdk_core_proof_mismatch",
+                        detection_type="sdk_tamper",
+                        username=(data.get("username") or data.get("user") or "").strip(),
+                        license_key=(data.get("key") or data.get("license") or "").strip(),
+                        hwid=(data.get("hwid") or "").strip(),
+                        ip=client_ip,
+                    )
+                    return resp(
+                        False,
+                        message=res_ac.get("custom_notice") or "SDK cryptographic seal mismatch (modified SDK blocked).",
+                        alert_title=res_ac.get("alert_title") or "",
+                        sdk_tamper=True,
+                    )
+
         # Enforce owner subscription expiry, application pause state, and IP/HWID/Username blacklists
         owner_sub = db.evaluate_user_subscription(int(app_row["owner_user_id"]), auto_pause=True)
         if owner_sub.get("is_expired"):
@@ -543,7 +746,6 @@ def create_app():
                 return resp(False, message="VPN or Proxy connection blocked by application security policy.")
 
         # Handle Anti-Crack / Cracker Tool Detection Report -> Instant Auto-Blacklist + Key Revoke
-        detected_tool = (data.get("detected_tool") or data.get("threat") or data.get("tool") or "").strip()
         if typ in ("anticrack", "report_crack", "ban") or detected_tool:
             from services import anti_crack
             res_ac = anti_crack.handle_crack_detection(
@@ -557,7 +759,8 @@ def create_app():
             )
             return resp(
                 False,
-                message=f"Security violation: {res_ac['reason']}. HWID, IP, and License Key permanently blacklisted.",
+                message=res_ac.get("custom_notice") or f"Security violation: {res_ac['reason']}. HWID, IP, and License Key permanently blacklisted.",
+                alert_title=res_ac.get("alert_title") or "",
             )
 
         # Always check IP/HWID/Username blacklists & whitelists (enforces both manual rules and Anti-Crack auto-bans)
@@ -647,14 +850,18 @@ def create_app():
             client_bin_hash = (data.get("hash") or "").strip().lower()
             if expected_bin_hash and client_bin_hash and client_bin_hash != expected_bin_hash:
                 from services import anti_crack
-                anti_crack.handle_crack_detection(
+                res_ac = anti_crack.handle_crack_detection(
                     app_row=app_row,
                     detected_tool=f"binary_hash_mismatch:{client_bin_hash[:16]}",
                     detection_type="tamper",
                     hwid=(data.get("hwid") or "").strip(),
                     ip=client_ip,
                 )
-                return resp(False, message="Binary integrity verification failed (patched executable blocked)")
+                return resp(
+                    False,
+                    message=res_ac.get("custom_notice") or "Binary integrity verification failed (patched executable blocked)",
+                    alert_title=res_ac.get("alert_title") or "",
+                )
 
             with db.get_conn() as conn:
                 num_users = conn.execute(

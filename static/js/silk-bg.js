@@ -1,5 +1,6 @@
 /* React Bits <Silk /> WebGL2 Component (Vanilla JS Port) */
 (function () {
+  if (window.__ELITE_LOW_BW) return;
   const VERTEX = `#version 300 es
 in vec2 aPosition;
 void main() {

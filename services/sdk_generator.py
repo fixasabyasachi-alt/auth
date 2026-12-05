@@ -1,6 +1,7 @@
 """SDK generator for multiple programming languages — Pure Single File SDKs."""
 from __future__ import annotations
 
+import hashlib
 import io
 import secrets
 import zipfile
@@ -23,7 +24,7 @@ def _apply_base_url(content: str, base_url: str | None) -> str:
 
 SDK_TEMPLATES: dict[str, dict[str, str]] = {
     "python": {
-        "elite.py": r'''"""ELITE Auth SDK for Python — ELITE SHIELD v5.1 (Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 + Zero-Secret Mode + Server-Side Download/Webhook Proxy + Host Lock + Verified SHA-256 Auto-Updater)."""
+        "elite.py": r'''"""ELITE Auth SDK for Python — ELITE SHIELD v6.0 (Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 + Anti-Modification Core Self-Attestation + Outdated SDK Gate + Zero-Secret Mode)."""
 import requests
 import hashlib
 import hmac
@@ -111,8 +112,11 @@ def _ed25519_verify_hex(sig_hex: str, message: str, pub_hex: str) -> bool:
         return False
 
 class api:
+    SDK_VERSION = "6.0.0"
     _EMBEDDED_SECRET_MASKED = [YOUR_APP_SECRET_XOR_BYTES]
     _EMBEDDED_SECRET_KEY = [YOUR_APP_SECRET_XOR_KEY]
+    _EMBEDDED_CORE_MASKED = [YOUR_CORE_SHA256_XOR_BYTES]
+    _EMBEDDED_CORE_KEY = [YOUR_CORE_SHA256_XOR_KEY]
     _SERVER_ED25519_PUBLIC_KEY = "YOUR_ED25519_PUBLIC_KEY_HERE"
     _DEFAULT_INJECTED_MODULES = [
         "scyllahide", "titanhide", "hyperhide", "sharpod", "hooklibrary",
@@ -187,6 +191,9 @@ class api:
         self._last_username = ""
         self._last_key = ""
         self._watchdog_started = False
+        self._step_kat = False
+        self._step_ac = False
+        self._step_canon = False
 
         # Dedicated TLS-enforced HTTP session immune to system/env MITM proxies
         self._http = requests.Session()
@@ -289,8 +296,10 @@ class api:
         print(f"[ELITE SHIELD v5.0] Security violation detected ({detection_type}: {detected_tool}). Terminating.")
         os._exit(1)
 
+# <ELITE_SHIELD_CORE>
     def _scan_anti_crack(self, username: str = "", key: str = ""):
         if not self._anti_crack_enabled:
+            self._step_ac = True
             return
         # 1. Python active debugger / tracer check (pdb, debugpy, pydevd)
         try:
@@ -478,6 +487,7 @@ class api:
                         self._trigger_anti_crack(pname, "process", username, key)
         except Exception:
             pass
+        self._step_ac = True
 
     def _get_binary_hash(self) -> str:
         try:
@@ -523,17 +533,64 @@ class api:
     def get_security_status(self) -> dict:
         pub = (self._SERVER_ED25519_PUBLIC_KEY or "").strip()
         return {
-            "protection": "ELITE-SHIELD-V5.0",
+            "protection": "ELITE-SHIELD-V6.0",
+            "sdk_version": self.SDK_VERSION,
             "ed25519_full_body_active": len(pub) == 64,
             "zero_secret_mode": not bool(self.secret),
             "hmac_dual_layer_active": bool(self.secret),
+            "core_seal_active": len(self._EMBEDDED_CORE_MASKED) == 64,
             "allowed_host_count": len(getattr(self, "_allowed_hosts", []) or []),
             "anti_crack_enabled": bool(self._anti_crack_enabled),
             "anti_crack_action": getattr(self, "_anti_crack_action", "exit_only"),
         }
 
+    def _verify_shield_source_seal(self) -> bool:
+        masked = getattr(self, "_EMBEDDED_CORE_MASKED", None)
+        key = getattr(self, "_EMBEDDED_CORE_KEY", None)
+        if not masked or not key or len(masked) != 64:
+            return True
+        try:
+            klen = len(key)
+            expected_digest = bytes(b ^ key[i % klen] for i, b in enumerate(masked)).decode("utf-8", errors="ignore")
+            src_path = os.path.abspath(__file__)
+            if not os.path.isfile(src_path):
+                return True
+            with open(src_path, "r", encoding="utf-8", errors="ignore") as f:
+                src_text = f.read()
+            start_tag, end_tag = "# <ELITE_SHIELD_CORE>", "# </ELITE_SHIELD_CORE>"
+            s_idx = src_text.find(start_tag)
+            e_idx = src_text.find(end_tag)
+            if s_idx == -1 or e_idx == -1 or e_idx <= s_idx:
+                print("[ELITE SHIELD CORRUPT] Security core markers stripped. Aborting.", flush=True)
+                os._exit(1)
+            inner = src_text[s_idx + len(start_tag):e_idx]
+            norm = "\n".join(ln.strip() for ln in inner.splitlines() if ln.strip())
+            actual_digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(actual_digest, expected_digest):
+                print("[ELITE SHIELD CORRUPT] Security core code was modified or tampered. Aborting.", flush=True)
+                os._exit(1)
+            return True
+        except SystemExit:
+            raise
+        except Exception:
+            return False
+
+    def _verify_shield_core_kat(self):
+        kat_pk = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+        kat_sig = "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+        if _ed25519_verify_hex(kat_sig, "", kat_pk) and self._verify_shield_source_seal():
+            self._step_kat = True
+        else:
+            print("[ELITE SHIELD CORRUPT] Cryptographic KAT verification failed.", flush=True)
+            os._exit(1)
+
+    def _prepare_canonical_seal(self):
+        chk = json.dumps({"b": 1, "a": 2}, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        if chk == '{"a":2,"b":1}':
+            self._step_canon = True
+
     def _verify_response_sig(self, res: dict, sent_nonce: str, expected_mode: str):
-        """Full-Body Canonical JSON Dual Cryptographic Verification (ELITE SHIELD v5.0):
+        """Full-Body Canonical JSON Dual Cryptographic Verification (ELITE SHIELD v6.0):
         Authenticates 100% of EVERY field (subscriptions/expiry/timeleft, variables, download_url,
         file_hash, antiCrack.enabled, message) using BOTH RFC 8032 Ed25519 AND HMAC-SHA256."""
         if not isinstance(res, dict):
@@ -585,6 +642,15 @@ class api:
             if host and host not in allowed:
                 self._trigger_anti_crack("host_lock_violation:" + host, "mitm")
 
+        self._step_kat = False
+        self._step_ac = False
+        self._step_canon = False
+        self._verify_shield_core_kat()
+        self._scan_anti_crack()
+        self._prepare_canonical_seal()
+        acc = (0x11A5C3 if self._step_kat else 0) ^ (0x22B6D4 if self._step_ac else 0) ^ (0x44D8F6 if self._step_canon else 0)
+        shield_mask = f"{acc:06x}"
+
         payload = dict(data)
         sent_nonce = ""
         expected_mode = "v1"
@@ -594,14 +660,19 @@ class api:
             payload["nonce"] = sent_nonce
             payload["ts"] = ts_str
             payload["sig_ver"] = "5"
+            payload["sdk_ver"] = self.SDK_VERSION
+            payload["shield_mask"] = shield_mask
             if self.secret:
                 expected_mode = "v2"
                 payload["sig_mode"] = "v2"
-                # Zero-Plaintext-Secret Proof: secret NEVER crosses the wire in plaintext
                 proof_msg = f"{sent_nonce}|{ts_str}|{self.ownerid}|{self.name}".encode("utf-8")
                 payload["client_proof"] = hmac.new(self.secret.encode("utf-8"), proof_msg, hashlib.sha256).hexdigest()
+                shield_key = self.secret
             else:
                 payload["sig_mode"] = "v1"
+                shield_key = f"EA2:{self.ownerid}:{self.name}"
+            sp_msg = f"{sent_nonce}|{ts_str}|{self.SDK_VERSION}|{shield_mask}|{self.ownerid}|{self.name}".encode("utf-8")
+            payload["shield_proof"] = hmac.new(shield_key.encode("utf-8"), sp_msg, hashlib.sha256).hexdigest()
 
         try:
             r = self._http.post(f"{self.base_url}/", data=payload, timeout=10)
@@ -616,7 +687,19 @@ class api:
             return {"success": False, "message": "Connection failed"}
         if verify_sig and isinstance(parsed, dict):
             self._verify_response_sig(parsed, sent_nonce, expected_mode)
+            if parsed.get("update_required"):
+                latest = parsed.get("latest_sdk_version", "6.0.0")
+                dl_url = parsed.get("sdk_download_url", "")
+                print(f"[ELITE SHIELD v{self.SDK_VERSION}] SDK Update Required -> v{latest} | Download: {dl_url}")
         return parsed
+# </ELITE_SHIELD_CORE>
+
+    def check_sdk_update(self) -> dict:
+        try:
+            r = self._http.get(f"{self.base_url}/api/sdk/manifest", timeout=8)
+            return r.json()
+        except Exception as e:
+            return {"success": False, "message": str(e)}
 
     def _check_init(self):
         if not self.initialized:
@@ -1188,9 +1271,13 @@ namespace Elite.Auth
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr hObject);
 
+        public const string SDK_VERSION = "6.0.0";
         private static readonly byte[] EMBEDDED_SECRET_MASKED = new byte[] { YOUR_APP_SECRET_XOR_BYTES };
         private static readonly byte[] EMBEDDED_SECRET_KEY = new byte[] { YOUR_APP_SECRET_XOR_KEY };
         private const string SERVER_ED25519_PUBLIC_KEY = "YOUR_ED25519_PUBLIC_KEY_HERE";
+        private volatile bool stepKatOk = false;
+        private volatile bool stepAcOk = false;
+        private volatile bool stepCanonOk = false;
         private static readonly List<string> pinnedCertHashes = new List<string>();
         private readonly List<string> allowedHosts = new List<string>();
         private static readonly IntPtr INVALID_HANDLE_VALUE = new IntPtr(-1);
@@ -1627,6 +1714,46 @@ namespace Elite.Auth
                 pinnedCertHashes.Add(sha256Hex.Trim().ToLowerInvariant());
         }
 
+        private void VerifyShieldCoreKat()
+        {
+            const string katPk = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+            const string katSig = "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b";
+            if (!VerifyEd25519Hex(katSig, "", katPk))
+            {
+                error("[ELITE SHIELD CORRUPT] Cryptographic KAT self-test failed.");
+                TerminateProcess(GetCurrentProcess(), 1);
+                return;
+            }
+            stepKatOk = true;
+        }
+
+        private void PrepareCanonicalSeal()
+        {
+            try
+            {
+                string chk = CanonicalizeJsonExcluding("{\"b\":1,\"a\":2}");
+                if (chk == "{\"a\":2,\"b\":1}")
+                    stepCanonOk = true;
+            }
+            catch { }
+        }
+
+        public string checkSdkUpdate()
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                ServicePointManager.ServerCertificateValidationCallback = assertSSL;
+                using (var wc = new WebClient())
+                {
+                    wc.Proxy = null;
+                    string u = endpointUrl.TrimEnd('/') + "/api/sdk/manifest";
+                    return wc.DownloadString(u);
+                }
+            }
+            catch { return ""; }
+        }
+
         private void VerifyResponseSignature(ResponseStruct json, string sentNonce, string expectedMode)
         {
             if (json == null || string.IsNullOrEmpty(sentNonce)) return;
@@ -1713,7 +1840,7 @@ namespace Elite.Auth
 
         public void ScanAntiCrack(string username = "", string key = "")
         {
-            if (!antiCrackEnabled) return;
+            if (!antiCrackEnabled) { stepAcOk = true; return; }
             try
             {
                 // 1. Managed + Native + Remote + NtQueryInformationProcess debugger checks
@@ -1845,6 +1972,7 @@ namespace Elite.Auth
                 }
             }
             catch { }
+            stepAcOk = true;
         }
 
         private void StartAntiCrackWatchdog()
@@ -2525,22 +2653,37 @@ namespace Elite.Auth
                 }
                 if (attachProof)
                 {
+                    stepKatOk = false;
+                    stepAcOk = false;
+                    stepCanonOk = false;
+                    VerifyShieldCoreKat();
+                    ScanAntiCrack();
+                    PrepareCanonicalSeal();
+                    int maskVal = (stepKatOk ? 0x11A5C3 : 0) ^ (stepAcOk ? 0x22B6D4 : 0) ^ (stepCanonOk ? 0x44D8F6 : 0);
+                    string shieldMask = maskVal.ToString("x6");
+
                     sentNonce = GenerateNonce();
                     string tsStr = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
                     data["nonce"] = sentNonce;
                     data["ts"] = tsStr;
                     data["sig_ver"] = "5";
+                    data["sdk_ver"] = SDK_VERSION;
+                    data["shield_mask"] = shieldMask;
+                    string shieldKey;
                     if (!string.IsNullOrEmpty(secret))
                     {
                         expectedMode = "v2";
                         data["sig_mode"] = "v2";
                         // Zero-Plaintext-Secret Proof: secret NEVER crosses the wire in plaintext
                         data["client_proof"] = ComputeHmacSha256Hex(secret, sentNonce + "|" + tsStr + "|" + ownerid + "|" + name);
+                        shieldKey = secret;
                     }
                     else
                     {
                         data["sig_mode"] = "v1";
+                        shieldKey = "EA2:" + ownerid + ":" + name;
                     }
+                    data["shield_proof"] = ComputeHmacSha256Hex(shieldKey, sentNonce + "|" + tsStr + "|" + SDK_VERSION + "|" + shieldMask + "|" + ownerid + "|" + name);
                 }
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
                 ServicePointManager.ServerCertificateValidationCallback = assertSSL;
@@ -2701,10 +2844,14 @@ public class api {
     public String name;
     public String ownerid;
     public String version;
+    public static final String SDK_VERSION = "6.0.0";
     private String sessionid = "";
     private boolean initialized = false;
     private volatile boolean antiCrackEnabled = true;
     private volatile boolean watchdogStarted = false;
+    private volatile boolean stepKatOk = false;
+    private volatile boolean stepAcOk = false;
+    private volatile boolean stepCanonOk = false;
     private volatile String lastUsername = "";
     private volatile String lastKey = "";
 
@@ -2981,7 +3128,7 @@ public class api {
     }
 
     public void scanAntiCrack(String username, String key) {
-        if (!antiCrackEnabled) return;
+        if (!antiCrackEnabled) { stepAcOk = true; return; }
         try {
             // 1. JVM Debugger / JavaAgent / Bytecode Instrumentation Detection
             for (String arg : ManagementFactory.getRuntimeMXBean().getInputArguments()) {
@@ -3051,6 +3198,7 @@ public class api {
                 });
             });
         } catch (Exception ignored) {}
+        stepAcOk = true;
     }
 
     private void startAntiCrackWatchdog() {
@@ -3530,6 +3678,36 @@ public class api {
         }
     }
 
+    private void verifyShieldCoreKat() {
+        String katPk = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+        String katSig = "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b";
+        if (!verifyEd25519Hex(katSig, "", katPk)) {
+            System.err.println("[ELITE SHIELD CORRUPT] Cryptographic KAT self-test failed.");
+            System.exit(1);
+        }
+        stepKatOk = true;
+    }
+
+    private void prepareCanonicalSeal() {
+        try {
+            String chk = canonicalizeJsonExcluding("{\"b\":1,\"a\":2}");
+            if ("{\"a\":2,\"b\":1}".equals(chk)) stepCanonOk = true;
+        } catch (Exception ignored) {}
+    }
+
+    public String checkSdkUpdate() {
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl.replaceAll("/+$", "") + "/api/sdk/manifest"))
+                .timeout(Duration.ofSeconds(8))
+                .GET()
+                .build();
+            return client.send(request, HttpResponse.BodyHandlers.ofString()).body();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private String reqRaw(Map<String, String> params) {
         try {
             if (!allowedHosts.isEmpty()) {
@@ -3560,6 +3738,15 @@ public class api {
     }
 
     private String reqAuth(Map<String, String> params) {
+        stepKatOk = false;
+        stepAcOk = false;
+        stepCanonOk = false;
+        verifyShieldCoreKat();
+        scanAntiCrack();
+        prepareCanonicalSeal();
+        int maskVal = (stepKatOk ? 0x11A5C3 : 0) ^ (stepAcOk ? 0x22B6D4 : 0) ^ (stepCanonOk ? 0x44D8F6 : 0);
+        String shieldMask = String.format("%06x", maskVal);
+
         Map<String, String> body = new LinkedHashMap<>(params);
         String sentNonce = generateNonce();
         String tsStr = String.valueOf(Instant.now().getEpochSecond());
@@ -3567,17 +3754,26 @@ public class api {
         body.put("nonce", sentNonce);
         body.put("ts", tsStr);
         body.put("sig_ver", "5");
+        body.put("sdk_ver", SDK_VERSION);
+        body.put("shield_mask", shieldMask);
+        String shieldKey;
         if (!secret.isEmpty()) {
             expectedMode = "v2";
             body.put("sig_mode", "v2");
             // Zero-Plaintext-Secret Proof: secret NEVER crosses the wire in plaintext
             body.put("client_proof", hmacSha256Hex(secret, sentNonce + "|" + tsStr + "|" + ownerid + "|" + name));
+            shieldKey = secret;
         } else {
             body.put("sig_mode", "v1");
+            shieldKey = "EA2:" + ownerid + ":" + name;
         }
+        body.put("shield_proof", hmacSha256Hex(shieldKey, sentNonce + "|" + tsStr + "|" + SDK_VERSION + "|" + shieldMask + "|" + ownerid + "|" + name));
         String raw = reqRaw(body);
         if (!raw.isEmpty()) {
             verifyResponseSignature(raw, sentNonce, expectedMode);
+            if ("true".equals(jsonVal(raw, "update_required"))) {
+                System.err.println("[ELITE SHIELD v" + SDK_VERSION + "] SDK Update Required: " + jsonVal(raw, "message"));
+            }
         }
         return raw;
     }
@@ -4766,6 +4962,7 @@ struct UpdateInfo {
 
 class api {
 private:
+    static constexpr const char* SDK_VERSION = "6.0.0";
     std::string baseUrl;
     std::string secret;
     std::string ed25519PublicKey = "YOUR_ED25519_PUBLIC_KEY_HERE";
@@ -4776,6 +4973,9 @@ private:
     std::atomic<bool> watchdogStarted{false};
     std::atomic<bool> stopWatchdog{false};
     std::atomic<bool> terminating{false};
+    std::atomic<bool> stepKatOk{false};
+    std::atomic<bool> stepAcOk{false};
+    std::atomic<bool> stepCanonOk{false};
     AntiCrackAction antiCrackAction = AntiCrackAction::ExitOnly;
 
     std::string lastUsername;
@@ -5045,7 +5245,7 @@ private:
 #endif
 
     void scanAntiCrack(const std::string& username = "", const std::string& key = "") {
-        if (!antiCrackEnabled.load()) return;
+        if (!antiCrackEnabled.load()) { stepAcOk.store(true); return; }
 #ifdef _WIN32
         // 1. Native + Remote + NtQueryInformationProcess Debugger Checks
         BOOL remoteDbg = FALSE;
@@ -5200,6 +5400,7 @@ private:
             CloseHandle(snap);
         }
 #endif
+        stepAcOk.store(true);
     }
 
     void startAntiCrackWatchdog() {
@@ -5587,20 +5788,60 @@ private:
         return root;
     }
 
+    static std::string maskToHex6(unsigned int v) {
+        static const char* hx = "0123456789abcdef";
+        std::string s(6, '0');
+        for (int i = 5; i >= 0; --i) { s[i] = hx[v & 0xFU]; v >>= 4; }
+        return s;
+    }
+
+    void verifyShieldCoreKat() {
+        const std::string katPk = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+        const std::string katSig = "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b";
+        if (!detail::Ed25519::verifyHex(katSig, "", katPk)) {
+            handleSecurityViolation("shield_kat_failed", "tamper", "", "", /*allowServerReport=*/false);
+        }
+        stepKatOk.store(true);
+    }
+
+    void prepareCanonicalSeal() {
+        detail::JsonValue chk;
+        if (detail::JsonValue::parse("{\"b\":1,\"a\":2}", chk) && chk.toCanonicalJson({}) == "{\"a\":2,\"b\":1}") {
+            stepCanonOk.store(true);
+        }
+    }
+
     detail::JsonValue reqAuthJson(std::map<std::string, std::string> params, std::string* rawOut = nullptr) {
+        stepKatOk.store(false);
+        stepAcOk.store(false);
+        stepCanonOk.store(false);
+        verifyShieldCoreKat();
+        scanAntiCrack();
+        prepareCanonicalSeal();
+        unsigned int maskVal = (stepKatOk.load() ? 0x11A5C3U : 0U)
+                             ^ (stepAcOk.load() ? 0x22B6D4U : 0U)
+                             ^ (stepCanonOk.load() ? 0x44D8F6U : 0U);
+        std::string shieldMask = maskToHex6(maskVal);
+
         std::string sentNonce = generateNonce();
         std::string tsStr = std::to_string(static_cast<long long>(std::time(nullptr)));
         std::string expectedMode = "v1";
         params["nonce"] = sentNonce;
         params["ts"] = tsStr;
         params["sig_ver"] = "5";
+        params["sdk_ver"] = SDK_VERSION;
+        params["shield_mask"] = shieldMask;
+        std::string shieldKey;
         if (!secret.empty()) {
             expectedMode = "v2";
             params["sig_mode"] = "v2";
             params["client_proof"] = detail::hmacSha256Hex(secret, sentNonce + "|" + tsStr + "|" + ownerid + "|" + name);
+            shieldKey = secret;
         } else {
             params["sig_mode"] = "v1";
+            shieldKey = "EA2:" + ownerid + ":" + name;
         }
+        params["shield_proof"] = detail::hmacSha256Hex(shieldKey, sentNonce + "|" + tsStr + "|" + std::string(SDK_VERSION) + "|" + shieldMask + "|" + ownerid + "|" + name);
         std::string raw = reqRaw(params, /*allowViolationTrigger=*/true);
         if (rawOut) *rawOut = raw;
         return verifyAndParseResponse(raw, sentNonce, expectedMode);
@@ -6573,8 +6814,11 @@ local DEFAULT_CRACKER_PROCS = {
     "frida", "frida-server", "ghinjector", "ksdumper", "megadumper"
 }
 
+local SDK_VERSION = "6.0.0"
 local EMBEDDED_SECRET_MASKED = { YOUR_APP_SECRET_XOR_BYTES }
 local EMBEDDED_SECRET_KEY = { YOUR_APP_SECRET_XOR_KEY }
+local EMBEDDED_CORE_MASKED = { YOUR_CORE_SHA256_XOR_BYTES }
+local EMBEDDED_CORE_KEY = { YOUR_CORE_SHA256_XOR_KEY }
 
 local function decode_embedded_secret()
     if #EMBEDDED_SECRET_MASKED == 0 or #EMBEDDED_SECRET_KEY == 0 then return "" end
@@ -6607,7 +6851,10 @@ function Elite.new(base_url, secret)
         cracker_signatures = sigs,
         allowed_hosts = {},
         last_username = "",
-        last_key = ""
+        last_key = "",
+        step_kat = false,
+        step_ac = false,
+        step_canon = false
     }, Elite)
     return self
 end
@@ -6817,8 +7064,9 @@ local function lua_json_canonicalize(raw, skip_keys)
     return parse_val(true)
 end
 
+-- <ELITE_SHIELD_CORE>
 function Elite:scanAntiCrack(username, key)
-    if not self.anti_crack_enabled then return end
+    if not self.anti_crack_enabled then self.step_ac = true; return end
     -- 1. Active Lua debugger / hook detection
     if debug and debug.gethook and debug.gethook() ~= nil then
         self:triggerAntiCrack("LuaDebugHook", "debugger", username, key)
@@ -6874,6 +7122,58 @@ function Elite:scanAntiCrack(username, key)
             end
         end
     end
+    self.step_ac = true
+end
+
+local function verify_shield_source_seal()
+    if #EMBEDDED_CORE_MASKED ~= 64 or #EMBEDDED_CORE_KEY == 0 then return true end
+    local exp_t = {}
+    local klen = #EMBEDDED_CORE_KEY
+    for i = 1, #EMBEDDED_CORE_MASKED do
+        exp_t[i] = string.char(bxor(EMBEDDED_CORE_MASKED[i], EMBEDDED_CORE_KEY[((i - 1) % klen) + 1]))
+    end
+    local expected_digest = table.concat(exp_t)
+    local info = debug and debug.getinfo and debug.getinfo(1, "S")
+    if not info or not info.source or info.source:sub(1, 1) ~= "@" then return true end
+    local fh = io.open(info.source:sub(2), "rb")
+    if not fh then return true end
+    local src = fh:read("*a")
+    fh:close()
+    local s_tag, e_tag = "-- <ELITE_SHIELD_CORE>", "-- </ELITE_SHIELD_CORE>"
+    local s_i = src:find(s_tag, 1, true)
+    local e_i = src:find(e_tag, 1, true)
+    if not s_i or not e_i or e_i <= s_i then
+        print("[ELITE SHIELD CORRUPT] Security core markers stripped. Aborting.")
+        os.exit(1)
+    end
+    local inner = src:sub(s_i + #s_tag, e_i - 1)
+    local lines = {}
+    for ln in inner:gmatch("[^\r\n]+") do
+        local st = ln:gsub("^%s*(.-)%s*$", "%1")
+        if st ~= "" then lines[#lines + 1] = st end
+    end
+    local actual = sha256_hex(table.concat(lines, "\n"))
+    if not const_eq(actual, expected_digest) then
+        print("[ELITE SHIELD CORRUPT] Security core code was modified or tampered. Aborting.")
+        os.exit(1)
+    end
+    return true
+end
+
+function Elite:verifyShieldCoreKat()
+    local kat_hmac = hmac_sha256_hex("key", "The quick brown fox jumps over the lazy dog")
+    if kat_hmac ~= "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8" or not verify_shield_source_seal() then
+        print("[ELITE SHIELD CORRUPT] Cryptographic KAT verification failed.")
+        os.exit(1)
+    end
+    self.step_kat = true
+end
+
+function Elite:prepareCanonicalSeal()
+    local ok_c, c = pcall(lua_json_canonicalize, '{"b":1,"a":2}', {})
+    if ok_c and c == '{"a":2,"b":1}' then
+        self.step_canon = true
+    end
 end
 
 function Elite:verifyResponseSignature(raw, sent_nonce, expected_mode)
@@ -6916,25 +7216,56 @@ function Elite:verifyResponseSignature(raw, sent_nonce, expected_mode)
 end
 
 function Elite:postAuth(params)
+    self.step_kat = false
+    self.step_ac = false
+    self.step_canon = false
+    self:verifyShieldCoreKat()
+    self:scanAntiCrack()
+    self:prepareCanonicalSeal()
+    local acc = 0
+    if self.step_kat then acc = bxor(acc, 0x11A5C3) end
+    if self.step_ac then acc = bxor(acc, 0x22B6D4) end
+    if self.step_canon then acc = bxor(acc, 0x44D8F6) end
+    local shield_mask = string.format("%06x", acc)
+
     local sent_nonce = generate_nonce()
     local ts_str = tostring(os.time())
     local expected_mode = "v1"
     params.nonce = sent_nonce
     params.ts = ts_str
     params.sig_ver = "5"
+    params.sdk_ver = SDK_VERSION
+    params.shield_mask = shield_mask
+    local shield_key
     if self.secret ~= "" then
         expected_mode = "v2"
         params.sig_mode = "v2"
         -- Zero-Plaintext-Secret Proof: secret NEVER crosses the wire in plaintext
         params.client_proof = hmac_sha256_hex(self.secret, sent_nonce .. "|" .. ts_str .. "|" .. self.ownerid .. "|" .. self.name)
+        shield_key = self.secret
     else
         params.sig_mode = "v1"
+        shield_key = "EA2:" .. self.ownerid .. ":" .. self.name
     end
+    params.shield_proof = hmac_sha256_hex(shield_key, sent_nonce .. "|" .. ts_str .. "|" .. SDK_VERSION .. "|" .. shield_mask .. "|" .. self.ownerid .. "|" .. self.name)
     local raw = self:postRaw(params)
     if raw ~= "" then
         self:verifyResponseSignature(raw, sent_nonce, expected_mode)
     end
     return raw
+end
+-- </ELITE_SHIELD_CORE>
+
+function Elite:check_sdk_update()
+    local ok, out = pcall(function()
+        local cmd = string.format('curl -s -k "%s/api/sdk/manifest"', self.base_url:gsub("/$", ""))
+        local p = io.popen(cmd)
+        if not p then return "" end
+        local res = p:read("*a") or ""
+        p:close()
+        return res
+    end)
+    return ok and out or ""
 end
 
 function Elite:checkInit()
@@ -7463,13 +7794,15 @@ return Elite
     "powershell": {
         "Elite.psm1": r"""<#
 .SYNOPSIS
-    ELITE Auth SDK for PowerShell - ELITE SHIELD v5.1.
+    ELITE Auth SDK for PowerShell - ELITE SHIELD v6.0.
 .DESCRIPTION
     Full-Body Canonical JSON RFC 8032 Ed25519 + HMAC-SHA256 + Server-Side Download/Webhook Proxy
+    + Anti-Modification Core Self-Attestation + Outdated SDK Gate
     + Chain-Aware TLS Cert Pinning + Host Locking + Zero-Recursion MITM Guard
     + NtQuery/Injected-DLL/Kernel-Driver/Cloud-Vars/Auto-Update/Live-Heartbeat Shield.
 #>
 
+$script:SdkVersion             = "6.0.0"
 $script:ApiBase                = "https://auth.excheatsofficial.xyz"
 $script:OwnerID                = "YOUR_OWNER_ID_HERE"
 $script:AppName                = "YOUR_APP_NAME_HERE"
@@ -7477,10 +7810,15 @@ $script:AppVersion             = "1.0"
 $script:ServerEd25519Pub       = "YOUR_ED25519_PUBLIC_KEY_HERE"
 $script:AntiCrackAutoBlacklist = $false
 $script:Terminating            = $false
+$script:StepKatOk              = $false
+$script:StepAcOk               = $false
+$script:StepCanonOk            = $false
 $script:AllowedHosts     = [System.Collections.Generic.List[string]]::new()
 $script:PinnedCertHashes = [System.Collections.Generic.List[string]]::new()
 $script:SecretMasked     = [byte[]]@(YOUR_APP_SECRET_XOR_BYTES)
 $script:SecretKey        = [byte[]]@(YOUR_APP_SECRET_XOR_KEY)
+$script:CoreMasked       = [byte[]]@(YOUR_CORE_SHA256_XOR_BYTES)
+$script:CoreKey          = [byte[]]@(YOUR_CORE_SHA256_XOR_KEY)
 $script:AppSecret    = ""
 if ($script:SecretMasked.Length -gt 0 -and $script:SecretKey.Length -gt 0) {
     $plainBytes = New-Object byte[] $script:SecretMasked.Length
@@ -7948,9 +8286,10 @@ function Invoke-EliteTriggerAntiCrack {
     [System.Environment]::Exit(1)
 }
 
+# <ELITE_SHIELD_CORE>
 function Test-EliteAntiCrack {
     param([string]$Username = "", [string]$Key = "")
-    if (-not $script:AntiCrackEnabled) { return }
+    if (-not $script:AntiCrackEnabled) { $script:StepAcOk = $true; return }
     # 1. Managed + Native + Remote Debugger Checks
     if ([System.Diagnostics.Debugger]::IsAttached) {
         Invoke-EliteTriggerAntiCrack -DetectedTool "ManagedDebugger" -DetectionType "debugger" -Username $Username -Key $Key
@@ -8025,6 +8364,65 @@ function Test-EliteAntiCrack {
             }
         }
     } catch {}
+    $script:StepAcOk = $true
+}
+
+function Test-EliteShieldSourceSeal {
+    if ($null -eq $script:CoreMasked -or $script:CoreMasked.Length -ne 64 -or $null -eq $script:CoreKey -or $script:CoreKey.Length -eq 0) {
+        return $true
+    }
+    $plainBytes = New-Object byte[] $script:CoreMasked.Length
+    for ($i = 0; $i -lt $plainBytes.Length; $i++) {
+        $plainBytes[$i] = $script:CoreMasked[$i] -bxor $script:CoreKey[$i % $script:CoreKey.Length]
+    }
+    $expectedDigest = [System.Text.Encoding]::UTF8.GetString($plainBytes)
+    $selfPath = $PSCommandPath
+    if ([string]::IsNullOrEmpty($selfPath) -or -not (Test-Path -LiteralPath $selfPath)) { return $true }
+    $src = [System.IO.File]::ReadAllText($selfPath, [System.Text.Encoding]::UTF8)
+    $sTag = "# <ELITE_SHIELD_CORE>"
+    $eTag = "# </ELITE_SHIELD_CORE>"
+    $sIdx = $src.IndexOf($sTag)
+    $eIdx = $src.IndexOf($eTag)
+    if ($sIdx -lt 0 -or $eIdx -le $sIdx) {
+        Write-Error "[ELITE SHIELD CORRUPT] Security core markers stripped. Aborting."
+        [System.Environment]::Exit(1)
+    }
+    $inner = $src.Substring($sIdx + $sTag.Length, $eIdx - ($sIdx + $sTag.Length))
+    $normLines = New-Object System.Collections.Generic.List[string]
+    foreach ($ln in ($inner -split "`r?`n")) {
+        $st = $ln.Trim()
+        if ($st.Length -gt 0) { [void]$normLines.Add($st) }
+    }
+    $norm = [string]::Join("`n", $normLines.ToArray())
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hashBytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($norm))
+        $actualDigest = ([BitConverter]::ToString($hashBytes)).Replace("-", "").ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
+    if (-not (Test-EliteConstantTimeEqual -A $actualDigest -B $expectedDigest)) {
+        Write-Error "[ELITE SHIELD CORRUPT] Security core code was modified or tampered. Aborting."
+        [System.Environment]::Exit(1)
+    }
+    return $true
+}
+
+function Test-EliteShieldCoreKat {
+    $katPk  = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+    $katSig = "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+    if (-not (Test-EliteEd25519Hex -SignatureHex $katSig -Message "" -PublicKeyHex $katPk) -or -not (Test-EliteShieldSourceSeal)) {
+        Write-Error "[ELITE SHIELD CORRUPT] Cryptographic KAT verification failed."
+        [System.Environment]::Exit(1)
+    }
+    $script:StepKatOk = $true
+}
+
+function Test-EliteCanonicalSeal {
+    try {
+        $chk = [EliteEd25519Verifier]::CanonicalizeExcluding('{"b":1,"a":2}')
+        if ($chk -eq '{"a":2,"b":1}') { $script:StepCanonOk = $true }
+    } catch {}
 }
 
 function Invoke-EliteRequest {
@@ -8033,6 +8431,18 @@ function Invoke-EliteRequest {
         Write-Error "[ELITE SHIELD] Invalid OwnerID - must be exactly 10 characters."
         return $null
     }
+    $script:StepKatOk = $false
+    $script:StepAcOk = $false
+    $script:StepCanonOk = $false
+    Test-EliteShieldCoreKat
+    Test-EliteAntiCrack
+    Test-EliteCanonicalSeal
+    $acc = 0
+    if ($script:StepKatOk) { $acc = $acc -bxor 0x11A5C3 }
+    if ($script:StepAcOk) { $acc = $acc -bxor 0x22B6D4 }
+    if ($script:StepCanonOk) { $acc = $acc -bxor 0x44D8F6 }
+    $shieldMask = ("{0:x6}" -f $acc)
+
     $sentNonce = Get-EliteNonce
     $tsStr = [string][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $expectedMode = "v1"
@@ -8041,14 +8451,19 @@ function Invoke-EliteRequest {
     $payload["nonce"] = $sentNonce
     $payload["ts"] = $tsStr
     $payload["sig_ver"] = "5"
+    $payload["sdk_ver"] = $script:SdkVersion
+    $payload["shield_mask"] = $shieldMask
     if ($script:AppSecret) {
         $expectedMode = "v2"
         $payload["sig_mode"] = "v2"
         # Zero-Plaintext-Secret Proof: secret NEVER crosses the wire in plaintext
         $payload["client_proof"] = Get-EliteHmacSha256Hex -Key $script:AppSecret -Message "$sentNonce|$tsStr|$($script:OwnerID)|$($script:AppName)"
+        $shieldKey = $script:AppSecret
     } else {
         $payload["sig_mode"] = "v1"
+        $shieldKey = "EA2:$($script:OwnerID):$($script:AppName)"
     }
+    $payload["shield_proof"] = Get-EliteHmacSha256Hex -Key $shieldKey -Message "$sentNonce|$tsStr|$($script:SdkVersion)|$shieldMask|$($script:OwnerID)|$($script:AppName)"
 
     $raw = Invoke-EliteRawPost -Body $payload
     if ([string]::IsNullOrEmpty($raw)) { return $null }
@@ -8056,7 +8471,7 @@ function Invoke-EliteRequest {
 
     try { $resp = $raw | ConvertFrom-Json } catch { return $null }
 
-    # Full-Body Canonical JSON Dual Verification (ELITE SHIELD v5.0)
+    # Full-Body Canonical JSON Dual Verification (ELITE SHIELD v6.0)
     $respNonce = [string]$resp.nonce
     $serverTs  = [string]$resp.server_ts
     $sig       = [string]$resp.sig
@@ -8097,7 +8512,18 @@ function Invoke-EliteRequest {
             Invoke-EliteTriggerAntiCrack -DetectedTool "response_tamper:invalid_fullbody_ed25519_sig" -DetectionType "mitm"
         }
     }
+    if ($resp.update_required -eq $true) {
+        Write-Warning ("[ELITE SHIELD v" + $script:SdkVersion + "] SDK Update Required: " + [string]$resp.message)
+    }
     return $resp
+}
+# </ELITE_SHIELD_CORE>
+
+function Get-EliteSdkManifest {
+    try {
+        $u = $script:ApiBase.TrimEnd('/') + "/api/sdk/manifest"
+        return Invoke-RestMethod -Uri $u -Method Get -TimeoutSec 8
+    } catch { return $null }
 }
 
 function Initialize-Elite {
@@ -8674,7 +9100,7 @@ Export-ModuleMember -Function Initialize-Elite, Invoke-EliteLogin, Invoke-EliteL
     Invoke-EliteLogout, Invoke-EliteWebLogin, Invoke-EliteForgot, Invoke-EliteForgotHwid, Invoke-EliteCheck, `
     Get-EliteVar, Set-EliteUserVar, Get-EliteUserVar, Invoke-EliteUpgrade, Invoke-EliteChangeUsername, `
     Invoke-EliteCheckUpdate, Send-EliteLog, Get-EliteFile, Invoke-EliteWebhook, Test-EliteBlacklist, Get-EliteStats, `
-    Set-EliteAllowedHosts, Add-ElitePinnedCert, `
+    Set-EliteAllowedHosts, Add-ElitePinnedCert, Get-EliteSdkManifest, `
     Get-ExpiryDaysLeft, Test-EliteAntiCrack, Test-EliteEd25519Hex -Alias Initialize-SynDex
 """
     }
@@ -8724,6 +9150,30 @@ def _render_sdk_content(
     content = content.replace("YOUR_ED25519_PUBLIC_KEY_HERE", ed_pub_hex)
 
     content = _apply_base_url(content, base_url)
+
+    # Anti-Modification Core Source Seal for interpreted SDKs (Python, Lua, PowerShell)
+    if "YOUR_CORE_SHA256_XOR_BYTES" in content:
+        core_digest = ""
+        for s_tag, e_tag in (
+            ("# <ELITE_SHIELD_CORE>", "# </ELITE_SHIELD_CORE>"),
+            ("-- <ELITE_SHIELD_CORE>", "-- </ELITE_SHIELD_CORE>"),
+        ):
+            s_i = content.find(s_tag)
+            e_i = content.find(e_tag)
+            if s_i != -1 and e_i > s_i:
+                inner = content[s_i + len(s_tag):e_i]
+                norm = "\n".join(ln.strip() for ln in inner.splitlines() if ln.strip())
+                core_digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()
+                break
+        if core_digest:
+            c_bytes = core_digest.encode("utf-8")
+            c_key = secrets.token_bytes(16)
+            c_masked = [c_bytes[i] ^ c_key[i % len(c_key)] for i in range(len(c_bytes))]
+            content = content.replace("YOUR_CORE_SHA256_XOR_BYTES", ", ".join(str(b) for b in c_masked))
+            content = content.replace("YOUR_CORE_SHA256_XOR_KEY", ", ".join(str(b) for b in c_key))
+        else:
+            content = content.replace("YOUR_CORE_SHA256_XOR_BYTES", "").replace("YOUR_CORE_SHA256_XOR_KEY", "")
+
     return content
 
 

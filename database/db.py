@@ -451,7 +451,34 @@ def gen_api_key() -> str:
 
 # â”€â”€ Settings â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+_SETTINGS_CACHE: dict[str, str] = {}
+_SETTINGS_CACHE_TS: float = 0.0
+
+
+def invalidate_settings_cache() -> None:
+    global _SETTINGS_CACHE_TS
+    _SETTINGS_CACHE.clear()
+    _SETTINGS_CACHE_TS = 0.0
+
+
+def _ensure_settings_cache() -> None:
+    global _SETTINGS_CACHE, _SETTINGS_CACHE_TS
+    now = time.monotonic()
+    if (now - _SETTINGS_CACHE_TS) < 4.0 and _SETTINGS_CACHE:
+        return
+    with get_conn() as conn:
+        rows = conn.execute("SELECT key, value FROM settings").fetchall()
+        _SETTINGS_CACHE = {str(r["key"]): str(r["value"]) for r in rows}
+    _SETTINGS_CACHE_TS = now
+
+
 def get_setting(key: str, default: str = "") -> str:
+    try:
+        _ensure_settings_cache()
+        if key in _SETTINGS_CACHE:
+            return _SETTINGS_CACHE[key]
+    except Exception:
+        pass
     with get_conn() as conn:
         row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
         return default if not row else str(row["value"])
@@ -463,6 +490,29 @@ def set_setting(key: str, value: str) -> None:
             "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             (key, value),
         )
+    _SETTINGS_CACHE[key] = str(value)
+    notify_db_write()
+
+
+def get_owner_control_state() -> dict:
+    """Return global Owner-only maintenance, SDK policy, and crack notice settings (cached 4s)."""
+    _ensure_settings_cache()
+    mode = (_SETTINGS_CACHE.get("maintenance_mode") or "off").strip().lower()
+    if mode not in ("off", "website_only", "full_shutdown"):
+        mode = "off"
+    return {
+        "maintenance_mode": mode,
+        "maintenance_reason": _SETTINGS_CACHE.get("maintenance_reason") or "Scheduled platform security & SDK upgrade in progress.",
+        "maintenance_eta": _SETTINGS_CACHE.get("maintenance_eta") or "",
+        "min_sdk_version": (_SETTINGS_CACHE.get("min_sdk_version") or "6.0.0").strip(),
+        "latest_sdk_version": (_SETTINGS_CACHE.get("latest_sdk_version") or "6.0.0").strip(),
+        "sdk_update_notice": _SETTINGS_CACHE.get("sdk_update_notice") or "Your application is running an outdated ELITE AUTH SDK. Please download the latest v6.0.0 SDK from Dashboard -> SDKs & Loaders or GitHub and rebuild.",
+        "sdk_strict_integrity": (_SETTINGS_CACHE.get("sdk_strict_integrity") or "1").strip() == "1",
+        "sdk_github_url": (_SETTINGS_CACHE.get("sdk_github_url") or "https://github.com/fixasabyasachi-alt/auth/tree/main/ELITE-SDKs").strip(),
+        "global_crack_alert_title": _SETTINGS_CACHE.get("global_crack_alert_title") or "ELITE SHIELD INTRUSION DETECTED",
+        "global_crack_client_notice": _SETTINGS_CACHE.get("global_crack_client_notice") or "SECURITY VIOLATION on {app}: Unauthorized cracking/debugging/tampering ({tool} · {type}) detected! HWID & key permanently locked.",
+        "global_crack_webhook_url": _SETTINGS_CACHE.get("global_crack_webhook_url") or "",
+    }
 
 
 # â”€â”€ Platform Users CRUD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

@@ -9,6 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'"/>
 <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/></noscript>
 <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}?v=7.0"/>
+<script src="{{ url_for('static', filename='js/fast-nav.js') }}?v=1.0"></script>
 <script src="{{ url_for('static', filename='js/site-guard.js') }}?v=2.0" defer></script>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/auth-platform.css') }}?v=55.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/lighting.css') }}?v=1.0"/>
@@ -229,6 +230,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
         <span>Anti-Crack Shield</span>
       </div>
+      <div class="ap-nav-item" data-page="owner-controls" id="ap-nav-owner-controls" style="display:none" onclick="apNav('owner-controls',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        <span>Maintenance &amp; Notices</span>
+      </div>
       <div class="ap-nav-item" data-page="discord-bot" id="ap-nav-discord-bot" style="display:none" onclick="apNav('discord-bot',this)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6h-2a6 6 0 0 0-12 0H2a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2a6 6 0 0 0 12 0h2a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2z"/><circle cx="8" cy="12" r="1.5"/><circle cx="16" cy="12" r="1.5"/><line x1="8" y1="2" x2="8" y2="4"/><line x1="16" y1="2" x2="16" y2="4"/></svg>
         <span>Discord Bot</span>
@@ -377,6 +382,10 @@
       </button>
     </div>
     {% endif %}
+<div id="ap-maintenance-live-banner" style="display:none;background:linear-gradient(90deg,rgba(245,158,11,0.92),rgba(180,83,9,0.92));color:#111827;padding:10px 24px;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12.5px;font-weight:800;border-bottom:1px solid rgba(255,255,255,0.2);">
+      <span id="ap-maint-banner-text">⚠️ Maintenance Mode Active</span>
+      <button type="button" class="ap-btn ap-btn-sm" style="background:#111827;color:#fff;border:none;font-weight:700;" onclick="apNav('owner-controls', document.getElementById('ap-nav-owner-controls'))">Manage Maintenance →</button>
+    </div>
     <main class="ap-content" id="ap-content">
       <div class="ap-loading"><div class="ap-spinner"></div></div>
     </main>
@@ -390,8 +399,8 @@
 
 <div id="ap-toasts"></div>
 
-<script src="{{ url_for('static', filename='js/auth-platform.js') }}?v=69.0" defer></script>
-<script src="{{ url_for('static', filename='js/plans-tickets.js') }}?v=9.0" defer></script>
+<script src="{{ url_for('static', filename='js/auth-platform.js') }}?v=70.0" defer></script>
+<script src="{{ url_for('static', filename='js/plans-tickets.js') }}?v=10.0" defer></script>
 <script src="{{ url_for('static', filename='js/liquid-chrome-bg.js') }}?v=3.0" data-color="#b91c34" data-speed="0.14" data-amplitude="0.26" data-detail="2" data-thickness="1" defer></script>
 <script src="{{ url_for('static', filename='js/shiny-text.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/star-border.js') }}" defer></script>

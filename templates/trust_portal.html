@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ELITE AUTH — {{ 'Live Platform Status' if page_mode == 'status' else 'ELITE SHIELD v5.1 Security Architecture' }}</title>
+  <title>ELITE AUTH — {{ 'Live Platform Status' if page_mode == 'status' else 'ELITE SHIELD v6.0 Security Architecture' }}</title>
   <link rel="icon" type="image/png" href="/static/img/logo.png" />
+  <script src="/static/js/fast-nav.js?v=1.0" defer></script>
   <style>
     :root {
       --bg: #07070a;
@@ -137,8 +138,8 @@
     <div class="grid">
       <div class="card">
         <div class="label">Protection Standard</div>
-        <div class="val" style="color:#ef4444;">SHIELD v5.1</div>
-        <div class="sub">Full-Body Canonical JSON Ed25519</div>
+        <div class="val" style="color:#ef4444;">SHIELD v6.0</div>
+        <div class="sub">Ed25519 + Core Self-Attestation</div>
       </div>
       <div class="card">
         <div class="label">MongoDB Atlas HA</div>
@@ -148,7 +149,7 @@
       <div class="card">
         <div class="label">Hosted Applications</div>
         <div class="val" id="stat-apps">{{ mongo.stats.apps if mongo and mongo.stats else '—' }}</div>
-        <div class="sub">KeyAuth 1.3 &amp; ELITE v5.1 compatible</div>
+        <div class="sub">KeyAuth 1.3 &amp; ELITE v6.0 compatible</div>
       </div>
       <div class="card">
         <div class="label">Official SDK Coverage</div>
@@ -170,6 +171,8 @@
       <div class="endpoints">
         <a href="/api/public-key" target="_blank">GET /api/public-key</a>
         <a href="/api/security-spec" target="_blank">GET /api/security-spec</a>
+        <a href="/api/sdk/manifest" target="_blank">GET /api/sdk/manifest</a>
+        <a href="https://github.com/fixasabyasachi-alt/auth/tree/main/ELITE-SDKs" target="_blank" rel="noopener">GitHub Open-Source SDKs</a>
         <a href="/health" target="_blank">GET /health</a>
       </div>
     </section>

@@ -1,5 +1,6 @@
 /* React Bits <LightRays /> WebGL2 Component (Vanilla JS Port) */
 (function () {
+  if (window.__ELITE_LOW_BW) return;
   const PIXEL_BUDGET = 2.4e6;
   const MAX_PULSES = 4;
 

@@ -186,7 +186,7 @@ def handle_crack_detection(
         action_taken=action_str,
     )
 
-    # Fire live Discord Webhook + Telegram Bot Ban alert
+    # Fire live Discord Webhook + Telegram Bot Ban alert + Owner-Only Global Crack Alert
     try:
         webhook_service.dispatch(
             app_id,
@@ -200,6 +200,62 @@ def handle_crack_detection(
     except Exception:
         pass
 
+    owner_policy = {}
+    try:
+        owner_policy = db.get_owner_control_state()
+    except Exception:
+        owner_policy = {}
+
+    alert_title = (owner_policy.get("global_crack_alert_title") or "ELITE SHIELD INTRUSION DETECTED").strip()
+    notice_tpl = (owner_policy.get("global_crack_client_notice") or "").strip()
+    if notice_tpl:
+        try:
+            custom_notice = (
+                notice_tpl
+                .replace("{app}", str(app_name))
+                .replace("{tool}", str(tool))
+                .replace("{type}", str(dtype))
+                .replace("{user}", str(uname or "Guest"))
+                .replace("{key}", str(lkey or "N/A"))
+                .replace("{hwid}", str(hw or "N/A"))
+                .replace("{ip}", str(cip or "N/A"))
+            )
+        except Exception:
+            custom_notice = f"{alert_title}: {reason}"
+    else:
+        custom_notice = f"{alert_title}: Detected '{tool}' ({dtype}). HWID, IP, and License Key permanently blacklisted."
+
+    global_wh = (owner_policy.get("global_crack_webhook_url") or "").strip()
+    if global_wh:
+        try:
+            import requests as _req, threading as _th
+            from services import security as _sec
+            if _sec.is_safe_webhook_url(global_wh):
+                payload = {
+                    "username": "ELITE SHIELD Owner Monitor",
+                    "content": f"**{alert_title}** — `{app_name}` (`{tool}` / `{dtype}`)",
+                    "embeds": [{
+                        "title": alert_title,
+                        "description": custom_notice,
+                        "color": 15672124,
+                        "fields": [
+                            {"name": "Application", "value": str(app_name), "inline": True},
+                            {"name": "Detected Tool", "value": f"`{tool}` ({dtype})", "inline": True},
+                            {"name": "Action Taken", "value": str(action_str), "inline": True},
+                            {"name": "User / Key", "value": f"{uname or '—'} / `{lkey or '—'}`", "inline": False},
+                            {"name": "HWID / IP", "value": f"`{hw or '—'}` · `{cip or '—'}`", "inline": False},
+                        ],
+                    }],
+                }
+                def _send_owner_wh():
+                    try:
+                        _req.post(global_wh, json=payload, timeout=5)
+                    except Exception:
+                        pass
+                _th.Thread(target=_send_owner_wh, daemon=True).start()
+        except Exception:
+            pass
+
     try:
         from services import mongo_persistence
         mongo_persistence.trigger_sync_async()
@@ -210,5 +266,7 @@ def handle_crack_detection(
         "banned": cfg["auto_ban"],
         "action_taken": action_str,
         "reason": reason,
+        "alert_title": alert_title,
+        "custom_notice": custom_notice,
         "log": log_row,
     }

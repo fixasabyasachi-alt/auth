@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+  <title>ELITE AUTH — Maintenance Mode</title>
+  <link rel="icon" type="image/png" href="/static/img/favicon.png"/>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{
+      min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;
+      background:radial-gradient(circle at 20% 20%,rgba(239,35,60,.18),transparent 45%),
+                 radial-gradient(circle at 80% 80%,rgba(168,85,247,.12),transparent 45%),#06060a;
+      color:#f8fafc;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    }
+    .card{
+      width:100%;max-width:560px;background:rgba(15,15,22,.9);
+      border:1px solid rgba(239,35,60,.36);border-radius:20px;padding:34px 30px;
+      box-shadow:0 28px 90px rgba(0,0,0,.78),0 0 40px rgba(239,35,60,.12);
+    }
+    .badge{
+      display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;
+      font-size:11.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;
+      background:rgba(239,35,60,.15);color:#ff6b81;border:1px solid rgba(239,35,60,.4);
+      margin-bottom:16px;
+    }
+    .badge.warn{background:rgba(245,158,11,.14);color:#fbbf24;border-color:rgba(245,158,11,.4);}
+    .dot{width:8px;height:8px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor;}
+    h1{font-size:1.75rem;font-weight:800;letter-spacing:-.02em;margin-bottom:10px;}
+    .reason-box{
+      background:rgba(6,6,11,.85);border:1px solid rgba(255,255,255,.1);border-radius:14px;
+      padding:16px 18px;margin:16px 0;font-size:.94rem;color:#e2e8f0;line-height:1.6;
+    }
+    .reason-label{font-size:.7rem;text-transform:uppercase;letter-spacing:.09em;color:#94a3b8;font-weight:700;margin-bottom:6px;}
+    .status-row{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0 20px;}
+    .stat-pill{
+      font-size:.78rem;font-weight:700;padding:6px 12px;border-radius:10px;
+      background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09);color:#cbd5e1;
+    }
+    .stat-pill.ok{color:#4ade80;border-color:rgba(34,197,94,.35);background:rgba(34,197,94,.1);}
+    .stat-pill.paused{color:#f87171;border-color:rgba(239,68,68,.35);background:rgba(239,68,68,.1);}
+    .owner-toggle{
+      width:100%;padding:10px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.12);
+      background:rgba(255,255,255,.04);color:#94a3b8;font-size:.82rem;font-weight:600;
+      cursor:pointer;transition:.16s;
+    }
+    .owner-toggle:hover{color:#fff;border-color:rgba(239,35,60,.45);}
+    .owner-form{display:none;margin-top:16px;padding-top:16px;border-top:1px solid rgba(255,255,255,.08);}
+    .owner-form.open{display:block;}
+    .inp{
+      width:100%;padding:11px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.12);
+      background:#09090f;color:#fff;font-size:.9rem;margin-bottom:10px;outline:none;
+    }
+    .inp:focus{border-color:#ef233c;}
+    .btn{
+      width:100%;padding:11px 16px;border-radius:10px;border:none;
+      background:linear-gradient(135deg,#ef233c,#b91c34);color:#fff;font-weight:700;font-size:.9rem;
+      cursor:pointer;
+    }
+    .err{color:#fca5a5;font-size:.82rem;margin-bottom:10px;display:none;}
+    .eta{font-size:.8rem;color:#94a3b8;margin-top:8px;}
+  </style>
+</head>
+<body>
+  <div class="card">
+    {% if mode == 'full_shutdown' %}
+      <div class="badge"><span class="dot"></span>FULL SYSTEM MAINTENANCE</div>
+      <h1>Platform Temporarily Offline</h1>
+    {% else %}
+      <div class="badge warn"><span class="dot"></span>WEBSITE MAINTENANCE</div>
+      <h1>Dashboard &amp; Web Portal Updating</h1>
+    {% endif %}
+
+    <div class="reason-box">
+      <div class="reason-label">Maintenance Reason</div>
+      <div>{{ reason }}</div>
+      {% if eta %}<div class="eta">Estimated return: <strong>{{ eta }}</strong></div>{% endif %}
+    </div>
+
+    <div class="status-row">
+      <span class="stat-pill paused">Web Portal: Maintenance</span>
+      {% if mode == 'full_shutdown' %}
+        <span class="stat-pill paused">Client Auth &amp; Apps: Paused</span>
+      {% else %}
+        <span class="stat-pill ok">Client Auth &amp; Apps: Running Online</span>
+      {% endif %}
+    </div>
+
+    <button type="button" class="owner-toggle" onclick="document.getElementById('owner-box').classList.toggle('open')">
+      Owner Access Login (Main Owner Only)
+    </button>
+
+    <form id="owner-box" class="owner-form" onsubmit="return ownerSignIn(event)">
+      <div id="owner-err" class="err"></div>
+      <input id="ow-user" class="inp" type="text" placeholder="Owner Username" autocomplete="username" required/>
+      <input id="ow-pass" class="inp" type="password" placeholder="Owner Password" autocomplete="current-password" required/>
+      <button id="ow-btn" class="btn" type="submit">Unlock &amp; Enter Owner Panel</button>
+    </form>
+  </div>
+
+  <script>
+    async function ownerSignIn(ev) {
+      ev.preventDefault();
+      var err = document.getElementById('owner-err');
+      var btn = document.getElementById('ow-btn');
+      err.style.display = 'none';
+      btn.disabled = true;
+      btn.textContent = 'Verifying Owner...';
+      try {
+        var res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            username: document.getElementById('ow-user').value.trim(),
+            password: document.getElementById('ow-pass').value
+          })
+        });
+        var data = await res.json();
+        if (res.ok && data.success) {
+          window.location.replace('/dashboard');
+          return false;
+        }
+        err.textContent = data.message || 'Owner login denied during maintenance.';
+        err.style.display = 'block';
+      } catch (e) {
+        err.textContent = 'Connection error while verifying owner access.';
+        err.style.display = 'block';
+      }
+      btn.disabled = false;
+      btn.textContent = 'Unlock & Enter Owner Panel';
+      return false;
+    }
+  </script>
+</body>
+</html>

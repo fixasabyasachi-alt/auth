@@ -1,5 +1,6 @@
 /* React Bits <LiquidChrome /> WebGL2 Component (Vanilla JS Port — Full Interactive Red Chrome) */
 (function () {
+  if (window.__ELITE_LOW_BW) return;
   const PIXEL_BUDGET = 0.26e6;
   const SIM_CELL = 8;
   const SIM_STEP = 1 / 30;

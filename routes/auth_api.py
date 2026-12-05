@@ -264,6 +264,13 @@ def login_api():
         # Check if it's an application team member
         member = db.get_team_member_by_username(username)
         if member and check_password_hash(member["password_hash"], password):
+            owner_pol = db.get_owner_control_state()
+            if owner_pol.get("maintenance_mode") != "off":
+                return jsonify({
+                    "success": False,
+                    "maintenance": True,
+                    "message": f"Platform is currently under maintenance ({owner_pol.get('maintenance_reason')}). Only Main Owner login is allowed.",
+                }), 403
             assigned_ids = member.get("assigned_app_ids") or str(member.get("application_id") or "all")
             session.clear()
             session["user_id"] = member["owner_user_id"]
@@ -303,6 +310,14 @@ def login_api():
 
     if user.get("banned"):
         return jsonify({"success": False, "message": "Account suspended: " + str(user.get("banned"))}), 403
+
+    owner_pol = db.get_owner_control_state()
+    if owner_pol.get("maintenance_mode") != "off" and user.get("role") != "superadmin":
+        return jsonify({
+            "success": False,
+            "maintenance": True,
+            "message": f"Platform is currently under maintenance: {owner_pol.get('maintenance_reason')}. Only Main Owner access is permitted.",
+        }), 403
 
     # Set session (clear first to prevent session fixation)
     session.clear()
@@ -849,6 +864,10 @@ def oauth_complete_handoff():
     user = db.get_platform_user_by_id(uid)
     if not user or user.get("banned"):
         return redirect(url_for("pages.login_page") + "?error=" + quote_plus("Account not available."))
+
+    owner_pol = db.get_owner_control_state()
+    if owner_pol.get("maintenance_mode") != "off" and user.get("role") != "superadmin":
+        return redirect(url_for("pages.home_page"))
 
     session.clear()
     session["user_id"] = user["id"]

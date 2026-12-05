@@ -1894,4 +1894,265 @@
       apToast((res && res.message) || 'Could not create ticket', 'error');
     }
   };
+
+  window.apSyncMaintenanceBanner = async function () {
+    const banner = document.getElementById('ap-maintenance-live-banner');
+    if (!banner) return;
+    try {
+      const res = await apFetch('/maintenance-status');
+      if (!res || !res.success || !res.maintenance_mode || res.maintenance_mode === 'off') {
+        banner.style.display = 'none';
+        banner.innerHTML = '';
+        return;
+      }
+      const isFull = res.maintenance_mode === 'full_shutdown';
+      const label = isFull ? 'FULL PLATFORM SHUTDOWN (Website + All APIs Paused)' : 'WEBSITE MAINTENANCE (Backend SDK & APIs Running)';
+      const reason = apEsc(res.maintenance_reason || 'Scheduled maintenance.');
+      const eta = res.maintenance_eta ? ` · ETA: ${apEsc(res.maintenance_eta)}` : '';
+      banner.style.display = 'flex';
+      banner.style.alignItems = 'center';
+      banner.style.justifyContent = 'space-between';
+      banner.style.flexWrap = 'wrap';
+      banner.style.gap = '10px';
+      banner.style.background = isFull ? 'rgba(220,38,38,0.18)' : 'rgba(245,158,11,0.16)';
+      banner.style.border = `1px solid ${isFull ? 'rgba(248,113,113,0.45)' : 'rgba(251,191,36,0.45)'}`;
+      banner.style.color = isFull ? '#fecaca' : '#fde68a';
+      banner.style.borderRadius = '10px';
+      banner.style.padding = '10px 14px';
+      banner.style.marginBottom = '14px';
+      banner.innerHTML = `
+        <div style="font-size:12.5px; line-height:1.45;">
+          <strong style="letter-spacing:0.4px;">${label}</strong> — ${reason}${eta}
+          <span style="opacity:0.8; font-size:11.5px; display:block;">Owner Bypass Active: Only Main Owner can access the dashboard right now.</span>
+        </div>
+        <button type="button" class="ap-btn ap-btn-sm" style="background:rgba(255,255,255,0.12); color:#fff; border:1px solid rgba(255,255,255,0.22);" onclick="apNav('owner-controls', document.getElementById('ap-nav-owner-controls'))">Manage Maintenance</button>
+      `;
+    } catch (_) {}
+  };
+
+  window.apOwnerControlsPage = async function () {
+    const c = document.getElementById('ap-content');
+    if (!c) return;
+    if (!_isOwner()) {
+      apNav('applications', document.querySelector('.ap-nav-item[data-page="applications"]'));
+      return;
+    }
+    c.innerHTML = `<div class="ap-card" style="padding:22px; color:#94a3b8;">Loading Owner Controls...</div>`;
+    const res = await apFetch('/owner-controls');
+    if (!res || !res.success || !res.policy) {
+      c.innerHTML = `<div class="ap-card" style="padding:24px;color:#fca5a5;">${apEsc((res && res.message) || 'Forbidden: Owner only.')}</div>`;
+      return;
+    }
+    const p = res.policy;
+    const mMode = p.maintenance_mode || 'off';
+    const noticeTemplates = [
+      {
+        name: 'Sharp Security Warning',
+        title: 'ELITE SHIELD V6.0 // TAMPER DETECTED',
+        body: 'Nice try patching {app}. Debugger / hook ({tool}) triggered ELITE SHIELD v6.0. Session locked — HWID {hwid} and IP {ip} permanently blacklisted.'
+      },
+      {
+        name: 'Strict Enterprise Lock',
+        title: 'INTEGRITY VIOLATION // ACCESS TERMINATED',
+        body: 'ELITE AUTH detected unauthorized tampering ({type}: {tool}) on {app}. Account {user} / License {key} has been permanently revoked and flagged.'
+      },
+      {
+        name: 'Hacker Mock Notice',
+        title: 'CAUGHT IN 4K // ELITE SHIELD',
+        body: 'Thought {tool} would bypass {app}? ELITE SHIELD v6.0 already logged HWID {hwid}, IP {ip}, and burned key {key}. Better luck next time.'
+      }
+    ];
+
+    c.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:14px; margin-bottom:20px;">
+        <div>
+          <h2 style="margin:0; font-size:21px; font-weight:800; color:#fff;">Main Owner Control Center</h2>
+          <p style="margin:5px 0 0; font-size:13px; color:#94a3b8;">Strictly restricted to Main Owner (<code>superadmin</code>). Control global maintenance, outdated SDK enforcement, and crack alerts.</p>
+        </div>
+        <span class="ap-badge ${mMode === 'off' ? 'ap-badge-green' : 'ap-badge-red'}" style="padding:6px 12px; font-size:11.5px;">
+          ${mMode === 'off' ? 'PLATFORM ONLINE' : (mMode === 'website_only' ? 'WEBSITE MAINTENANCE ON' : 'FULL SHUTDOWN ON')}
+        </span>
+      </div>
+
+      <div style="display:grid; gap:18px;">
+        <!-- 1. Dual Maintenance System -->
+        <div class="ap-card" style="padding:20px; border:1px solid rgba(245,158,11,0.28);">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+            <div>
+              <h3 style="margin:0; font-size:16px; color:#fff; font-weight:800;">1. Dual-Mode Maintenance &amp; Owner Bypass</h3>
+              <p style="margin:4px 0 0; font-size:12.5px; color:#94a3b8;">Only Main Owner can log in during maintenance and turn it off. Non-owner accounts &amp; signups are blocked automatically.</p>
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px; margin-bottom:14px;">
+            <label style="display:flex; gap:10px; align-items:flex-start; padding:12px; border-radius:10px; border:1px solid rgba(255,255,255,0.1); background:rgba(15,23,42,0.55); cursor:pointer;">
+              <input type="radio" name="ap-oc-maint-mode" value="off" ${mMode === 'off' ? 'checked' : ''} style="margin-top:3px; accent-color:#22c55e;"/>
+              <div>
+                <div style="font-weight:700; color:#4ade80; font-size:13px;">Live / Normal (OFF)</div>
+                <div style="font-size:11.5px; color:#94a3b8; margin-top:2px;">Website, Dashboard, and all KeyAuth / SDK APIs work normally.</div>
+              </div>
+            </label>
+            <label style="display:flex; gap:10px; align-items:flex-start; padding:12px; border-radius:10px; border:1px solid rgba(251,191,36,0.3); background:rgba(245,158,11,0.08); cursor:pointer;">
+              <input type="radio" name="ap-oc-maint-mode" value="website_only" ${mMode === 'website_only' ? 'checked' : ''} style="margin-top:3px; accent-color:#f59e0b;"/>
+              <div>
+                <div style="font-weight:700; color:#fbbf24; font-size:13px;">Website Only Maintenance</div>
+                <div style="font-size:11.5px; color:#cbd5e1; margin-top:2px;">Website pauses with Reason &amp; Owner Login. <strong>Customer apps &amp; backend APIs stay LIVE!</strong></div>
+              </div>
+            </label>
+            <label style="display:flex; gap:10px; align-items:flex-start; padding:12px; border-radius:10px; border:1px solid rgba(239,68,68,0.35); background:rgba(220,38,38,0.09); cursor:pointer;">
+              <input type="radio" name="ap-oc-maint-mode" value="full_shutdown" ${mMode === 'full_shutdown' ? 'checked' : ''} style="margin-top:3px; accent-color:#ef4444;"/>
+              <div>
+                <div style="font-weight:700; color:#fca5a5; font-size:13px;">Full Platform Shutdown</div>
+                <div style="font-size:11.5px; color:#cbd5e1; margin-top:2px;"><strong>BOTH Website &amp; ALL SDK/KeyAuth APIs paused.</strong> Only Main Owner can enter.</div>
+              </div>
+            </label>
+          </div>
+
+          <div style="display:grid; grid-template-columns:2fr 1fr; gap:12px; margin-bottom:14px;">
+            <div>
+              <label style="display:block; font-size:11.5px; font-weight:700; color:#cbd5e1; margin-bottom:5px;">Public Maintenance Reason (Shown on Maintenance Screen &amp; API 503)</label>
+              <input id="ap-oc-maint-reason" class="ap-input" value="${apAttr(p.maintenance_reason || '')}" placeholder="e.g. Upgrading ELITE SHIELD v6.0 edge nodes."/>
+            </div>
+            <div>
+              <label style="display:block; font-size:11.5px; font-weight:700; color:#cbd5e1; margin-bottom:5px;">Estimated Return / ETA (Optional)</label>
+              <input id="ap-oc-maint-eta" class="ap-input" value="${apAttr(p.maintenance_eta || '')}" placeholder="e.g. 15 mins / Soon"/>
+            </div>
+          </div>
+          <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apSaveOwnerMaintenance()">Save Maintenance Mode</button>
+        </div>
+
+        <!-- 2. SDK Version Gate & Integrity Seal -->
+        <div class="ap-card" style="padding:20px; border:1px solid rgba(56,189,248,0.28);">
+          <h3 style="margin:0; font-size:16px; color:#fff; font-weight:800;">2. SDK Version Enforcement &amp; Anti-Modification Seal</h3>
+          <p style="margin:4px 0 14px; font-size:12.5px; color:#94a3b8;">Block old SDK builds automatically and enforce ELITE SHIELD v6.0 integrity proofs so stripped or AI-modified SDKs fail server validation.</p>
+
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px; margin-bottom:12px;">
+            <div>
+              <label style="display:block; font-size:11.5px; font-weight:700; color:#cbd5e1; margin-bottom:5px;">Minimum Allowed SDK Version</label>
+              <input id="ap-oc-min-sdk" class="ap-input" value="${apAttr(p.min_sdk_version || '6.0.0')}" placeholder="6.0.0"/>
+            </div>
+            <div>
+              <label style="display:block; font-size:11.5px; font-weight:700; color:#cbd5e1; margin-bottom:5px;">Latest SDK Release Version</label>
+              <input id="ap-oc-latest-sdk" class="ap-input" value="${apAttr(p.latest_sdk_version || '6.0.0')}" placeholder="6.0.0"/>
+            </div>
+            <div>
+              <label style="display:block; font-size:11.5px; font-weight:700; color:#cbd5e1; margin-bottom:5px;">Public GitHub / SDK Download URL</label>
+              <input id="ap-oc-sdk-url" class="ap-input" value="${apAttr(p.sdk_github_url || '')}" placeholder="https://github.com/.../ELITE-SDKs"/>
+            </div>
+          </div>
+
+          <div style="margin-bottom:12px;">
+            <label style="display:block; font-size:11.5px; font-weight:700; color:#cbd5e1; margin-bottom:5px;">Outdated SDK Error Message (Returned to old clients)</label>
+            <input id="ap-oc-sdk-notice" class="ap-input" value="${apAttr(p.sdk_update_notice || '')}"/>
+          </div>
+
+          <label style="display:flex; align-items:center; gap:9px; font-size:12.5px; color:#e2e8f0; cursor:pointer; margin-bottom:14px;">
+            <input type="checkbox" id="ap-oc-strict-integrity" ${p.sdk_strict_integrity !== false ? 'checked' : ''} style="accent-color:#38bdf8; width:15px; height:15px;"/>
+            <span><strong>Strict SDK Core Self-Attestation</strong> — Reject requests if security functions (Ed25519 KAT, Anti-Crack Scan, Canonical Signing) were removed or tampered</span>
+          </label>
+
+          <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apSaveOwnerSdkPolicy()">Save SDK Policy</button>
+        </div>
+
+        <!-- 3. Owner-Only Global Crack Alert & Notice -->
+        <div class="ap-card" style="padding:20px; border:1px solid rgba(239,35,60,0.3);">
+          <h3 style="margin:0; font-size:16px; color:#fff; font-weight:800;">3. Global Crack-Attempt Client Notice &amp; Owner Alert Webhook</h3>
+          <p style="margin:4px 0 12px; font-size:12.5px; color:#94a3b8;">Only you (Main Owner) see and configure this. When ANY app catches a cracker, your custom notice is shown to the attacker and your private Owner webhook fires alongside the app's webhook.</p>
+
+          <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+            ${noticeTemplates.map((t, idx) => `<button type="button" class="ap-btn ap-btn-sm" style="background:rgba(239,35,60,0.14); border:1px solid rgba(239,35,60,0.3); color:#fda4af;" onclick="apApplyCrackNoticePreset(${idx})">Preset: ${apEsc(t.name)}</button>`).join('')}
+          </div>
+
+          <div style="margin-bottom:12px;">
+            <label style="display:block; font-size:11.5px; font-weight:700; color:#cbd5e1; margin-bottom:5px;">Alert Banner / Webhook Title</label>
+            <input id="ap-oc-crack-title" class="ap-input" value="${apAttr(p.global_crack_alert_title || '')}"/>
+          </div>
+
+          <div style="margin-bottom:12px;">
+            <label style="display:block; font-size:11.5px; font-weight:700; color:#cbd5e1; margin-bottom:5px;">
+              Client Notice Template <span style="font-weight:400; color:#94a3b8;">(Variables: <code>{app}</code>, <code>{tool}</code>, <code>{type}</code>, <code>{user}</code>, <code>{key}</code>, <code>{hwid}</code>, <code>{ip}</code>)</span>
+            </label>
+            <textarea id="ap-oc-crack-notice" class="ap-input" rows="3" style="resize:vertical;">${apEsc(p.global_crack_client_notice || '')}</textarea>
+          </div>
+
+          <div style="margin-bottom:12px;">
+            <label style="display:block; font-size:11.5px; font-weight:700; color:#cbd5e1; margin-bottom:5px;">
+              Owner Private Discord / Alert Webhook URL ${p.has_global_webhook ? `<span style="color:#4ade80; font-weight:600;">(Configured: ${apEsc(p.global_crack_webhook_masked || '')})</span>` : '<span style="color:#94a3b8;">(Not set)</span>'}
+            </label>
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <input id="ap-oc-crack-webhook" class="ap-input" style="flex:1; min-width:240px;" placeholder="${p.has_global_webhook ? 'Leave blank to keep existing webhook, or paste new URL...' : 'https://discord.com/api/webhooks/...'}"/>
+              ${p.has_global_webhook ? `<label style="display:flex; align-items:center; gap:6px; font-size:12px; color:#fca5a5; cursor:pointer;"><input type="checkbox" id="ap-oc-clear-wh" style="accent-color:#ef4444;"/> Clear Webhook</label>` : ''}
+            </div>
+          </div>
+
+          <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apSaveOwnerCrackNotice()">Save Global Crack Notice</button>
+        </div>
+      </div>
+    `;
+
+    window.__apCrackPresets = noticeTemplates;
+  };
+
+  window.apApplyCrackNoticePreset = function (idx) {
+    const list = window.__apCrackPresets || [];
+    const item = list[idx];
+    if (!item) return;
+    const tEl = document.getElementById('ap-oc-crack-title');
+    const bEl = document.getElementById('ap-oc-crack-notice');
+    if (tEl) tEl.value = item.title;
+    if (bEl) bEl.value = item.body;
+    apToast(`Loaded preset: ${item.name}`, 'info');
+  };
+
+  window.apSaveOwnerMaintenance = async function () {
+    const modeEl = document.querySelector('input[name="ap-oc-maint-mode"]:checked');
+    const maintenance_mode = modeEl ? modeEl.value : 'off';
+    const maintenance_reason = (document.getElementById('ap-oc-maint-reason')?.value || '').trim();
+    const maintenance_eta = (document.getElementById('ap-oc-maint-eta')?.value || '').trim();
+    const res = await apFetch('/owner-controls/maintenance', {
+      method: 'POST',
+      body: JSON.stringify({ maintenance_mode, maintenance_reason, maintenance_eta })
+    });
+    if (res && res.success) {
+      apToast(res.message || 'Maintenance mode updated', 'success');
+      await window.apSyncMaintenanceBanner();
+      await window.apOwnerControlsPage();
+    } else {
+      apToast((res && res.message) || 'Failed to update maintenance mode', 'error');
+    }
+  };
+
+  window.apSaveOwnerSdkPolicy = async function () {
+    const min_sdk_version = (document.getElementById('ap-oc-min-sdk')?.value || '6.0.0').trim();
+    const latest_sdk_version = (document.getElementById('ap-oc-latest-sdk')?.value || '6.0.0').trim();
+    const sdk_github_url = (document.getElementById('ap-oc-sdk-url')?.value || '').trim();
+    const sdk_update_notice = (document.getElementById('ap-oc-sdk-notice')?.value || '').trim();
+    const sdk_strict_integrity = !!document.getElementById('ap-oc-strict-integrity')?.checked;
+    const res = await apFetch('/owner-controls/sdk-policy', {
+      method: 'POST',
+      body: JSON.stringify({ min_sdk_version, latest_sdk_version, sdk_github_url, sdk_update_notice, sdk_strict_integrity })
+    });
+    if (res && res.success) {
+      apToast(res.message || 'SDK policy saved', 'success');
+    } else {
+      apToast((res && res.message) || 'Failed to save SDK policy', 'error');
+    }
+  };
+
+  window.apSaveOwnerCrackNotice = async function () {
+    const global_crack_alert_title = (document.getElementById('ap-oc-crack-title')?.value || '').trim();
+    const global_crack_client_notice = (document.getElementById('ap-oc-crack-notice')?.value || '').trim();
+    const global_crack_webhook_url = (document.getElementById('ap-oc-crack-webhook')?.value || '').trim();
+    const clear_global_webhook = !!document.getElementById('ap-oc-clear-wh')?.checked;
+    const res = await apFetch('/owner-controls/crack-notice', {
+      method: 'POST',
+      body: JSON.stringify({ global_crack_alert_title, global_crack_client_notice, global_crack_webhook_url, clear_global_webhook })
+    });
+    if (res && res.success) {
+      apToast(res.message || 'Global crack notice saved', 'success');
+      await window.apOwnerControlsPage();
+    } else {
+      apToast((res && res.message) || 'Failed to save crack notice', 'error');
+    }
+  };
 })();

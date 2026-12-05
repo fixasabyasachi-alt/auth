@@ -1992,3 +1992,122 @@ def clear_anti_crack_logs_api():
     except Exception:
         pass
     return jsonify({"success": True, "removed": removed, "message": f"Cleared {removed} anti-crack log(s)."})
+
+
+# ── Owner-Only Platform Controls: Dual Maintenance, SDK Version Policy, & Global Crack Notice ──
+
+@platform_bp.route("/maintenance-status", methods=["GET"])
+@api_login_required
+def get_maintenance_status_api():
+    pol = db.get_owner_control_state()
+    return jsonify({
+        "success": True,
+        "maintenance_mode": pol["maintenance_mode"],
+        "maintenance_reason": pol["maintenance_reason"],
+        "maintenance_eta": pol["maintenance_eta"],
+        "min_sdk_version": pol["min_sdk_version"],
+        "latest_sdk_version": pol["latest_sdk_version"],
+    })
+
+
+@platform_bp.route("/owner-controls", methods=["GET"])
+@api_login_required
+def get_owner_controls_api():
+    if _platform_role() != "superadmin":
+        return jsonify({"success": False, "message": "Access denied: Owner privileges required."}), 403
+    pol = db.get_owner_control_state()
+    raw_wh = pol.get("global_crack_webhook_url") or ""
+    masked_wh = (raw_wh[:34] + "••••••") if len(raw_wh) > 36 else ("••••••" if raw_wh else "")
+    return jsonify({
+        "success": True,
+        "policy": {
+            "maintenance_mode": pol["maintenance_mode"],
+            "maintenance_reason": pol["maintenance_reason"],
+            "maintenance_eta": pol["maintenance_eta"],
+            "min_sdk_version": pol["min_sdk_version"],
+            "latest_sdk_version": pol["latest_sdk_version"],
+            "sdk_update_notice": pol["sdk_update_notice"],
+            "sdk_strict_integrity": pol["sdk_strict_integrity"],
+            "sdk_github_url": pol["sdk_github_url"],
+            "global_crack_alert_title": pol["global_crack_alert_title"],
+            "global_crack_client_notice": pol["global_crack_client_notice"],
+            "has_global_webhook": bool(raw_wh),
+            "global_crack_webhook_masked": masked_wh,
+        },
+    })
+
+
+@platform_bp.route("/owner-controls/maintenance", methods=["POST"])
+@api_login_required
+def save_owner_maintenance_api():
+    if _platform_role() != "superadmin":
+        return jsonify({"success": False, "message": "Access denied: Only Main Owner can control maintenance mode."}), 403
+    body = request.json or {}
+    mode = (body.get("maintenance_mode") or "off").strip().lower()
+    if mode not in ("off", "website_only", "full_shutdown"):
+        return jsonify({"success": False, "message": "Invalid maintenance mode"}), 400
+    reason = (body.get("maintenance_reason") or "Platform upgrade & security maintenance in progress.").strip()[:500]
+    eta = (body.get("maintenance_eta") or "").strip()[:100]
+    db.set_setting("maintenance_mode", mode)
+    db.set_setting("maintenance_reason", reason)
+    db.set_setting("maintenance_eta", eta)
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    label = {
+        "off": "Maintenance Mode disabled — Website & APIs LIVE.",
+        "website_only": "Website Maintenance ON (Customer Apps & Backend APIs keep running!).",
+        "full_shutdown": "FULL System Maintenance ON (Website + Backend APIs STOPPED).",
+    }[mode]
+    return jsonify({"success": True, "message": label, "maintenance_mode": mode})
+
+
+@platform_bp.route("/owner-controls/sdk-policy", methods=["POST"])
+@api_login_required
+def save_owner_sdk_policy_api():
+    if _platform_role() != "superadmin":
+        return jsonify({"success": False, "message": "Access denied: Owner privileges required."}), 403
+    body = request.json or {}
+    min_ver = (body.get("min_sdk_version") or "6.0.0").strip().lstrip("vV")[:20]
+    latest_ver = (body.get("latest_sdk_version") or "6.0.0").strip().lstrip("vV")[:20]
+    notice = (body.get("sdk_update_notice") or "").strip()[:500]
+    github_url = (body.get("sdk_github_url") or "https://github.com/fixasabyasachi-alt/auth/tree/main/ELITE-SDKs").strip()[:300]
+    strict_int = "1" if body.get("sdk_strict_integrity", True) else "0"
+    db.set_setting("min_sdk_version", min_ver)
+    db.set_setting("latest_sdk_version", latest_ver)
+    db.set_setting("sdk_update_notice", notice)
+    db.set_setting("sdk_github_url", github_url)
+    db.set_setting("sdk_strict_integrity", strict_int)
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    return jsonify({"success": True, "message": f"SDK Policy updated (Min Required: v{min_ver}, Latest: v{latest_ver})."})
+
+
+@platform_bp.route("/owner-controls/crack-notice", methods=["POST"])
+@api_login_required
+def save_owner_crack_notice_api():
+    if _platform_role() != "superadmin":
+        return jsonify({"success": False, "message": "Access denied: Only Main Owner can configure global crack notices."}), 403
+    body = request.json or {}
+    title = (body.get("global_crack_alert_title") or "ELITE SHIELD INTRUSION DETECTED").strip()[:120]
+    notice = (body.get("global_crack_client_notice") or "").strip()[:600]
+    wh_url = (body.get("global_crack_webhook_url") or "").strip()
+    db.set_setting("global_crack_alert_title", title)
+    db.set_setting("global_crack_client_notice", notice)
+    if wh_url and "•••" not in wh_url:
+        if not security.is_safe_webhook_url(wh_url):
+            return jsonify({"success": False, "message": "Invalid or unsafe webhook URL."}), 400
+        db.set_setting("global_crack_webhook_url", wh_url)
+    elif body.get("clear_global_webhook"):
+        db.set_setting("global_crack_webhook_url", "")
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    return jsonify({"success": True, "message": "Global Owner Crack Notice & Alert Settings saved for ALL applications!"})
