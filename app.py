@@ -209,6 +209,9 @@ def create_app():
         if not security.origin_allowed():
             return jsonify({"success": False, "message": "Origin not allowed"}), 403
 
+        if security.is_payload_too_large(request.path or "/", request.method or "GET", request.content_length):
+            return jsonify({"success": False, "message": "Request payload too large"}), 413
+
         allowed, retry_after = security.check_rate(request.path, security.client_ip())
         if not allowed:
             return security.rate_limit_response(retry_after)

@@ -2970,6 +2970,16 @@ def _next_ticket_number(conn) -> str:
     return f"Ticket #{seq}"
 
 
+def get_active_ticket_for_user(user_id: int) -> Optional[dict]:
+    """Return user's active (non-closed) support/purchase ticket if one exists."""
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM support_tickets WHERE user_id=? AND status != 'closed' ORDER BY id DESC LIMIT 1",
+            (int(user_id),),
+        ).fetchone()
+        return dict(row) if row else None
+
+
 def create_ticket(
     *,
     user_id: int,
@@ -2984,41 +2994,60 @@ def create_ticket(
     attachment_type: str = "",
     attachment_name: str = "",
     attachment_data: str = "",
+    enforce_single: bool = True,
 ) -> dict:
     now = ts_display()
     ttype = "support" if (ticket_type or "").strip().lower() == "support" else "purchase"
     with get_conn() as conn:
-        tnum = _next_ticket_number(conn)
-        cur = conn.execute(
-            """INSERT INTO support_tickets (
-                   ticket_number, user_id, username, ticket_type, subject,
-                   requested_plan, requested_days, payment_method, payment_reference,
-                   status, created_at, updated_at
-               ) VALUES (?,?,?,?,?,?,?,?,?,'open',?,?)""",
-            (
-                tnum, int(user_id), username, ttype, subject.strip(),
-                requested_plan.strip(), int(requested_days or 30),
-                payment_method.strip(), payment_reference.strip(), now, now,
-            ),
-        )
-        tid = int(cur.lastrowid)
-        initial_msg = (message or "").strip()
-        if not initial_msg and not attachment_data:
-            initial_msg = (
-                "Support request opened."
-                if ttype == "support"
-                else f"Requested {requested_plan or 'plan'} ({requested_days} days)."
+        conn.isolation_level = None
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if enforce_single:
+                existing = conn.execute(
+                    "SELECT id, ticket_number FROM support_tickets WHERE user_id=? AND status != 'closed' LIMIT 1",
+                    (int(user_id),),
+                ).fetchone()
+                if existing:
+                    conn.execute("ROLLBACK")
+                    raise ValueError(f"ACTIVE_TICKET_EXISTS:{int(existing['id'])}:{existing['ticket_number']}")
+            tnum = _next_ticket_number(conn)
+            cur = conn.execute(
+                """INSERT INTO support_tickets (
+                       ticket_number, user_id, username, ticket_type, subject,
+                       requested_plan, requested_days, payment_method, payment_reference,
+                       status, created_at, updated_at
+                   ) VALUES (?,?,?,?,?,?,?,?,?,'open',?,?)""",
+                (
+                    tnum, int(user_id), username, ttype, subject.strip(),
+                    requested_plan.strip(), int(requested_days or 30),
+                    payment_method.strip(), payment_reference.strip(), now, now,
+                ),
             )
-        conn.execute(
-            """INSERT INTO ticket_messages (
-                   ticket_id, sender_user_id, sender_username, sender_role,
-                   message, attachment_type, attachment_name, attachment_data, created_at
-               ) VALUES (?,?,?,?,?,?,?,?,?)""",
-            (
-                tid, int(user_id), username, "user",
-                initial_msg, attachment_type or "", attachment_name or "", attachment_data or "", now,
-            ),
-        )
+            tid = int(cur.lastrowid)
+            initial_msg = (message or "").strip()
+            if not initial_msg and not attachment_data:
+                initial_msg = (
+                    "Support request opened."
+                    if ttype == "support"
+                    else f"Requested {requested_plan or 'plan'} ({requested_days} days)."
+                )
+            conn.execute(
+                """INSERT INTO ticket_messages (
+                       ticket_id, sender_user_id, sender_username, sender_role,
+                       message, attachment_type, attachment_name, attachment_data, created_at
+                   ) VALUES (?,?,?,?,?,?,?,?,?)""",
+                (
+                    tid, int(user_id), username, "user",
+                    initial_msg, attachment_type or "", attachment_name or "", attachment_data or "", now,
+                ),
+            )
+            conn.execute("COMMIT")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
     notify_db_write()
     return get_ticket(tid)
 
@@ -3155,6 +3184,20 @@ def clear_closed_tickets(ticket_ids: Optional[list[int]] = None, owner_user_id: 
     if count > 0:
         notify_db_write()
     return count
+
+
+def clear_all_tickets() -> int:
+    """Owner-only emergency wipe: delete ALL open, approved, and closed tickets + chat history."""
+    with get_conn() as conn:
+        conn.execute("DELETE FROM ticket_messages")
+        cur = conn.execute("DELETE FROM support_tickets")
+        try:
+            conn.execute("DELETE FROM sqlite_sequence WHERE name IN ('support_tickets', 'ticket_messages')")
+        except Exception:
+            pass
+        removed = int(cur.rowcount or 0)
+    notify_db_write()
+    return removed
 
 
 def vacuum_database() -> int:

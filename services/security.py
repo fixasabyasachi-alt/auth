@@ -26,13 +26,21 @@ _BUCKETS: dict[str, list] = {}
 RATE_RULES = {
     "/api/auth/login": (20, 60, 120),
     "/api/auth/register": (5, 3600, 900),
+    "/api/auth/register/send-otp": (5, 3600, 1800),
+    "/api/auth/forgot-password": (5, 3600, 1800),
     "/api/auth/impersonate": (10, 60, 300),
+    "/api/security/verify": (20, 60, 180),
     "/api/sdk/user-login": (30, 60, 120),
     "/api/sdk/authenticate": (30, 60, 120),
     "/api/sdk/register": (10, 3600, 600),
     "/api/auth-platform/webhooks": (30, 60, 120),
 }
+POST_ONLY_RATE_RULES = {
+    "/api/auth-platform/tickets": (3, 3600, 3600),
+}
 KEYAUTH_RULE = (90, 60, 120)
+GLOBAL_L7_BURST_RULE = (120, 30, 120)   # max 120 dynamic requests / 30s per IP
+GLOBAL_WRITE_BURST_RULE = (45, 60, 180) # max 45 write mutations / 60s per IP
 
 
 def client_ip() -> str:
@@ -44,23 +52,22 @@ def client_ip() -> str:
     )
 
 
-def _bucket(key: str):
-    now = time.time()
-    row = _BUCKETS.setdefault(key, [0, now, 0.0])  # hits, window_start, blocked_until
-    return row, now
+def _prune_buckets(now: float) -> None:
+    if len(_BUCKETS) < 8000:
+        return
+    expired = [k for k, v in _BUCKETS.items() if now - v[1] > 3600 and now >= v[2]]
+    for k in expired:
+        _BUCKETS.pop(k, None)
+    if len(_BUCKETS) >= 12000:
+        _BUCKETS.clear()
 
 
-def check_rate(path: str, ip: str) -> tuple[bool, int]:
-    """Return (allowed, retry_after_seconds)."""
-    rule = RATE_RULES.get(path)
-    if path == "/" and request.method == "POST":
-        rule = KEYAUTH_RULE
-    if not rule:
-        return True, 0
+def _hit_rule(key: str, rule: tuple[int, int, int]) -> tuple[bool, int]:
     limit, window, block = rule
-    key = f"{path}:{ip}"
     with _LOCK:
-        row, now = _bucket(key)
+        now = time.time()
+        _prune_buckets(now)
+        row = _BUCKETS.setdefault(key, [0, now, 0.0])  # hits, window_start, blocked_until
         if row[2] and now < row[2]:
             return False, int(row[2] - now)
         if now - row[1] > window:
@@ -72,6 +79,49 @@ def check_rate(path: str, ip: str) -> tuple[bool, int]:
             row[2] = now + block
             return False, block
     return True, 0
+
+
+def check_rate(path: str, ip: str) -> tuple[bool, int]:
+    """Return (allowed, retry_after_seconds) enforcing endpoint + global L7 anti-flood limits."""
+    method = (request.method or "GET").upper()
+    if path.startswith("/static/") or path == "/health" or path.startswith("/api/discord/"):
+        return True, 0
+
+    rule = None
+    if method == "POST":
+        rule = POST_ONLY_RATE_RULES.get(path)
+    if not rule:
+        rule = RATE_RULES.get(path)
+    if not rule and path == "/" and method == "POST":
+        rule = KEYAUTH_RULE
+    if rule:
+        ok, retry = _hit_rule(f"{method}:{path}:{ip}", rule)
+        if not ok:
+            return False, retry
+
+    # Global per-IP L7 anti-DDoS burst limiter (skips SDK / KeyAuth client heartbeats using dedicated rules)
+    is_client_runtime = path.startswith("/api/1.") or path.startswith("/api/sdk/") or (path == "/" and method == "POST")
+    if not is_client_runtime:
+        ok, retry = _hit_rule(f"global_burst:{ip}", GLOBAL_L7_BURST_RULE)
+        if not ok:
+            return False, retry
+        if method in ("POST", "PUT", "DELETE", "PATCH"):
+            ok_w, retry_w = _hit_rule(f"global_write:{ip}", GLOBAL_WRITE_BURST_RULE)
+            if not ok_w:
+                return False, retry_w
+
+    return True, 0
+
+
+def is_payload_too_large(path: str, method: str, content_length: int | None) -> bool:
+    """Reject oversized HTTP bodies on JSON/form endpoints to protect serverless memory."""
+    if not content_length or method.upper() in ("GET", "HEAD", "OPTIONS"):
+        return False
+    if "/files" in path and "/upload" in path:
+        return content_length > 250 * 1024 * 1024
+    if path.startswith("/api/auth-platform/tickets"):
+        return content_length > 5 * 1024 * 1024  # 5 MB max for image/voice attachments
+    return content_length > 512 * 1024  # 512 KB cap for normal JSON/auth routes
 
 
 def rate_limit_response(retry_after: int):

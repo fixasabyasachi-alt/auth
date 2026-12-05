@@ -1428,6 +1428,18 @@ def create_support_ticket():
     user = _platform_user()
     if not user:
         return jsonify({"success": False, "message": "Authentication required"}), 401
+
+    is_owner = (user.get("role") or "").strip().lower() == "superadmin"
+    if not is_owner:
+        existing = db.get_active_ticket_for_user(user["id"])
+        if existing:
+            return jsonify({
+                "success": False,
+                "ticket_limit_reached": True,
+                "existing_ticket_id": existing["id"],
+                "message": f"You already have an active ticket ({existing['ticket_number']}). Only 1 active ticket per user is allowed.",
+            }), 409
+
     body = request.json or {}
     ticket_type = "support" if (body.get("ticket_type") or "purchase").strip().lower() == "support" else "purchase"
     requested_plan = (body.get("requested_plan") or "").strip()
@@ -1462,20 +1474,35 @@ def create_support_ticket():
                 parts.append(f"Payment Ref / Txn ID: {payment_reference}")
             message = " | ".join(parts)
 
-    t = db.create_ticket(
-        user_id=user["id"],
-        username=user["username"],
-        subject=subject,
-        message=message,
-        ticket_type=ticket_type,
-        requested_plan="" if ticket_type == "support" else requested_plan,
-        requested_days=0 if ticket_type == "support" else requested_days,
-        payment_method="" if ticket_type == "support" else payment_method,
-        payment_reference="" if ticket_type == "support" else payment_reference,
-        attachment_type=att_type,
-        attachment_name=att_name,
-        attachment_data=att_data,
-    )
+    try:
+        t = db.create_ticket(
+            user_id=user["id"],
+            username=user["username"],
+            subject=subject,
+            message=message,
+            ticket_type=ticket_type,
+            requested_plan="" if ticket_type == "support" else requested_plan,
+            requested_days=0 if ticket_type == "support" else requested_days,
+            payment_method="" if ticket_type == "support" else payment_method,
+            payment_reference="" if ticket_type == "support" else payment_reference,
+            attachment_type=att_type,
+            attachment_name=att_name,
+            attachment_data=att_data,
+            enforce_single=not is_owner,
+        )
+    except ValueError as ve:
+        s_ve = str(ve)
+        if s_ve.startswith("ACTIVE_TICKET_EXISTS:"):
+            parts = s_ve.split(":", 2)
+            ex_id = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
+            ex_num = parts[2] if len(parts) > 2 else "your ticket"
+            return jsonify({
+                "success": False,
+                "ticket_limit_reached": True,
+                "existing_ticket_id": ex_id,
+                "message": f"You already have an active ticket ({ex_num}). Only 1 active ticket per user is allowed.",
+            }), 409
+        raise
     try:
         from services import mongo_persistence
         mongo_persistence.trigger_sync_async()
@@ -1646,9 +1673,10 @@ def clear_ticket_history():
         return jsonify({"success": False, "message": "Only the Owner can view or clear ticket history."}), 403
     body = request.get_json(silent=True) or {}
     ticket_ids = body.get("ticket_ids")
+    include_open = bool(body.get("include_open"))
     if ticket_ids is not None and not isinstance(ticket_ids, list):
         return jsonify({"success": False, "message": "ticket_ids must be a list"}), 400
-    removed = db.clear_closed_tickets(ticket_ids=ticket_ids)
+    removed = db.clear_all_tickets() if include_open else db.clear_closed_tickets(ticket_ids=ticket_ids)
     size_bytes = db.vacuum_database()
     mongo_res = {}
     try:

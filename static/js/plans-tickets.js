@@ -445,6 +445,7 @@
               <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apOpenCreateTicketModal('Developer')">+ Buy Plan Ticket</button>
               <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apOpenCreateTicketModal('')">+ Support Ticket</button>
             ` : `
+              ${activeTickets.length > 0 ? `<button type="button" class="ap-btn ap-btn-danger ap-btn-sm" onclick="apClearAllTicketsNow()">Clear All Tickets (${activeTickets.length})</button>` : ''}
               <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apNav('ticket-history', document.getElementById('ap-nav-ticket-history'))">Open Closed History</button>
             `}
             <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apTicketsPage(_activeTicketId)">↻ Refresh</button>
@@ -1176,7 +1177,38 @@
     }
   };
 
+  window.apClearAllTicketsNow = async function () {
+    const ok = await apConfirm({
+      title: 'Clear ALL Tickets & History',
+      message: 'Permanently delete ALL open, approved, and closed tickets + chat history from database and MongoDB?',
+      confirmText: 'Delete ALL Tickets',
+      cancelText: 'Cancel',
+      type: 'danger',
+    });
+    if (!ok) return;
+    const res = await apFetch('/tickets/clear-history', 'POST', { include_open: true });
+    if (res && res.success) {
+      apToast(res.message || 'All tickets cleared!', 'success');
+      _activeTicketId = null;
+      _cachedTickets = [];
+      window.apRenderSidebarTickets([]);
+      await window.apTicketsPage(null);
+    } else {
+      apToast((res && res.message) || 'Failed to clear tickets', 'error');
+    }
+  };
+
   window.apOpenCreateTicketModal = function (presetPlan) {
+    const isOwner = AP_USER?.role === 'superadmin';
+    if (!isOwner) {
+      const existing = (_cachedTickets || []).find(t => (t.status || 'open').toLowerCase() !== 'closed');
+      if (existing) {
+        apToast(`Only 1 active ticket per user is allowed (${existing.ticket_number}). Opening your existing ticket.`, 'info');
+        window.apCurrentPage = 'tickets';
+        window.apOpenSidebarTicket(existing.id);
+        return;
+      }
+    }
     let m = document.getElementById('ap-create-ticket-modal');
     if (m) m.remove();
 
@@ -1890,6 +1922,11 @@
       const newTid = res.data && res.data.id;
       window.apCurrentPage = 'tickets';
       await window.apOpenSidebarTicket(newTid);
+    } else if (res && res.ticket_limit_reached && res.existing_ticket_id) {
+      document.getElementById('ap-create-ticket-modal')?.remove();
+      apToast(res.message || 'Only 1 active ticket per user is allowed.', 'warning');
+      window.apCurrentPage = 'tickets';
+      await window.apOpenSidebarTicket(res.existing_ticket_id);
     } else {
       apToast((res && res.message) || 'Could not create ticket', 'error');
     }
