@@ -5091,7 +5091,7 @@ curl -X POST "${serverUrl}/" \\
         <button class="ap-btn sdk-lang-btn ${apSdkCurrentLang === 'csharp' ? 'ap-btn-primary' : 'ap-btn-secondary'}" data-lang="csharp" style="padding:8px 18px; font-size:13px; font-weight:700;" onclick="apSelectSdkLang('csharp')">C# (.NET)</button>
         <button class="ap-btn sdk-lang-btn ${apSdkCurrentLang === 'python' ? 'ap-btn-primary' : 'ap-btn-secondary'}" data-lang="python" style="padding:8px 18px; font-size:13px; font-weight:700;" onclick="apSelectSdkLang('python')">Python</button>
         <button class="ap-btn sdk-lang-btn ${apSdkCurrentLang === 'curl' ? 'ap-btn-primary' : 'ap-btn-secondary'}" data-lang="curl" style="padding:8px 18px; font-size:13px; font-weight:700;" onclick="apSelectSdkLang('curl')">cURL Handshake</button>
-        <a href="https://github.com/fixasabyasachi-alt/auth/tree/main/ELITE-SDKs" target="_blank" rel="noopener" class="ap-btn ap-btn-ghost" style="margin-left:auto; padding:8px 16px; font-size:12.5px; font-weight:700; border:1px solid rgba(255,255,255,0.16); color:#e2e8f0; text-decoration:none;">
+        <a href="https://github.com/EliteAuth" target="_blank" rel="noopener" class="ap-btn ap-btn-ghost" style="margin-left:auto; padding:8px 16px; font-size:12.5px; font-weight:700; border:1px solid rgba(255,255,255,0.16); color:#e2e8f0; text-decoration:none;">
           GitHub Open-Source SDKs ↗
         </a>
       </div>

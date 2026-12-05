@@ -1,5 +1,5 @@
 param(
-    [string]$OrgName = "ELITE-AUTH",
+    [string]$OrgName = "EliteAuth",
     [string]$Token = ""
 )
 

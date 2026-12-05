@@ -46,13 +46,13 @@
 
 | Language | Repository | Direct Download (v6.0) |
 | :--- | :--- | :--- |
-| **C++ (C++17 / WinHTTP)** | [`ELITE-AUTH-CPP-Example`](https://github.com/ELITE-AUTH/ELITE-AUTH-CPP-Example) | [KeyAuth.hpp](https://www.eliteauth.online/api/sdk/public/cpp) |
-| **Python 3.8+** | [`ELITE-AUTH-Python-Example`](https://github.com/ELITE-AUTH/ELITE-AUTH-Python-Example) | [elite.py](https://www.eliteauth.online/api/sdk/public/python) |
-| **C# (.NET 4.6+ / .NET 8)** | [`ELITE-AUTH-CSharp-Example`](https://github.com/ELITE-AUTH/ELITE-AUTH-CSharp-Example) | [KeyAuth.cs](https://www.eliteauth.online/api/sdk/public/csharp) |
-| **Java 11+** | [`ELITE-AUTH-Java-Example`](https://github.com/ELITE-AUTH/ELITE-AUTH-Java-Example) | [Elite.java](https://www.eliteauth.online/api/sdk/public/java) |
-| **Lua 5.1-5.4 / LuaJIT** | [`ELITE-AUTH-Lua-Example`](https://github.com/ELITE-AUTH/ELITE-AUTH-Lua-Example) | [elite.lua](https://www.eliteauth.online/api/sdk/public/lua) |
-| **PowerShell 5.1 / 7+** | [`ELITE-AUTH-PowerShell-Example`](https://github.com/ELITE-AUTH/ELITE-AUTH-PowerShell-Example) | [Elite.psm1](https://www.eliteauth.online/api/sdk/public/powershell) |
-| **All-in-One SDK Suite** | [`ELITE-SDKs`](https://github.com/ELITE-AUTH/ELITE-SDKs) | [SDK Manifest JSON](https://www.eliteauth.online/api/sdk/manifest) |
+| **C++ (C++17 / WinHTTP)** | [`ELITE-AUTH-CPP-Example`](https://github.com/EliteAuth/ELITE-AUTH-CPP-Example) | [KeyAuth.hpp](https://www.eliteauth.online/api/sdk/public/cpp) |
+| **Python 3.8+** | [`ELITE-AUTH-Python-Example`](https://github.com/EliteAuth/ELITE-AUTH-Python-Example) | [elite.py](https://www.eliteauth.online/api/sdk/public/python) |
+| **C# (.NET 4.6+ / .NET 8)** | [`ELITE-AUTH-CSharp-Example`](https://github.com/EliteAuth/ELITE-AUTH-CSharp-Example) | [KeyAuth.cs](https://www.eliteauth.online/api/sdk/public/csharp) |
+| **Java 11+** | [`ELITE-AUTH-Java-Example`](https://github.com/EliteAuth/ELITE-AUTH-Java-Example) | [Elite.java](https://www.eliteauth.online/api/sdk/public/java) |
+| **Lua 5.1-5.4 / LuaJIT** | [`ELITE-AUTH-Lua-Example`](https://github.com/EliteAuth/ELITE-AUTH-Lua-Example) | [elite.lua](https://www.eliteauth.online/api/sdk/public/lua) |
+| **PowerShell 5.1 / 7+** | [`ELITE-AUTH-PowerShell-Example`](https://github.com/EliteAuth/ELITE-AUTH-PowerShell-Example) | [Elite.psm1](https://www.eliteauth.online/api/sdk/public/powershell) |
+| **All-in-One SDK Suite** | [`ELITE-SDKs`](https://github.com/EliteAuth/ELITE-SDKs) | [SDK Manifest JSON](https://www.eliteauth.online/api/sdk/manifest) |
 
 ---
 
@@ -74,4 +74,4 @@
 
 - Website: https://www.eliteauth.online
 - Documentation: https://www.eliteauth.online/docs
-- GitHub: https://github.com/ELITE-AUTH
+- GitHub: https://github.com/EliteAuth

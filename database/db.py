@@ -508,7 +508,7 @@ def get_owner_control_state() -> dict:
         "latest_sdk_version": (_SETTINGS_CACHE.get("latest_sdk_version") or "6.0.0").strip(),
         "sdk_update_notice": _SETTINGS_CACHE.get("sdk_update_notice") or "Your application is running an outdated ELITE AUTH SDK. Please download the latest v6.0.0 SDK from Dashboard -> SDKs & Loaders or GitHub and rebuild.",
         "sdk_strict_integrity": (_SETTINGS_CACHE.get("sdk_strict_integrity") or "1").strip() == "1",
-        "sdk_github_url": (_SETTINGS_CACHE.get("sdk_github_url") or "https://github.com/fixasabyasachi-alt/auth/tree/main/ELITE-SDKs").strip(),
+        "sdk_github_url": (_SETTINGS_CACHE.get("sdk_github_url") or "https://github.com/EliteAuth").strip(),
         "global_crack_alert_title": _SETTINGS_CACHE.get("global_crack_alert_title") or "ELITE SHIELD INTRUSION DETECTED",
         "global_crack_client_notice": _SETTINGS_CACHE.get("global_crack_client_notice") or "SECURITY VIOLATION on {app}: Unauthorized cracking/debugging/tampering ({tool} · {type}) detected! HWID & key permanently locked.",
         "global_crack_webhook_url": _SETTINGS_CACHE.get("global_crack_webhook_url") or "",
