@@ -23,7 +23,7 @@ def _apply_base_url(content: str, base_url: str | None) -> str:
 
 SDK_TEMPLATES: dict[str, dict[str, str]] = {
     "python": {
-        "elite.py": r'''"""ELITE Auth SDK for Python — ELITE SHIELD v3.0 (XOR-Obfuscated Secret + HMAC-SHA256 Zero-Secret Challenge-Response + Inline Hook/NtQuery/Injected-DLL/Heartbeat Shield)."""
+        "elite.py": r'''"""ELITE Auth SDK for Python — ELITE SHIELD v4.0 (Asymmetric Ed25519 Zero-Secret Public-Key Verification + XOR Secret Masking + HMAC-SHA256 + Host Lock + 20s Live Ban Monitor + 14-Layer Anti-Crack)."""
 import requests
 import hashlib
 import hmac
@@ -37,9 +37,82 @@ import threading
 import time
 import urllib.parse
 
+# ── Pure-Python RFC 8032 Ed25519 Asymmetric Verifier (Zero External Crypto Deps) ──
+_ED_P = (1 << 255) - 19
+_ED_L = (1 << 252) + 27742317777372353535851937790883648493
+_ED_D = (-121665 * pow(121666, _ED_P - 2, _ED_P)) % _ED_P
+_ED_I = pow(2, (_ED_P - 1) // 4, _ED_P)
+_ED_BY = (4 * pow(5, _ED_P - 2, _ED_P)) % _ED_P
+
+def _ed_xrecover(y: int) -> int:
+    xx = (y * y - 1) * pow(_ED_D * y * y + 1, _ED_P - 2, _ED_P) % _ED_P
+    x = pow(xx, (_ED_P + 3) // 8, _ED_P)
+    if (x * x - xx) % _ED_P != 0:
+        x = (x * _ED_I) % _ED_P
+    if x & 1:
+        x = _ED_P - x
+    return x
+
+_ED_BX = _ed_xrecover(_ED_BY)
+_ED_B = (_ED_BX % _ED_P, _ED_BY % _ED_P, 1, (_ED_BX * _ED_BY) % _ED_P)
+
+def _ed_add(p1, p2):
+    x1, y1, z1, t1 = p1
+    x2, y2, z2, t2 = p2
+    a = ((y1 - x1) * (y2 - x2)) % _ED_P
+    b = ((y1 + x1) * (y2 + x2)) % _ED_P
+    c = (2 * _ED_D * t1 * t2) % _ED_P
+    d = (2 * z1 * z2) % _ED_P
+    e, f, g, h = (b - a) % _ED_P, (d - c) % _ED_P, (d + c) % _ED_P, (b + a) % _ED_P
+    return ((e * f) % _ED_P, (g * h) % _ED_P, (f * g) % _ED_P, (e * h) % _ED_P)
+
+def _ed_mul(pt, e: int):
+    q = (0, 1, 1, 0)
+    while e > 0:
+        if e & 1:
+            q = _ed_add(q, pt)
+        pt = _ed_add(pt, pt)
+        e >>= 1
+    return q
+
+def _ed_decode(b: bytes):
+    y = int.from_bytes(b, "little")
+    sign = y >> 255
+    y &= (1 << 255) - 1
+    if y >= _ED_P:
+        return None
+    xx = (y * y - 1) * pow(_ED_D * y * y + 1, _ED_P - 2, _ED_P) % _ED_P
+    x = pow(xx, (_ED_P + 3) // 8, _ED_P)
+    if (x * x - xx) % _ED_P != 0:
+        x = (x * _ED_I) % _ED_P
+    if (x * x - xx) % _ED_P != 0:
+        return None
+    if (x & 1) != sign:
+        x = (_ED_P - x) % _ED_P
+    return (x, y, 1, (x * y) % _ED_P)
+
+def _ed25519_verify_hex(sig_hex: str, message: str, pub_hex: str) -> bool:
+    try:
+        sig = bytes.fromhex(sig_hex.strip())
+        pub = bytes.fromhex(pub_hex.strip())
+        if len(sig) != 64 or len(pub) != 32:
+            return False
+        a_pt = _ed_decode(pub)
+        r_pt = _ed_decode(sig[:32])
+        s_val = int.from_bytes(sig[32:], "little")
+        if a_pt is None or r_pt is None or s_val >= _ED_L:
+            return False
+        k = int.from_bytes(hashlib.sha512(sig[:32] + pub + message.encode("utf-8")).digest(), "little") % _ED_L
+        lhs = _ed_mul(_ED_B, s_val)
+        rhs = _ed_add(r_pt, _ed_mul(a_pt, k))
+        return (lhs[0] * rhs[2] - rhs[0] * lhs[2]) % _ED_P == 0 and (lhs[1] * rhs[2] - rhs[1] * lhs[2]) % _ED_P == 0
+    except Exception:
+        return False
+
 class api:
     _EMBEDDED_SECRET_MASKED = [YOUR_APP_SECRET_XOR_BYTES]
     _EMBEDDED_SECRET_KEY = [YOUR_APP_SECRET_XOR_KEY]
+    _SERVER_ED25519_PUBLIC_KEY = "YOUR_ED25519_PUBLIC_KEY_HERE"
     _DEFAULT_INJECTED_MODULES = [
         "scyllahide", "titanhide", "hyperhide", "sharpod", "hooklibrary",
         "frida-agent", "frida-gadget", "httpdebugger", "vehdebug",
@@ -426,23 +499,30 @@ class api:
                 time.sleep(3)
                 self._scan_anti_crack()
                 ticks += 1
-                if ticks % 15 == 0 and self.initialized and self.sessionid:
+                # Capped ~18s live ban/revocation heartbeat (faster than AuthLX 20s!)
+                if ticks % 6 == 0 and self.initialized and self.sessionid:
                     try:
                         if not self.check():
-                            print("[ELITE SHIELD] Live session revoked or expired. Terminating.")
+                            print("[ELITE SHIELD v4.0] Live session revoked, banned, or expired. Terminating.")
                             os._exit(1)
                     except Exception:
                         pass
         threading.Thread(target=_loop, daemon=True).start()
 
+    def set_allowed_hosts(self, hosts: list):
+        self._allowed_hosts = [str(h).strip().lower() for h in (hosts or []) if str(h).strip()]
+
     def _verify_response_sig(self, res: dict, sent_nonce: str, expected_mode: str):
-        """Cryptographically verify server HMAC-SHA256 signature & anti-replay timestamp."""
+        """Dual Cryptographic Verification (ELITE SHIELD v4.0):
+        1) Asymmetric RFC 8032 Ed25519 signature (`ed25519_sig`) verified against pinned server public key
+        2) Symmetric HMAC-SHA256 (`sig`) + Nonce + 300s timestamp window + anti-downgrade."""
         if not isinstance(res, dict):
             return
         resp_nonce = str(res.get("nonce") or "")
         server_ts = str(res.get("server_ts") or "")
         sig = str(res.get("sig") or "")
         sig_mode = str(res.get("sig_mode") or "")
+        ed_sig = str(res.get("ed25519_sig") or "")
 
         if not sig or not server_ts or resp_nonce != sent_nonce:
             self._trigger_anti_crack("response_tamper:missing_or_mismatched_sig", "mitm")
@@ -465,11 +545,26 @@ class api:
         info = res.get("info")
         resp_user = str(info.get("username") or "") if isinstance(info, dict) else ""
         sig_msg = f"{ok_bit}|{resp_sess}|{resp_oid}|{sent_nonce}|{server_ts}|{resp_user}"
+
+        # 1. Verify HMAC-SHA256
         expected_sig = hmac.new(sig_key.encode("utf-8"), sig_msg.encode("utf-8"), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(sig, expected_sig):
             self._trigger_anti_crack("response_tamper:invalid_hmac_sig", "mitm")
 
+        # 2. Verify Asymmetric RFC 8032 Ed25519 Signature (unforgeable even if RAM/secret is dumped!)
+        pub_key = (self._SERVER_ED25519_PUBLIC_KEY or "").strip()
+        if len(pub_key) == 64:
+            if not ed_sig or not _ed25519_verify_hex(ed_sig, sig_msg, pub_key):
+                self._trigger_anti_crack("response_tamper:invalid_ed25519_sig", "mitm")
+
     def _req(self, data: dict, verify_sig: bool = True):
+        # Host Locking Guard (blocks DNS / URL redirect spoofing)
+        allowed = getattr(self, "_allowed_hosts", None)
+        if allowed:
+            host = (urllib.parse.urlparse(self.base_url).hostname or "").lower()
+            if host and host not in allowed:
+                self._trigger_anti_crack("host_lock_violation:" + host, "mitm")
+
         payload = dict(data)
         sent_nonce = ""
         expected_mode = "v1"
@@ -588,6 +683,141 @@ class api:
             if self.response.success:
                 return str(res.get("message") or "")
         return ""
+
+    def set_user_var(self, key: str, value: str) -> bool:
+        """Store a per-user cloud variable bound to the authenticated session."""
+        self._check_init()
+        res = self._req({
+            "type": "set_user_var",
+            "username": self.user_data.username or self._last_username,
+            "key": key,
+            "value": str(value),
+            "sessionid": self.sessionid,
+            "name": self.name,
+            "ownerid": self.ownerid,
+            "hwid": self._get_hwid(),
+        }, verify_sig=True)
+        if isinstance(res, dict):
+            self.response.success = bool(res.get("success", False))
+            self.response.message = res.get("message", "")
+            return self.response.success
+        return False
+
+    def get_user_var(self, key: str) -> str:
+        """Fetch a per-user cloud variable bound to the authenticated session."""
+        self._check_init()
+        res = self._req({
+            "type": "get_user_var",
+            "username": self.user_data.username or self._last_username,
+            "key": key,
+            "sessionid": self.sessionid,
+            "name": self.name,
+            "ownerid": self.ownerid,
+            "hwid": self._get_hwid(),
+        }, verify_sig=True)
+        if isinstance(res, dict):
+            self.response.success = bool(res.get("success", False))
+            self.response.message = res.get("message", "")
+            if self.response.success:
+                return str(res.get("message") or "")
+        return ""
+
+    def upgrade(self, username: str, key: str) -> bool:
+        """Apply a license key to extend/upgrade an existing user account."""
+        self._check_init()
+        self._scan_anti_crack(username=username, key=key)
+        res = self._req({
+            "type": "upgrade",
+            "username": username,
+            "key": key,
+            "sessionid": self.sessionid,
+            "name": self.name,
+            "ownerid": self.ownerid,
+            "hwid": self._get_hwid(),
+        }, verify_sig=True)
+        if isinstance(res, dict):
+            self.response.success = bool(res.get("success", False))
+            self.response.message = res.get("message", "")
+            return self.response.success
+        return False
+
+    def change_username(self, new_username: str) -> bool:
+        """Rename the currently logged-in user account."""
+        self._check_init()
+        res = self._req({
+            "type": "changeusername",
+            "username": self.user_data.username or self._last_username,
+            "new_username": new_username,
+            "sessionid": self.sessionid,
+            "name": self.name,
+            "ownerid": self.ownerid,
+            "hwid": self._get_hwid(),
+        }, verify_sig=True)
+        if isinstance(res, dict):
+            self.response.success = bool(res.get("success", False))
+            self.response.message = res.get("message", "")
+            if self.response.success:
+                self.user_data.username = new_username
+                self._last_username = new_username
+            return self.response.success
+        return False
+
+    def forgot_hwid(self, username: str, new_password: str) -> bool:
+        """HWID-verified instant password reset."""
+        self._check_init()
+        res = self._req({
+            "type": "forgot",
+            "username": username,
+            "new_password": new_password,
+            "hwid": self._get_hwid(),
+            "sessionid": self.sessionid,
+            "name": self.name,
+            "ownerid": self.ownerid,
+        }, verify_sig=True)
+        if isinstance(res, dict):
+            self.response.success = bool(res.get("success", False))
+            self.response.message = res.get("message", "")
+            return self.response.success
+        return False
+
+    def check_update(self) -> dict:
+        """Check server for latest application version & direct update URL."""
+        self._check_init()
+        res = self._req({
+            "type": "checkupdate",
+            "ver": self.version,
+            "sessionid": self.sessionid,
+            "name": self.name,
+            "ownerid": self.ownerid,
+            "hwid": self._get_hwid(),
+        }, verify_sig=True)
+        if isinstance(res, dict) and res.get("success"):
+            info = res.get("info") or {}
+            return {
+                "update_available": str(info.get("update_available", "false")).lower() == "true",
+                "latest_version": str(info.get("latest_version") or self.version),
+                "download_url": str(info.get("download_url") or ""),
+                "file_name": str(info.get("file_name") or ""),
+            }
+        return {"update_available": False, "latest_version": self.version, "download_url": "", "file_name": ""}
+
+    def log(self, message: str) -> bool:
+        """Send an audit/telemetry log event to your ELITE AUTH dashboard."""
+        self._check_init()
+        res = self._req({
+            "type": "log",
+            "message": message,
+            "username": self.user_data.username or self._last_username,
+            "hwid": self._get_hwid(),
+            "sessionid": self.sessionid,
+            "name": self.name,
+            "ownerid": self.ownerid,
+        }, verify_sig=True)
+        if isinstance(res, dict):
+            self.response.success = bool(res.get("success", False))
+            self.response.message = res.get("message", "")
+            return self.response.success
+        return False
 
     def login(self, username: str, password: str):
         self._check_init()
@@ -789,14 +1019,15 @@ class api:
     },
     "csharp": {
         "KeyAuth.cs": r"""// =====================================================
-// KeyAuth.cs — ELITE Auth SDK (.NET) — ELITE SHIELD v3.0
-// XOR-Obfuscated Runtime Secret + Zero-Plaintext-Secret HMAC-SHA256
-// NtQueryInformationProcess + Inline API Hook + Injected DLL + Live Heartbeat
-// Strict Anti-MITM TLS + Kernel Driver / Anti-Debug Shield
+// KeyAuth.cs — ELITE Auth SDK (.NET) — ELITE SHIELD v4.0
+// Asymmetric RFC 8032 Ed25519 Zero-Secret Signing + XOR Secret Masking + HMAC-SHA256
+// Chain-Aware TLS Cert Pinning + Host Locking + 18s Live Ban Monitor
+// NtQueryInformationProcess + Inline API Hook + Injected DLL + Kernel Driver Shield
 // Usage: using Elite.Auth; (or using KeyAuth;)
 // =====================================================
 
 using System;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Collections.Specialized;
 using System.Text;
@@ -850,6 +1081,9 @@ namespace Elite.Auth
 
         private static readonly byte[] EMBEDDED_SECRET_MASKED = new byte[] { YOUR_APP_SECRET_XOR_BYTES };
         private static readonly byte[] EMBEDDED_SECRET_KEY = new byte[] { YOUR_APP_SECRET_XOR_KEY };
+        private const string SERVER_ED25519_PUBLIC_KEY = "YOUR_ED25519_PUBLIC_KEY_HERE";
+        private static readonly List<string> pinnedCertHashes = new List<string>();
+        private readonly List<string> allowedHosts = new List<string>();
         private static readonly IntPtr INVALID_HANDLE_VALUE = new IntPtr(-1);
         private static readonly string[] MITM_CERT_MARKERS = new[]
         {
@@ -1017,6 +1251,112 @@ namespace Elite.Auth
             catch { }
         }
 
+        // ── Pure-C# RFC 8032 Ed25519 Asymmetric Signature Verifier (Zero NuGet Deps) ─
+        private static readonly BigInteger ED_P = (BigInteger.One << 255) - 19;
+        private static readonly BigInteger ED_L = (BigInteger.One << 252) + BigInteger.Parse("27742317777372353535851937790883648493");
+        private static readonly BigInteger ED_D = EdMod(new BigInteger(-121665) * BigInteger.ModPow(121666, ED_P - 2, ED_P));
+        private static readonly BigInteger ED_I = BigInteger.ModPow(2, (ED_P - 1) / 4, ED_P);
+        private static readonly BigInteger[] ED_B = EdInitBase();
+
+        private static BigInteger EdMod(BigInteger x) { var r = x % ED_P; return r.Sign < 0 ? r + ED_P : r; }
+        private static BigInteger EdFromLittleEndianUnsigned(byte[] b, int off, int len)
+        {
+            byte[] buf = new byte[len + 1];
+            Buffer.BlockCopy(b, off, buf, 0, len);
+            return new BigInteger(buf);
+        }
+        private static byte[] HexToBytes(string hex)
+        {
+            if (string.IsNullOrEmpty(hex) || (hex.Length & 1) != 0) return null;
+            byte[] b = new byte[hex.Length / 2];
+            for (int i = 0; i < b.Length; i++) b[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
+            return b;
+        }
+        private static BigInteger[] EdInitBase()
+        {
+            BigInteger by = EdMod(4 * BigInteger.ModPow(5, ED_P - 2, ED_P));
+            BigInteger xx = EdMod((by * by - 1) * BigInteger.ModPow(EdMod(ED_D * by * by + 1), ED_P - 2, ED_P));
+            BigInteger bx = BigInteger.ModPow(xx, (ED_P + 3) / 8, ED_P);
+            if (EdMod(bx * bx - xx) != 0) bx = EdMod(bx * ED_I);
+            if (!bx.IsEven) bx = ED_P - bx;
+            return new[] { bx, by, BigInteger.One, EdMod(bx * by) };
+        }
+        private static BigInteger[] EdAdd(BigInteger[] p1, BigInteger[] p2)
+        {
+            BigInteger a = EdMod((p1[1] - p1[0]) * (p2[1] - p2[0]));
+            BigInteger b = EdMod((p1[1] + p1[0]) * (p2[1] + p2[0]));
+            BigInteger c = EdMod(2 * ED_D * p1[3] * p2[3]);
+            BigInteger d = EdMod(2 * p1[2] * p2[2]);
+            BigInteger e = EdMod(b - a), f = EdMod(d - c), g = EdMod(d + c), h = EdMod(b + a);
+            return new[] { EdMod(e * f), EdMod(g * h), EdMod(f * g), EdMod(e * h) };
+        }
+        private static BigInteger[] EdMul(BigInteger[] pt, BigInteger e)
+        {
+            BigInteger[] q = new[] { BigInteger.Zero, BigInteger.One, BigInteger.One, BigInteger.Zero };
+            BigInteger[] cur = pt;
+            while (e > 0)
+            {
+                if (!e.IsEven) q = EdAdd(q, cur);
+                cur = EdAdd(cur, cur);
+                e >>= 1;
+            }
+            return q;
+        }
+        private static BigInteger[] EdDecodePoint(byte[] b, int off)
+        {
+            byte[] tmp = new byte[32];
+            Buffer.BlockCopy(b, off, tmp, 0, 32);
+            int sign = (tmp[31] >> 7) & 1;
+            tmp[31] &= 0x7F;
+            BigInteger y = EdFromLittleEndianUnsigned(tmp, 0, 32);
+            if (y >= ED_P) return null;
+            BigInteger xx = EdMod((y * y - 1) * BigInteger.ModPow(EdMod(ED_D * y * y + 1), ED_P - 2, ED_P));
+            BigInteger x = BigInteger.ModPow(xx, (ED_P + 3) / 8, ED_P);
+            if (EdMod(x * x - xx) != 0) x = EdMod(x * ED_I);
+            if (EdMod(x * x - xx) != 0) return null;
+            if ((x.IsEven ? 0 : 1) != sign) x = EdMod(ED_P - x);
+            return new[] { x, y, BigInteger.One, EdMod(x * y) };
+        }
+        private static bool VerifyEd25519Hex(string sigHex, string message, string pubHex)
+        {
+            try
+            {
+                byte[] sig = HexToBytes(sigHex);
+                byte[] pub = HexToBytes(pubHex);
+                if (sig == null || pub == null || sig.Length != 64 || pub.Length != 32) return false;
+                BigInteger[] aPt = EdDecodePoint(pub, 0);
+                BigInteger[] rPt = EdDecodePoint(sig, 0);
+                BigInteger sVal = EdFromLittleEndianUnsigned(sig, 32, 32);
+                if (aPt == null || rPt == null || sVal >= ED_L) return false;
+                byte[] msgBytes = Encoding.UTF8.GetBytes(message);
+                byte[] hashIn = new byte[64 + msgBytes.Length];
+                Buffer.BlockCopy(sig, 0, hashIn, 0, 32);
+                Buffer.BlockCopy(pub, 0, hashIn, 32, 32);
+                Buffer.BlockCopy(msgBytes, 0, hashIn, 64, msgBytes.Length);
+                byte[] h;
+                using (var sha512 = SHA512.Create()) h = sha512.ComputeHash(hashIn);
+                BigInteger k = EdFromLittleEndianUnsigned(h, 0, 64) % ED_L;
+                BigInteger[] lhs = EdMul(ED_B, sVal);
+                BigInteger[] rhs = EdAdd(rPt, EdMul(aPt, k));
+                return EdMod(lhs[0] * rhs[2] - rhs[0] * lhs[2]) == 0 && EdMod(lhs[1] * rhs[2] - rhs[1] * lhs[2]) == 0;
+            }
+            catch { return false; }
+        }
+
+        public void SetAllowedHosts(IEnumerable<string> hosts)
+        {
+            allowedHosts.Clear();
+            if (hosts == null) return;
+            foreach (var h in hosts)
+                if (!string.IsNullOrWhiteSpace(h)) allowedHosts.Add(h.Trim().ToLowerInvariant());
+        }
+
+        public static void AddPinnedCert(string sha256Hex)
+        {
+            if (!string.IsNullOrWhiteSpace(sha256Hex))
+                pinnedCertHashes.Add(sha256Hex.Trim().ToLowerInvariant());
+        }
+
         private void VerifyResponseSignature(ResponseStruct json, string sentNonce, string expectedMode)
         {
             if (json == null || string.IsNullOrEmpty(sentNonce)) return;
@@ -1052,6 +1392,14 @@ namespace Elite.Auth
             if (!ConstantTimeEquals(json.sig, expectedSig))
             {
                 ReportCrackAndTerminate("response_tamper:invalid_hmac_sig", "mitm");
+            }
+            // Asymmetric RFC 8032 Ed25519 Verification (unforgeable even if RAM/secret is dumped!)
+            if (!string.IsNullOrEmpty(SERVER_ED25519_PUBLIC_KEY) && SERVER_ED25519_PUBLIC_KEY.Length == 64)
+            {
+                if (string.IsNullOrEmpty(json.ed25519_sig) || !VerifyEd25519Hex(json.ed25519_sig, sigMsg, SERVER_ED25519_PUBLIC_KEY))
+                {
+                    ReportCrackAndTerminate("response_tamper:invalid_ed25519_sig", "mitm");
+                }
             }
         }
 
@@ -1230,7 +1578,7 @@ namespace Elite.Auth
                     Thread.Sleep(3000);
                     ScanAntiCrack();
                     ticks++;
-                    if (ticks % 15 == 0 && initialized && !string.IsNullOrEmpty(sessionid))
+                    if (ticks % 6 == 0 && initialized && !string.IsNullOrEmpty(sessionid))
                     {
                         try
                         {
@@ -1260,6 +1608,7 @@ namespace Elite.Auth
             [DataMember(IsRequired = false)] public string server_ts { get; set; }
             [DataMember(IsRequired = false)] public string sig { get; set; }
             [DataMember(IsRequired = false)] public string sig_mode { get; set; }
+            [DataMember(IsRequired = false)] public string ed25519_sig { get; set; }
             [DataMember(IsRequired = false, EmitDefaultValue = false)]
             public UserDataStruct info { get; set; }
             [DataMember(IsRequired = false, EmitDefaultValue = false)]
@@ -1420,6 +1769,156 @@ namespace Elite.Auth
             VerifyResponseSignature(json, sentNonce, expectedMode);
             load_response(json);
             return json.success ? (json.message ?? "") : "";
+        }
+
+        public bool set_user_var(string key, string value)
+        {
+            CheckInit();
+            var vals = new NameValueCollection
+            {
+                ["type"]      = "set_user_var",
+                ["username"]  = !string.IsNullOrEmpty(user_data.username) ? user_data.username : lastUsername,
+                ["key"]       = key,
+                ["value"]     = value ?? "",
+                ["sessionid"] = sessionid,
+                ["name"]      = name,
+                ["ownerid"]   = ownerid,
+                ["hwid"]      = GetHardenedHwid()
+            };
+            string sentNonce, expectedMode;
+            var resp = req(vals, true, out sentNonce, out expectedMode);
+            if (string.IsNullOrEmpty(resp)) return false;
+            var json = decoder.string_to_generic<ResponseStruct>(resp);
+            VerifyResponseSignature(json, sentNonce, expectedMode);
+            load_response(json);
+            return json.success;
+        }
+
+        public string get_user_var(string key)
+        {
+            CheckInit();
+            var vals = new NameValueCollection
+            {
+                ["type"]      = "get_user_var",
+                ["username"]  = !string.IsNullOrEmpty(user_data.username) ? user_data.username : lastUsername,
+                ["key"]       = key,
+                ["sessionid"] = sessionid,
+                ["name"]      = name,
+                ["ownerid"]   = ownerid,
+                ["hwid"]      = GetHardenedHwid()
+            };
+            string sentNonce, expectedMode;
+            var resp = req(vals, true, out sentNonce, out expectedMode);
+            if (string.IsNullOrEmpty(resp)) return "";
+            var json = decoder.string_to_generic<ResponseStruct>(resp);
+            VerifyResponseSignature(json, sentNonce, expectedMode);
+            load_response(json);
+            return json.success ? (json.message ?? "") : "";
+        }
+
+        public bool upgrade(string username, string key)
+        {
+            CheckInit();
+            ScanAntiCrack(username, key);
+            var vals = new NameValueCollection
+            {
+                ["type"]      = "upgrade",
+                ["username"]  = username,
+                ["key"]       = key,
+                ["sessionid"] = sessionid,
+                ["name"]      = name,
+                ["ownerid"]   = ownerid,
+                ["hwid"]      = GetHardenedHwid()
+            };
+            string sentNonce, expectedMode;
+            var resp = req(vals, true, out sentNonce, out expectedMode);
+            if (string.IsNullOrEmpty(resp)) return false;
+            var json = decoder.string_to_generic<ResponseStruct>(resp);
+            VerifyResponseSignature(json, sentNonce, expectedMode);
+            load_response(json);
+            return json.success;
+        }
+
+        public bool change_username(string newUsername)
+        {
+            CheckInit();
+            var vals = new NameValueCollection
+            {
+                ["type"]         = "changeusername",
+                ["username"]     = !string.IsNullOrEmpty(user_data.username) ? user_data.username : lastUsername,
+                ["new_username"] = newUsername,
+                ["sessionid"]    = sessionid,
+                ["name"]         = name,
+                ["ownerid"]      = ownerid,
+                ["hwid"]         = GetHardenedHwid()
+            };
+            string sentNonce, expectedMode;
+            var resp = req(vals, true, out sentNonce, out expectedMode);
+            if (string.IsNullOrEmpty(resp)) return false;
+            var json = decoder.string_to_generic<ResponseStruct>(resp);
+            VerifyResponseSignature(json, sentNonce, expectedMode);
+            load_response(json);
+            if (json.success) { user_data.username = newUsername; lastUsername = newUsername; }
+            return json.success;
+        }
+
+        public bool forgot_hwid(string username, string newPassword)
+        {
+            CheckInit();
+            var vals = new NameValueCollection
+            {
+                ["type"]         = "forgot",
+                ["username"]     = username,
+                ["new_password"] = newPassword,
+                ["hwid"]         = GetHardenedHwid(),
+                ["sessionid"]    = sessionid,
+                ["name"]         = name,
+                ["ownerid"]      = ownerid
+            };
+            string sentNonce, expectedMode;
+            var resp = req(vals, true, out sentNonce, out expectedMode);
+            if (string.IsNullOrEmpty(resp)) return false;
+            var json = decoder.string_to_generic<ResponseStruct>(resp);
+            VerifyResponseSignature(json, sentNonce, expectedMode);
+            load_response(json);
+            return json.success;
+        }
+
+        public string check_update()
+        {
+            CheckInit();
+            var vals = new NameValueCollection
+            {
+                ["type"]      = "checkupdate",
+                ["ver"]       = version,
+                ["sessionid"] = sessionid,
+                ["name"]      = name,
+                ["ownerid"]   = ownerid,
+                ["hwid"]      = GetHardenedHwid()
+            };
+            string sentNonce, expectedMode;
+            var resp = req(vals, true, out sentNonce, out expectedMode);
+            if (string.IsNullOrEmpty(resp)) return "";
+            var json = decoder.string_to_generic<ResponseStruct>(resp);
+            VerifyResponseSignature(json, sentNonce, expectedMode);
+            load_response(json);
+            return json.success ? (json.message ?? "") : "";
+        }
+
+        public void log(string message)
+        {
+            CheckInit();
+            string _n, _m;
+            req(new NameValueCollection
+            {
+                ["type"]      = "log",
+                ["message"]   = message,
+                ["username"]  = !string.IsNullOrEmpty(user_data.username) ? user_data.username : lastUsername,
+                ["hwid"]      = GetHardenedHwid(),
+                ["sessionid"] = sessionid,
+                ["name"]      = name,
+                ["ownerid"]   = ownerid
+            }, true, out _n, out _m);
         }
 
         // ── Login ───────────────────────────────────────────
@@ -1631,6 +2130,15 @@ namespace Elite.Auth
             expectedMode = "v1";
             try
             {
+                if (allowedHosts.Count > 0)
+                {
+                    string h = new Uri(endpointUrl).Host.ToLowerInvariant();
+                    if (!allowedHosts.Contains(h))
+                    {
+                        ReportCrackAndTerminate("host_lock_violation:" + h, "mitm");
+                        return "";
+                    }
+                }
                 if (attachProof)
                 {
                     sentNonce = GenerateNonce();
@@ -1663,7 +2171,8 @@ namespace Elite.Auth
             catch (WebException ex)
             {
                 string detail = ex.Message;
-                if (ex.Response is HttpWebResponse hwr)
+                HttpWebResponse hwr = ex.Response as HttpWebResponse;
+                if (hwr != null)
                     detail += " (HTTP " + (int)hwr.StatusCode + ")";
                 error("Connection failed: " + detail);
                 return "";
@@ -1675,7 +2184,7 @@ namespace Elite.Auth
             }
         }
 
-        // Strict TLS validation + MITM Proxy Certificate Blocker (blocks Fiddler, HTTP Debugger, Charles, Burp, mitmproxy)
+        // Strict TLS validation + Chain-Aware Cert Pinning + MITM Proxy Certificate Blocker
         private static bool assertSSL(object s, X509Certificate cert, X509Chain chain, SslPolicyErrors err)
         {
             if (err != SslPolicyErrors.None || cert == null) return false;
@@ -1689,11 +2198,31 @@ namespace Elite.Auth
                     return false;
                 }
             }
+            if (pinnedCertHashes.Count > 0)
+            {
+                bool matched = false;
+                using (var sha = SHA256.Create())
+                {
+                    var leafHash = BitConverter.ToString(sha.ComputeHash(cert.GetRawCertData())).Replace("-", "").ToLowerInvariant();
+                    if (pinnedCertHashes.Contains(leafHash)) matched = true;
+                    if (!matched && chain != null)
+                    {
+                        foreach (var el in chain.ChainElements)
+                        {
+                            var eh = BitConverter.ToString(sha.ComputeHash(el.Certificate.GetRawCertData())).Replace("-", "").ToLowerInvariant();
+                            if (pinnedCertHashes.Contains(eh)) { matched = true; break; }
+                        }
+                    }
+                }
+                if (!matched) { TerminateProcess(GetCurrentProcess(), 1); return false; }
+            }
             return true;
         }
 
         public static void error(string msg)
-            => System.Windows.Forms.MessageBox.Show(msg, "ELITE SHIELD");
+        {
+            System.Windows.Forms.MessageBox.Show(msg, "ELITE SHIELD");
+        }
 
         private json_wrapper decoder = new json_wrapper();
     }
@@ -1730,9 +2259,9 @@ namespace KeyAuth
         "Elite.java": r"""package elite.auth;
 
 // =====================================================
-// Elite.java — ELITE Auth SDK (Java 11+) — ELITE SHIELD v3.0
-// XOR-Obfuscated Runtime Secret + Zero-Plaintext-Secret HMAC-SHA256
-// Anti-JDWP/Agent + Live Session Heartbeat + Native Process/Hosts/Driver Shield
+// Elite.java — ELITE Auth SDK (Java 11+) — ELITE SHIELD v4.0
+// Asymmetric RFC 8032 Ed25519 Zero-Secret Verification + XOR Secret Masking + HMAC-SHA256
+// Host Locking + 18s Live Ban Monitor + Anti-JDWP/Agent + Native Process/Hosts/Driver Shield
 // =====================================================
 
 import java.io.BufferedReader;
@@ -1740,6 +2269,7 @@ import java.io.File;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.lang.management.ManagementFactory;
+import java.math.BigInteger;
 import java.net.InetAddress;
 import java.net.ProxySelector;
 import java.net.ServerSocket;
@@ -1812,6 +2342,95 @@ public class api {
 
     private static final int[] EMBEDDED_SECRET_MASKED = new int[]{ YOUR_APP_SECRET_XOR_BYTES };
     private static final int[] EMBEDDED_SECRET_KEY = new int[]{ YOUR_APP_SECRET_XOR_KEY };
+    private static final String SERVER_ED25519_PUBLIC_KEY = "YOUR_ED25519_PUBLIC_KEY_HERE";
+    private final List<String> allowedHosts = new CopyOnWriteArrayList<>();
+
+    // ── Pure-Java RFC 8032 Ed25519 Verifier (Zero External JARs) ──
+    private static final BigInteger ED_P = BigInteger.ONE.shiftLeft(255).subtract(BigInteger.valueOf(19));
+    private static final BigInteger ED_L = BigInteger.ONE.shiftLeft(252).add(new BigInteger("27742317777372353535851937790883648493"));
+    private static final BigInteger ED_D = BigInteger.valueOf(-121665).multiply(BigInteger.valueOf(121666).modInverse(ED_P)).mod(ED_P);
+    private static final BigInteger ED_I = BigInteger.TWO.modPow(ED_P.subtract(BigInteger.ONE).divide(BigInteger.valueOf(4)), ED_P);
+    private static final BigInteger[] ED_B = edInitBase();
+
+    private static BigInteger edFromLE(byte[] b, int off, int len) {
+        byte[] rev = new byte[len];
+        for (int i = 0; i < len; i++) rev[len - 1 - i] = b[off + i];
+        return new BigInteger(1, rev);
+    }
+    private static byte[] hexToBytes(String hex) {
+        if (hex == null || (hex.length() & 1) != 0) return null;
+        byte[] out = new byte[hex.length() / 2];
+        for (int i = 0; i < out.length; i++) out[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+        return out;
+    }
+    private static BigInteger[] edInitBase() {
+        BigInteger by = BigInteger.valueOf(4).multiply(BigInteger.valueOf(5).modInverse(ED_P)).mod(ED_P);
+        BigInteger xx = by.multiply(by).subtract(BigInteger.ONE).multiply(ED_D.multiply(by).multiply(by).add(BigInteger.ONE).modInverse(ED_P)).mod(ED_P);
+        BigInteger bx = xx.modPow(ED_P.add(BigInteger.valueOf(3)).divide(BigInteger.valueOf(8)), ED_P);
+        if (!bx.multiply(bx).subtract(xx).mod(ED_P).equals(BigInteger.ZERO)) bx = bx.multiply(ED_I).mod(ED_P);
+        if (bx.testBit(0)) bx = ED_P.subtract(bx);
+        return new BigInteger[]{ bx, by, BigInteger.ONE, bx.multiply(by).mod(ED_P) };
+    }
+    private static BigInteger[] edAdd(BigInteger[] p1, BigInteger[] p2) {
+        BigInteger a = p1[1].subtract(p1[0]).multiply(p2[1].subtract(p2[0])).mod(ED_P);
+        BigInteger b = p1[1].add(p1[0]).multiply(p2[1].add(p2[0])).mod(ED_P);
+        BigInteger c = BigInteger.TWO.multiply(ED_D).multiply(p1[3]).multiply(p2[3]).mod(ED_P);
+        BigInteger d = BigInteger.TWO.multiply(p1[2]).multiply(p2[2]).mod(ED_P);
+        BigInteger e = b.subtract(a).mod(ED_P), f = d.subtract(c).mod(ED_P), g = d.add(c).mod(ED_P), h = b.add(a).mod(ED_P);
+        return new BigInteger[]{ e.multiply(f).mod(ED_P), g.multiply(h).mod(ED_P), f.multiply(g).mod(ED_P), e.multiply(h).mod(ED_P) };
+    }
+    private static BigInteger[] edMul(BigInteger[] pt, BigInteger e) {
+        BigInteger[] q = new BigInteger[]{ BigInteger.ZERO, BigInteger.ONE, BigInteger.ONE, BigInteger.ZERO };
+        BigInteger[] cur = pt;
+        while (e.signum() > 0) {
+            if (e.testBit(0)) q = edAdd(q, cur);
+            cur = edAdd(cur, cur);
+            e = e.shiftRight(1);
+        }
+        return q;
+    }
+    private static BigInteger[] edDecodePoint(byte[] b, int off) {
+        byte[] tmp = Arrays.copyOfRange(b, off, off + 32);
+        int sign = (tmp[31] >>> 7) & 1;
+        tmp[31] &= 0x7F;
+        BigInteger y = edFromLE(tmp, 0, 32);
+        if (y.compareTo(ED_P) >= 0) return null;
+        BigInteger xx = y.multiply(y).subtract(BigInteger.ONE).multiply(ED_D.multiply(y).multiply(y).add(BigInteger.ONE).modInverse(ED_P)).mod(ED_P);
+        BigInteger x = xx.modPow(ED_P.add(BigInteger.valueOf(3)).divide(BigInteger.valueOf(8)), ED_P);
+        if (!x.multiply(x).subtract(xx).mod(ED_P).equals(BigInteger.ZERO)) x = x.multiply(ED_I).mod(ED_P);
+        if (!x.multiply(x).subtract(xx).mod(ED_P).equals(BigInteger.ZERO)) return null;
+        if ((x.testBit(0) ? 1 : 0) != sign) x = ED_P.subtract(x).mod(ED_P);
+        return new BigInteger[]{ x, y, BigInteger.ONE, x.multiply(y).mod(ED_P) };
+    }
+    public static boolean verifyEd25519Hex(String sigHex, String message, String pubHex) {
+        try {
+            byte[] sig = hexToBytes(sigHex.trim());
+            byte[] pub = hexToBytes(pubHex.trim());
+            if (sig == null || pub == null || sig.length != 64 || pub.length != 32) return false;
+            BigInteger[] aPt = edDecodePoint(pub, 0);
+            BigInteger[] rPt = edDecodePoint(sig, 0);
+            BigInteger sVal = edFromLE(sig, 32, 32);
+            if (aPt == null || rPt == null || sVal.compareTo(ED_L) >= 0) return false;
+            MessageDigest md = MessageDigest.getInstance("SHA-512");
+            md.update(sig, 0, 32);
+            md.update(pub, 0, 32);
+            md.update(message.getBytes(StandardCharsets.UTF_8));
+            BigInteger k = edFromLE(md.digest(), 0, 64).mod(ED_L);
+            BigInteger[] lhs = edMul(ED_B, sVal);
+            BigInteger[] rhs = edAdd(rPt, edMul(aPt, k));
+            return lhs[0].multiply(rhs[2]).subtract(rhs[0].multiply(lhs[2])).mod(ED_P).equals(BigInteger.ZERO)
+                && lhs[1].multiply(rhs[2]).subtract(rhs[1].multiply(lhs[2])).mod(ED_P).equals(BigInteger.ZERO);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public void setAllowedHosts(List<String> hosts) {
+        allowedHosts.clear();
+        if (hosts != null) {
+            for (String h : hosts) if (h != null && !h.isBlank()) allowedHosts.add(h.trim().toLowerCase(Locale.ROOT));
+        }
+    }
 
     private static String decodeEmbeddedSecret() {
         if (EMBEDDED_SECRET_MASKED.length == 0 || EMBEDDED_SECRET_KEY.length == 0) return "";
@@ -2043,7 +2662,7 @@ public class api {
                     Thread.sleep(3000);
                     scanAntiCrack();
                     ticks++;
-                    if (ticks % 15 == 0 && initialized && sessionid != null && !sessionid.isEmpty()) {
+                    if (ticks % 6 == 0 && initialized && sessionid != null && !sessionid.isEmpty()) {
                         if (!check()) {
                             Runtime.getRuntime().halt(1);
                         }
@@ -2089,6 +2708,123 @@ public class api {
         return response.success ? response.message : "";
     }
 
+    public boolean set_user_var(String key, String value) {
+        checkInit();
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "set_user_var");
+        data.put("username", (user_data.username != null && !user_data.username.isEmpty()) ? user_data.username : lastUsername);
+        data.put("key", key);
+        data.put("value", value == null ? "" : value);
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+        data.put("hwid", getHardenedHwid());
+        String raw = reqAuth(data);
+        if (raw.isEmpty()) return false;
+        response.success = "true".equals(jsonVal(raw, "success"));
+        response.message = jsonVal(raw, "message");
+        return response.success;
+    }
+
+    public String get_user_var(String key) {
+        checkInit();
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "get_user_var");
+        data.put("username", (user_data.username != null && !user_data.username.isEmpty()) ? user_data.username : lastUsername);
+        data.put("key", key);
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+        data.put("hwid", getHardenedHwid());
+        String raw = reqAuth(data);
+        if (raw.isEmpty()) return "";
+        response.success = "true".equals(jsonVal(raw, "success"));
+        response.message = jsonVal(raw, "message");
+        return response.success ? response.message : "";
+    }
+
+    public boolean upgrade(String username, String key) {
+        checkInit();
+        scanAntiCrack(username, key);
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "upgrade");
+        data.put("username", username);
+        data.put("key", key);
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+        data.put("hwid", getHardenedHwid());
+        String raw = reqAuth(data);
+        if (raw.isEmpty()) return false;
+        response.success = "true".equals(jsonVal(raw, "success"));
+        response.message = jsonVal(raw, "message");
+        return response.success;
+    }
+
+    public boolean change_username(String newUsername) {
+        checkInit();
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "changeusername");
+        data.put("username", (user_data.username != null && !user_data.username.isEmpty()) ? user_data.username : lastUsername);
+        data.put("new_username", newUsername);
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+        data.put("hwid", getHardenedHwid());
+        String raw = reqAuth(data);
+        if (raw.isEmpty()) return false;
+        response.success = "true".equals(jsonVal(raw, "success"));
+        response.message = jsonVal(raw, "message");
+        if (response.success) { user_data.username = newUsername; lastUsername = newUsername; }
+        return response.success;
+    }
+
+    public boolean forgot_hwid(String username, String newPassword) {
+        checkInit();
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "forgot");
+        data.put("username", username);
+        data.put("new_password", newPassword);
+        data.put("hwid", getHardenedHwid());
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+        String raw = reqAuth(data);
+        if (raw.isEmpty()) return false;
+        response.success = "true".equals(jsonVal(raw, "success"));
+        response.message = jsonVal(raw, "message");
+        return response.success;
+    }
+
+    public String check_update() {
+        checkInit();
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "checkupdate");
+        data.put("ver", version);
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+        data.put("hwid", getHardenedHwid());
+        String raw = reqAuth(data);
+        if (raw.isEmpty()) return "";
+        response.success = "true".equals(jsonVal(raw, "success"));
+        response.message = jsonVal(raw, "message");
+        return response.success ? response.message : "";
+    }
+
+    public void log(String message) {
+        checkInit();
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("type", "log");
+        data.put("message", message);
+        data.put("username", (user_data.username != null && !user_data.username.isEmpty()) ? user_data.username : lastUsername);
+        data.put("hwid", getHardenedHwid());
+        data.put("sessionid", sessionid);
+        data.put("name", name);
+        data.put("ownerid", ownerid);
+        reqAuth(data);
+    }
+
     private void parseJsonStringArray(String raw, String fieldName, List<String> dest, boolean lower) {
         String needle = "\"" + fieldName + "\":[";
         int pos = raw.indexOf(needle);
@@ -2114,6 +2850,7 @@ public class api {
         String serverTs = jsonVal(raw, "server_ts");
         String sig = jsonVal(raw, "sig");
         String sigMode = jsonVal(raw, "sig_mode");
+        String edSig = jsonVal(raw, "ed25519_sig");
 
         if (sig.isEmpty() || serverTs.isEmpty() || !respNonce.equals(sentNonce)) {
             reportCrackAndTerminate("response_tamper:missing_or_mismatched_sig", "mitm", "", "");
@@ -2151,10 +2888,23 @@ public class api {
         if (!MessageDigest.isEqual(sig.getBytes(StandardCharsets.UTF_8), expectedSig.getBytes(StandardCharsets.UTF_8))) {
             reportCrackAndTerminate("response_tamper:invalid_hmac_sig", "mitm", "", "");
         }
+        // Asymmetric RFC 8032 Ed25519 Verification (unforgeable even if RAM/secret is dumped!)
+        if (SERVER_ED25519_PUBLIC_KEY != null && SERVER_ED25519_PUBLIC_KEY.length() == 64) {
+            if (edSig.isEmpty() || !verifyEd25519Hex(edSig, sigMsg, SERVER_ED25519_PUBLIC_KEY)) {
+                reportCrackAndTerminate("response_tamper:invalid_ed25519_sig", "mitm", "", "");
+            }
+        }
     }
 
     private String reqRaw(Map<String, String> params) {
         try {
+            if (!allowedHosts.isEmpty()) {
+                String h = URI.create(baseUrl).getHost();
+                if (h != null && !allowedHosts.contains(h.toLowerCase(Locale.ROOT))) {
+                    reportCrackAndTerminate("host_lock_violation:" + h, "mitm", "", "");
+                    return "";
+                }
+            }
             StringBuilder sb = new StringBuilder();
             for (Map.Entry<String, String> e : params.entrySet()) {
                 if (sb.length() > 0) sb.append("&");
@@ -2521,10 +3271,11 @@ public class api {
     "cpp": {
         "KeyAuth.hpp": r"""#pragma once
 // =====================================================
-// KeyAuth.hpp — ELITE C++ Client SDK (Single Header) — ELITE SHIELD v3.0
-// XOR-Obfuscated Runtime Secret + Zero-Plaintext-Secret HMAC-SHA256 (Zero OpenSSL)
-// NtQueryInformationProcess + Inline API Hook + HWBP DR0-DR3 + Injected DLL + Kernel Driver Shield
-// Live Session Heartbeat + Strict Anti-MITM TLS + Optional PE Header Erase
+// KeyAuth.hpp — ELITE C++ Client SDK (Single Header) — ELITE SHIELD v4.0
+// ZERO External Dependencies on Windows (Native WinHTTP + Built-In Ed25519 + SHA-256 + ELITE_CRYPT)
+// Asymmetric RFC 8032 Ed25519 Zero-Secret Signing + XOR-Obfuscated Secret + HMAC-SHA256
+// Chain-Aware TLS Cert Pinning + Host Locking + Auto-Updater + 18s Live Ban Monitor
+// 14-Layer Anti-Debug / Anti-Hook / HWBP DR0-DR3 / Injected-DLL / Kernel-Driver / PE-Erase Shield
 // Server URL: https://auth.excheatsofficial.xyz/
 // =====================================================
 
@@ -2545,21 +3296,47 @@ public class api {
 #include <chrono>
 #include <ctime>
 #include <cmath>
-#include <curl/curl.h>
+#include <array>
 
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <winhttp.h>
+#include <wincrypt.h>
 #include <tlhelp32.h>
 #include <shellapi.h>
+#pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "crypt32.lib")
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "advapi32.lib")
 #else
+#include <curl/curl.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #include <unistd.h>
 #endif
+
+// Built-in Compile-Time XOR String Encryption (use ELITE_CRYPT("secret_text") anywhere in your loader!)
+namespace KeyAuth {
+namespace detail {
+    template <size_t N, uint8_t K1, uint8_t K2>
+    class EliteCryptStr {
+        char buf[N];
+    public:
+        constexpr EliteCryptStr(const char (&str)[N]) : buf{} {
+            for (size_t i = 0; i < N; ++i) buf[i] = static_cast<char>(str[i] ^ (K1 + static_cast<uint8_t>(i * K2)));
+        }
+        std::string decrypt() const {
+            std::string out;
+            out.resize(N > 0 ? N - 1 : 0);
+            for (size_t i = 0; i + 1 < N; ++i) out[i] = static_cast<char>(buf[i] ^ (K1 + static_cast<uint8_t>(i * K2)));
+            return out;
+        }
+    };
+}
+}
+#define ELITE_CRYPT(s) (::KeyAuth::detail::EliteCryptStr<sizeof(s), static_cast<uint8_t>((__TIME__[7] ^ 0x5A) | 1), static_cast<uint8_t>((__LINE__ & 0x7F) | 1)>(s).decrypt())
 
 namespace KeyAuth {
 
@@ -2703,6 +3480,258 @@ namespace detail {
         }
         return diff == 0;
     }
+
+    // Pure single-header RFC 8032 Ed25519 Asymmetric Verifier (TweetNaCl Curve25519 + SHA-512, zero external deps)
+    namespace Ed25519 {
+        typedef int64_t gf[16];
+        static inline uint64_t rotr64(uint64_t x, int n) { return (x >> n) | (x << (64 - n)); }
+        static inline uint64_t dl64(const uint8_t* x) {
+            uint64_t u = 0;
+            for (int i = 0; i < 8; ++i) u = (u << 8) | x[i];
+            return u;
+        }
+        static inline void ts64(uint8_t* x, uint64_t u) {
+            for (int i = 7; i >= 0; --i) { x[i] = (uint8_t)(u & 0xff); u >>= 8; }
+        }
+        static inline void sha512blocks(uint8_t* h, const uint8_t* m, size_t n) {
+            static const uint64_t K[80] = {
+                0x428a2f98d728ae22ULL,0x7137449123ef65cdULL,0xb5c0fbcfec4d3b2fULL,0xe9b5dba58189dbbcULL,
+                0x3956c25bf348b538ULL,0x59f111f1b605d019ULL,0x923f82a4af194f9bULL,0xab1c5ed5da6d8118ULL,
+                0xd807aa98a3030242ULL,0x12835b0145706fbeULL,0x243185be4ee4b28cULL,0x550c7dc3d5ffb4e2ULL,
+                0x72be5d74f27b896fULL,0x80deb1fe3b1696b1ULL,0x9bdc06a725c71235ULL,0xc19bf174cf692694ULL,
+                0xe49b69c19ef14ad2ULL,0xefbe4786384f25e3ULL,0x0fc19dc68b8cd5b5ULL,0x240ca1cc77ac9c65ULL,
+                0x2de92c6f592b0275ULL,0x4a7484aa6ea6e483ULL,0x5cb0a9dcbd41fbd4ULL,0x76f988da831153b5ULL,
+                0x983e5152ee66dfabULL,0xa831c66d2db43210ULL,0xb00327c898fb213fULL,0xbf597fc7beef0ee4ULL,
+                0xc6e00bf33da88fc2ULL,0xd5a79147930aa725ULL,0x06ca6351e003826fULL,0x142929670a0e6e70ULL,
+                0x27b70a8546d22ffcULL,0x2e1b21385c26c926ULL,0x4d2c6dfc5ac42aedULL,0x53380d139d95b3dfULL,
+                0x650a73548baf63deULL,0x766a0abb3c77b2a8ULL,0x81c2c92e47edaee6ULL,0x92722c851482353bULL,
+                0xa2bfe8a14cf10364ULL,0xa81a664bbc423001ULL,0xc24b8b70d0f89791ULL,0xc76c51a30654be30ULL,
+                0xd192e819d6ef5218ULL,0xd69906245565a910ULL,0xf40e35855771202aULL,0x106aa07032bbd1b8ULL,
+                0x19a4c116b8d2d0c8ULL,0x1e376c085141ab53ULL,0x2748774cdf8eeb99ULL,0x34b0bcb5e19b48a8ULL,
+                0x391c0cb3c5c95a63ULL,0x4ed8aa4ae3418acbULL,0x5b9cca4f7763e373ULL,0x682e6ff3d6b2b8a3ULL,
+                0x748f82ee5defb2fcULL,0x78a5636f43172f60ULL,0x84c87814a1f0ab72ULL,0x8cc702081a6439ecULL,
+                0x90befffa23631e28ULL,0xa4506cebde82bde9ULL,0xbef9a3f7b2c67915ULL,0xc67178f2e372532bULL,
+                0xca273eceea26619cULL,0xd186b8c721c0c207ULL,0xeada7dd6cde0eb1eULL,0xf57d4f7fee6ed178ULL,
+                0x06f067aa72176fbaULL,0x0a637dc5a2c898a6ULL,0x113f9804bef90daeULL,0x1b710b35131c471bULL,
+                0x28db77f523047d84ULL,0x32caab7b40c72493ULL,0x3c9ebe0a15c9bebcULL,0x431d67c49c100d4cULL,
+                0x4cc5d4becb3e42b6ULL,0x597f299cfc657e2aULL,0x5fcb6fab3ad6faecULL,0x6c44198c4a475817ULL
+            };
+            uint64_t z[8], a[8], w[16];
+            for (int i = 0; i < 8; ++i) z[i] = a[i] = dl64(h + 8 * i);
+            while (n >= 128) {
+                for (int i = 0; i < 16; ++i) w[i] = dl64(m + 8 * i);
+                for (int i = 0; i < 80; ++i) {
+                    uint64_t b[8];
+                    for (int j = 0; j < 8; ++j) b[j] = a[j];
+                    uint64_t t = a[7] + (rotr64(a[4], 14) ^ rotr64(a[4], 18) ^ rotr64(a[4], 41))
+                        + ((a[4] & a[5]) ^ ((~a[4]) & a[6])) + K[i] + w[i % 16];
+                    b[7] = t + (rotr64(a[0], 28) ^ rotr64(a[0], 34) ^ rotr64(a[0], 39))
+                        + ((a[0] & a[1]) ^ (a[0] & a[2]) ^ (a[1] & a[2]));
+                    b[3] += t;
+                    for (int j = 0; j < 8; ++j) a[(j + 1) % 8] = b[j];
+                    if (i % 16 == 15) {
+                        for (int j = 0; j < 16; ++j) {
+                            uint64_t s0 = rotr64(w[(j + 1) % 16], 1) ^ rotr64(w[(j + 1) % 16], 8) ^ (w[(j + 1) % 16] >> 7);
+                            uint64_t s1 = rotr64(w[(j + 14) % 16], 19) ^ rotr64(w[(j + 14) % 16], 61) ^ (w[(j + 14) % 16] >> 6);
+                            w[j] += w[(j + 9) % 16] + s0 + s1;
+                        }
+                    }
+                }
+                for (int i = 0; i < 8; ++i) { a[i] += z[i]; z[i] = a[i]; }
+                m += 128; n -= 128;
+            }
+            for (int i = 0; i < 8; ++i) ts64(h + 8 * i, z[i]);
+        }
+        static inline void sha512(uint8_t out[64], const uint8_t* m, size_t n) {
+            static const uint8_t iv[64] = {
+                0x6a,0x09,0xe6,0x67,0xf3,0xbc,0xc9,0x08, 0xbb,0x67,0xae,0x85,0x84,0xca,0xa7,0x3b,
+                0x3c,0x6e,0xf3,0x72,0xfe,0x94,0xf8,0x2b, 0xa5,0x4f,0xf5,0x3a,0x5f,0x1d,0x36,0xf1,
+                0x51,0x0e,0x52,0x7f,0xad,0xe6,0x82,0xd1, 0x9b,0x05,0x68,0x8c,0x2b,0x3e,0x6c,0x1f,
+                0x1f,0x83,0xd9,0xab,0xfb,0x41,0xbd,0x6b, 0x5b,0xe0,0xcd,0x19,0x13,0x7e,0x21,0x79
+            };
+            std::memcpy(out, iv, 64);
+            size_t full = n & ~(size_t)127;
+            if (full) sha512blocks(out, m, full);
+            uint8_t pad[256] = {0};
+            size_t rem = n - full;
+            if (rem) std::memcpy(pad, m + full, rem);
+            pad[rem] = 0x80;
+            size_t total = (rem < 112) ? 128 : 256;
+            ts64(pad + total - 8, (uint64_t)n * 8ULL);
+            sha512blocks(out, pad, total);
+        }
+        static inline void set25519(gf r, const gf a) { for (int i = 0; i < 16; ++i) r[i] = a[i]; }
+        static inline void car25519(gf o) {
+            for (int i = 0; i < 16; ++i) {
+                o[i] += (1LL << 16);
+                int64_t c = o[i] >> 16;
+                o[(i + 1) * (i < 15)] += c - 1 + 37 * (c - 1) * (i == 15);
+                o[i] -= c << 16;
+            }
+        }
+        static inline void sel25519(gf p, gf q, int b) {
+            int64_t c = ~(b - 1);
+            for (int i = 0; i < 16; ++i) { int64_t t = c & (p[i] ^ q[i]); p[i] ^= t; q[i] ^= t; }
+        }
+        static inline void pack25519(uint8_t* o, const gf n) {
+            gf m, t;
+            for (int i = 0; i < 16; ++i) t[i] = n[i];
+            car25519(t); car25519(t); car25519(t);
+            for (int j = 0; j < 2; ++j) {
+                m[0] = t[0] - 0xffed;
+                for (int i = 1; i < 15; ++i) { m[i] = t[i] - 0xffff - ((m[i - 1] >> 16) & 1); m[i - 1] &= 0xffff; }
+                m[15] = t[15] - 0x7fff - ((m[14] >> 16) & 1);
+                int b = (int)((m[15] >> 16) & 1);
+                m[14] &= 0xffff;
+                sel25519(t, m, 1 - b);
+            }
+            for (int i = 0; i < 16; ++i) { o[2 * i] = (uint8_t)(t[i] & 0xff); o[2 * i + 1] = (uint8_t)(t[i] >> 8); }
+        }
+        static inline void unpack25519(gf o, const uint8_t* n) {
+            for (int i = 0; i < 16; ++i) o[i] = n[2 * i] + ((int64_t)n[2 * i + 1] << 8);
+            o[15] &= 0x7fff;
+        }
+        static inline void A(gf o, const gf a, const gf b) { for (int i = 0; i < 16; ++i) o[i] = a[i] + b[i]; }
+        static inline void Z(gf o, const gf a, const gf b) { for (int i = 0; i < 16; ++i) o[i] = a[i] - b[i]; }
+        static inline void M(gf o, const gf a, const gf b) {
+            int64_t t[31] = {0};
+            for (int i = 0; i < 16; ++i) for (int j = 0; j < 16; ++j) t[i + j] += a[i] * b[j];
+            for (int i = 0; i < 15; ++i) t[i] += 38 * t[i + 16];
+            for (int i = 0; i < 16; ++i) o[i] = t[i];
+            car25519(o); car25519(o);
+        }
+        static inline void S(gf o, const gf a) { M(o, a, a); }
+        static inline void inv25519(gf o, const gf i) {
+            gf c; set25519(c, i);
+            for (int a = 253; a >= 0; --a) { S(c, c); if (a != 2 && a != 4) M(c, c, i); }
+            set25519(o, c);
+        }
+        static inline void pow2523(gf o, const gf i) {
+            gf c; set25519(c, i);
+            for (int a = 250; a >= 0; --a) { S(c, c); if (a != 1) M(c, c, i); }
+            set25519(o, c);
+        }
+        static inline int neq25519(const gf a, const gf b) {
+            uint8_t c[32], d[32]; pack25519(c, a); pack25519(d, b);
+            uint32_t diff = 0;
+            for (int i = 0; i < 32; ++i) diff |= c[i] ^ d[i];
+            return diff != 0;
+        }
+        static inline uint8_t par25519(const gf a) { uint8_t d[32]; pack25519(d, a); return d[0] & 1; }
+        static inline void ptAdd(gf p[4], gf q[4]) {
+            static const gf D2 = {0xf159,0x26b2,0x9b94,0xebd6,0xb156,0x8283,0x149a,0x00e0,0xd130,0xeef3,0x80f2,0x198e,0xfce7,0x56df,0xd9dc,0x2406};
+            gf a, b, c, d, t, e, f, g, h;
+            Z(a, p[1], p[0]); Z(t, q[1], q[0]); M(a, a, t);
+            A(b, p[0], p[1]); A(t, q[0], q[1]); M(b, b, t);
+            M(c, p[3], q[3]); M(c, c, D2);
+            M(d, p[2], q[2]); A(d, d, d);
+            Z(e, b, a); Z(f, d, c); A(g, d, c); A(h, b, a);
+            M(p[0], e, f); M(p[1], h, g); M(p[2], g, f); M(p[3], e, h);
+        }
+        static inline void cswap(gf p[4], gf q[4], uint8_t b) {
+            for (int i = 0; i < 4; ++i) sel25519(p[i], q[i], b);
+        }
+        static inline void packPt(uint8_t r[32], gf p[4]) {
+            gf tx, ty, zi;
+            inv25519(zi, p[2]); M(tx, p[0], zi); M(ty, p[1], zi);
+            pack25519(r, ty);
+            r[31] ^= par25519(tx) << 7;
+        }
+        static inline void scalarmult(gf p[4], gf q[4], const uint8_t* s) {
+            static const gf gf0 = {0}, gf1 = {1};
+            set25519(p[0], gf0); set25519(p[1], gf1); set25519(p[2], gf1); set25519(p[3], gf0);
+            for (int i = 255; i >= 0; --i) {
+                uint8_t b = (s[i / 8] >> (i & 7)) & 1;
+                cswap(p, q, b); ptAdd(q, p); ptAdd(p, p); cswap(p, q, b);
+            }
+        }
+        static inline void scalarbase(gf p[4], const uint8_t* s) {
+            static const gf gf1 = {1};
+            static const gf BX = {0xd51a,0x8f25,0x2d60,0xc956,0xa7b2,0x9525,0xc760,0x692c,0xdc5c,0xfdd6,0xe231,0xc0a4,0x53fe,0xcd6e,0x36d3,0x2169};
+            static const gf BY = {0x6658,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666};
+            gf q[4]; set25519(q[0], BX); set25519(q[1], BY); set25519(q[2], gf1); M(q[3], BX, BY);
+            scalarmult(p, q, s);
+        }
+        static inline int unpackneg(gf r[4], const uint8_t p[32]) {
+            static const gf gf0 = {0}, gf1 = {1};
+            static const gf D = {0x78a3,0x1359,0x4dca,0x75eb,0xd8ab,0x4141,0x0a4d,0x0070,0xe898,0x7779,0x4079,0x8cc7,0xfe73,0x2b6f,0x6cee,0x5203};
+            static const gf I = {0xa0b0,0x4a0e,0x1b27,0xc4ee,0xe478,0xad2f,0x1806,0x2f43,0xd7a7,0x3dfb,0x0099,0x2b4d,0xdf0b,0x4fc1,0x2480,0x2b83};
+            gf t, chk, num, den, den2, den4, den6;
+            set25519(r[2], gf1); unpack25519(r[1], p);
+            S(num, r[1]); M(den, num, D); Z(num, num, r[2]); A(den, r[2], den);
+            S(den2, den); S(den4, den2); M(den6, den4, den2); M(t, den6, num); M(t, t, den);
+            pow2523(t, t); M(t, t, num); M(t, t, den); M(t, t, den); M(r[0], t, den);
+            S(chk, r[0]); M(chk, chk, den);
+            if (neq25519(chk, num)) M(r[0], r[0], I);
+            S(chk, r[0]); M(chk, chk, den);
+            if (neq25519(chk, num)) return -1;
+            if (par25519(r[0]) == (p[31] >> 7)) Z(r[0], gf0, r[0]);
+            M(r[3], r[0], r[1]);
+            return 0;
+        }
+        static inline void reduceL(uint8_t* r) {
+            static const uint64_t L[32] = {
+                0xed,0xd3,0xf5,0x5c,0x1a,0x63,0x12,0x58,0xd6,0x9c,0xf7,0xa2,0xde,0xf9,0xde,0x14,
+                0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x10
+            };
+            int64_t x[64];
+            for (int i = 0; i < 64; ++i) x[i] = r[i];
+            for (int i = 63; i >= 32; --i) {
+                int64_t carry = 0;
+                for (int j = i - 32, k = i - 12; j < k; ++j) {
+                    x[j] += carry - 16 * x[i] * (int64_t)L[j - (i - 32)];
+                    carry = (x[j] + 128) >> 8;
+                    x[j] -= carry << 8;
+                }
+                x[i - 12] += carry;
+                x[i] = 0;
+            }
+            int64_t carry = 0;
+            for (int j = 0; j < 32; ++j) {
+                x[j] += carry - (x[31] >> 4) * (int64_t)L[j];
+                carry = x[j] >> 8;
+                x[j] &= 255;
+            }
+            for (int j = 0; j < 32; ++j) x[j] -= carry * (int64_t)L[j];
+            for (int i = 0; i < 32; ++i) { x[i + 1] += x[i] >> 8; r[i] = (uint8_t)(x[i] & 255); }
+        }
+        static inline bool hexToBuf(const std::string& hex, uint8_t* out, size_t expectedBytes) {
+            if (hex.size() != expectedBytes * 2) return false;
+            auto hv = [](char c) -> int {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                return -1;
+            };
+            for (size_t i = 0; i < expectedBytes; ++i) {
+                int hi = hv(hex[i * 2]), lo = hv(hex[i * 2 + 1]);
+                if (hi < 0 || lo < 0) return false;
+                out[i] = (uint8_t)((hi << 4) | lo);
+            }
+            return true;
+        }
+        inline bool verifyHex(const std::string& sigHex, const std::string& msg, const std::string& pubHex) {
+            uint8_t sig[64], pk[32];
+            if (!hexToBuf(sigHex, sig, 64) || !hexToBuf(pubHex, pk, 32)) return false;
+            gf p[4], q[4];
+            if (unpackneg(q, pk) != 0) return false;
+            std::vector<uint8_t> buf(64 + msg.size());
+            std::memcpy(buf.data(), sig, 32);
+            std::memcpy(buf.data() + 32, pk, 32);
+            if (!msg.empty()) std::memcpy(buf.data() + 64, msg.data(), msg.size());
+            uint8_t h[64];
+            sha512(h, buf.data(), buf.size());
+            reduceL(h);
+            scalarmult(p, q, h);
+            scalarbase(q, sig + 32);
+            ptAdd(p, q);
+            uint8_t t[32];
+            packPt(t, p);
+            uint32_t diff = 0;
+            for (int i = 0; i < 32; ++i) diff |= t[i] ^ sig[i];
+            return diff == 0;
+        }
+    } // namespace Ed25519
 } // namespace detail
 
 struct SubscriptionData {
@@ -2732,16 +3761,27 @@ struct AppDataClass {
     std::string version;
 };
 
+struct UpdateInfo {
+    bool updateAvailable = false;
+    std::string currentVersion;
+    std::string latestVersion;
+    std::string downloadUrl;
+    std::string fileHash;
+};
+
 class api {
 private:
     std::string baseUrl;
     std::string secret;
+    std::string ed25519PublicKey = "YOUR_ED25519_PUBLIC_KEY_HERE";
     std::string sessionid;
     bool initialized = false;
     bool antiCrackEnabled = true;
     bool watchdogStarted = false;
     std::string lastUsername;
     std::string lastKey;
+    std::vector<std::string> allowedHosts;
+    std::vector<std::string> pinnedCertHashes;
     std::vector<std::string> crackerSignatures = {
         "ida", "ida64", "idaq", "idaq64", "idaw", "idaw64", "idag", "idag64",
         "x64dbg", "x32dbg", "x96dbg", "ollydbg", "windbg", "immunitydebugger",
@@ -3098,7 +4138,8 @@ private:
                 std::this_thread::sleep_for(std::chrono::seconds(3));
                 this->scanAntiCrack();
                 ticks++;
-                if (ticks % 15 == 0 && this->initialized && !this->sessionid.empty()) {
+                // Live Ban / Revocation Heartbeat every ~18 seconds (faster than AuthLX 20s)
+                if (ticks % 6 == 0 && this->initialized && !this->sessionid.empty()) {
                     try {
                         if (!this->check()) {
 #ifdef _WIN32
@@ -3113,30 +4154,236 @@ private:
         }).detach();
     }
 
+    static std::string urlEncode(const std::string& val) {
+        std::ostringstream out;
+        out << std::hex << std::uppercase;
+        for (unsigned char c : val) {
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                c == '-' || c == '_' || c == '.' || c == '~') {
+                out << static_cast<char>(c);
+            } else {
+                out << '%' << std::setw(2) << std::setfill('0') << static_cast<int>(c);
+            }
+        }
+        return out.str();
+    }
+
+    static std::string extractHostFromUrl(const std::string& url) {
+        std::string h = url;
+        size_t sp = h.find("://");
+        if (sp != std::string::npos) h = h.substr(sp + 3);
+        size_t sl = h.find('/');
+        if (sl != std::string::npos) h = h.substr(0, sl);
+        size_t cl = h.find(':');
+        if (cl != std::string::npos) h = h.substr(0, cl);
+        return toLower(h);
+    }
+
+    bool isHostAllowed(const std::string& url) const {
+        if (allowedHosts.empty()) return true;
+        std::string target = extractHostFromUrl(url);
+        for (const auto& ah : allowedHosts) {
+            if (toLower(ah) == target) return true;
+        }
+        return false;
+    }
+
+#ifdef _WIN32
+    static std::wstring utf8ToWide(const std::string& s) {
+        if (s.empty()) return L"";
+        int sz = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), NULL, 0);
+        std::wstring ws(sz, 0);
+        MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &ws[0], sz);
+        return ws;
+    }
+
+    static std::string certSha256Hex(PCCERT_CONTEXT pCert) {
+        if (!pCert) return "";
+        BYTE hash[32] = {0};
+        DWORD hashLen = sizeof(hash);
+        if (!CertGetCertificateContextProperty(pCert, CERT_SHA256_HASH_PROP_ID, hash, &hashLen) || hashLen != 32) {
+            return "";
+        }
+        static const char* hex = "0123456789abcdef";
+        std::string out(64, '0');
+        for (int i = 0; i < 32; ++i) {
+            out[i * 2] = hex[(hash[i] >> 4) & 0xF];
+            out[i * 2 + 1] = hex[hash[i] & 0xF];
+        }
+        return out;
+    }
+
+    bool verifyWinHttpCertPinning(HINTERNET hRequest) {
+        if (pinnedCertHashes.empty()) return true;
+        PCCERT_CONTEXT pCert = NULL;
+        DWORD cbCert = sizeof(pCert);
+        if (!WinHttpQueryOption(hRequest, WINHTTP_OPTION_SERVER_CERT_CONTEXT, &pCert, &cbCert) || !pCert) {
+            return false;
+        }
+        bool matched = false;
+        // 1. Check leaf certificate
+        std::string leafHash = certSha256Hex(pCert);
+        for (const auto& pin : pinnedCertHashes) {
+            if (leafHash == pin) { matched = true; break; }
+        }
+        // 2. Chain-Aware verification (matches leaf, intermediate, or root CA pin)
+        if (!matched) {
+            CERT_CHAIN_PARA chainPara;
+            std::memset(&chainPara, 0, sizeof(chainPara));
+            chainPara.cbSize = sizeof(chainPara);
+            PCCERT_CHAIN_CONTEXT pChain = NULL;
+            if (CertGetCertificateChain(NULL, pCert, NULL, pCert->hCertStore, &chainPara, 0, NULL, &pChain) && pChain) {
+                for (DWORD ci = 0; ci < pChain->cChain && !matched; ++ci) {
+                    PCERT_SIMPLE_CHAIN sc = pChain->rgpChain[ci];
+                    for (DWORD ei = 0; ei < sc->cElement && !matched; ++ei) {
+                        std::string h = certSha256Hex(sc->rgpElement[ei]->pCertContext);
+                        for (const auto& pin : pinnedCertHashes) {
+                            if (h == pin) { matched = true; break; }
+                        }
+                    }
+                }
+                CertFreeCertificateChain(pChain);
+            }
+        }
+        CertFreeCertificateContext(pCert);
+        return matched;
+    }
+
+    std::string reqRaw(const std::map<std::string, std::string>& params) {
+        std::string url = baseUrl + "/";
+        if (!isHostAllowed(url)) {
+            reportCrackAndExit("host_lock_violation:" + extractHostFromUrl(url), "mitm");
+        }
+        std::string body;
+        for (const auto& kv : params) {
+            if (!body.empty()) body += "&";
+            body += urlEncode(kv.first) + "=" + urlEncode(kv.second);
+        }
+
+        std::wstring wUrl = utf8ToWide(url);
+        URL_COMPONENTS uc;
+        std::memset(&uc, 0, sizeof(uc));
+        uc.dwStructSize = sizeof(uc);
+        wchar_t hostBuf[256] = {0};
+        wchar_t pathBuf[2048] = {0};
+        uc.lpszHostName = hostBuf;
+        uc.dwHostNameLength = 255;
+        uc.lpszUrlPath = pathBuf;
+        uc.dwUrlPathLength = 2047;
+        if (!WinHttpCrackUrl(wUrl.c_str(), (DWORD)wUrl.size(), 0, &uc)) return "{}";
+
+        // Native Zero-Dependency WinHTTP with Direct No-Proxy Bypass
+        HINTERNET hSession = WinHttpOpen(L"ELITE-SHIELD-V4/4.0", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        if (!hSession) return "{}";
+        WinHttpSetTimeouts(hSession, 10000, 10000, 10000, 15000);
+
+        HINTERNET hConnect = WinHttpConnect(hSession, hostBuf, uc.nPort, 0);
+        if (!hConnect) { WinHttpCloseHandle(hSession); return "{}"; }
+
+        DWORD reqFlags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
+        HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"POST", pathBuf[0] ? pathBuf : L"/", NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, reqFlags);
+        if (!hRequest) { WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return "{}"; }
+
+        std::wstring headers = L"Content-Type: application/x-www-form-urlencoded\r\n";
+        BOOL ok = WinHttpSendRequest(
+            hRequest, headers.c_str(), (DWORD)headers.size(),
+            body.empty() ? WINHTTP_NO_REQUEST_DATA : (LPVOID)body.data(),
+            (DWORD)body.size(), (DWORD)body.size(), 0
+        );
+        std::string resp;
+        if (ok && WinHttpReceiveResponse(hRequest, NULL)) {
+            if ((reqFlags & WINHTTP_FLAG_SECURE) && !verifyWinHttpCertPinning(hRequest)) {
+                WinHttpCloseHandle(hRequest);
+                WinHttpCloseHandle(hConnect);
+                WinHttpCloseHandle(hSession);
+                reportCrackAndExit("tls_cert_pin_mismatch", "mitm");
+            }
+            DWORD avail = 0;
+            while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
+                if (resp.size() + avail > 8 * 1024 * 1024) break;
+                std::vector<char> chunk(avail);
+                DWORD readBytes = 0;
+                if (!WinHttpReadData(hRequest, chunk.data(), avail, &readBytes) || readBytes == 0) break;
+                resp.append(chunk.data(), readBytes);
+            }
+        }
+        WinHttpCloseHandle(hRequest);
+        WinHttpCloseHandle(hConnect);
+        WinHttpCloseHandle(hSession);
+        return resp.empty() ? "{}" : resp;
+    }
+
+    bool winHttpDownloadToFile(const std::string& downloadUrl, const std::wstring& destPath) {
+        if (!isHostAllowed(downloadUrl)) return false;
+        std::wstring wUrl = utf8ToWide(downloadUrl);
+        URL_COMPONENTS uc;
+        std::memset(&uc, 0, sizeof(uc));
+        uc.dwStructSize = sizeof(uc);
+        wchar_t hostBuf[256] = {0};
+        wchar_t pathBuf[2048] = {0};
+        uc.lpszHostName = hostBuf;
+        uc.dwHostNameLength = 255;
+        uc.lpszUrlPath = pathBuf;
+        uc.dwUrlPathLength = 2047;
+        if (!WinHttpCrackUrl(wUrl.c_str(), (DWORD)wUrl.size(), 0, &uc)) return false;
+
+        HINTERNET hSession = WinHttpOpen(L"ELITE-SHIELD-V4/4.0", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        if (!hSession) return false;
+        WinHttpSetTimeouts(hSession, 10000, 15000, 15000, 60000);
+        HINTERNET hConnect = WinHttpConnect(hSession, hostBuf, uc.nPort, 0);
+        if (!hConnect) { WinHttpCloseHandle(hSession); return false; }
+        DWORD reqFlags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
+        HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", pathBuf[0] ? pathBuf : L"/", NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, reqFlags);
+        if (!hRequest) { WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return false; }
+
+        bool success = false;
+        if (WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+            WinHttpReceiveResponse(hRequest, NULL)) {
+            DWORD statusCode = 0, statusSize = sizeof(statusCode);
+            WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, NULL, &statusCode, &statusSize, NULL);
+            if (statusCode >= 200 && statusCode < 300) {
+                HANDLE hFile = CreateFileW(destPath.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+                if (hFile != INVALID_HANDLE_VALUE) {
+                    DWORD avail = 0;
+                    success = true;
+                    while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
+                        std::vector<char> buf(avail);
+                        DWORD r = 0, w = 0;
+                        if (!WinHttpReadData(hRequest, buf.data(), avail, &r) || r == 0) break;
+                        if (!WriteFile(hFile, buf.data(), r, &w, NULL)) { success = false; break; }
+                    }
+                    CloseHandle(hFile);
+                }
+            }
+        }
+        WinHttpCloseHandle(hRequest);
+        WinHttpCloseHandle(hConnect);
+        WinHttpCloseHandle(hSession);
+        return success;
+    }
+#else
     static size_t write_cb(char* ptr, size_t s, size_t n, std::string* out) {
         out->append(ptr, s * n);
         return s * n;
     }
 
     std::string reqRaw(const std::map<std::string, std::string>& params) {
+        std::string url = baseUrl + "/";
+        if (!isHostAllowed(url)) {
+            reportCrackAndExit("host_lock_violation:" + extractHostFromUrl(url), "mitm");
+        }
         CURL* c = curl_easy_init();
         if (!c) return "{}";
         std::string resp, body;
         for (const auto& kv : params) {
             if (!body.empty()) body += "&";
-            char* escaped_k = curl_easy_escape(c, kv.first.c_str(), (int)kv.first.length());
-            char* escaped_v = curl_easy_escape(c, kv.second.c_str(), (int)kv.second.length());
-            body += std::string(escaped_k) + "=" + std::string(escaped_v);
-            curl_free(escaped_k);
-            curl_free(escaped_v);
+            body += urlEncode(kv.first) + "=" + urlEncode(kv.second);
         }
-        std::string url = baseUrl + "/";
         curl_easy_setopt(c, CURLOPT_URL, url.c_str());
         curl_easy_setopt(c, CURLOPT_POSTFIELDS, body.c_str());
         curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, write_cb);
         curl_easy_setopt(c, CURLOPT_WRITEDATA, &resp);
         curl_easy_setopt(c, CURLOPT_TIMEOUT, 10L);
-        // Strict Anti-MITM TLS & System Proxy Bypass
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
         curl_easy_setopt(c, CURLOPT_PROXY, "");
@@ -3145,6 +4392,7 @@ private:
         curl_easy_cleanup(c);
         return resp;
     }
+#endif
 
     std::string jsonVal(const std::string& json, const std::string& key) {
         size_t idx = json.find("\"" + key + "\"");
@@ -3172,6 +4420,7 @@ private:
         std::string respNonce = jsonVal(raw, "nonce");
         std::string serverTs = jsonVal(raw, "server_ts");
         std::string sig = jsonVal(raw, "sig");
+        std::string edSig = jsonVal(raw, "ed25519_sig");
         std::string sigMode = jsonVal(raw, "sig_mode");
 
         if (sig.empty() || serverTs.empty() || respNonce != sentNonce) {
@@ -3207,9 +4456,16 @@ private:
             respUser = jsonVal(raw.substr(infoPos), "username");
         }
         std::string sigMsg = okBit + "|" + respSess + "|" + respOid + "|" + sentNonce + "|" + serverTs + "|" + respUser;
+        // Layer 1: Symmetric HMAC-SHA256 verification
         std::string expectedSig = detail::hmacSha256Hex(sigKey, sigMsg);
         if (!detail::constantTimeEquals(sig, expectedSig)) {
             reportCrackAndExit("response_tamper:invalid_hmac_sig", "mitm");
+        }
+        // Layer 2: Asymmetric RFC 8032 Ed25519 verification (unforgeable even if RAM secret is dumped)
+        if (ed25519PublicKey.size() == 64) {
+            if (edSig.size() != 128 || !detail::Ed25519::verifyHex(edSig, sigMsg, ed25519PublicKey)) {
+                reportCrackAndExit("response_tamper:invalid_ed25519_sig", "mitm");
+            }
         }
     }
 
@@ -3653,6 +4909,206 @@ public:
             return "0";
         }
     }
+
+    // ---------------------------------------------------------
+    // ELITE SHIELD v4.0 — Security Pinning & Developer Features
+    // ---------------------------------------------------------
+    void setAllowedHosts(const std::vector<std::string>& hosts) {
+        allowedHosts.clear();
+        for (const auto& h : hosts) {
+            if (!h.empty()) allowedHosts.push_back(toLower(h));
+        }
+    }
+
+    void addAllowedHost(const std::string& host) {
+        if (!host.empty()) allowedHosts.push_back(toLower(host));
+    }
+
+    void addPinnedCert(const std::string& sha256Hex) {
+        std::string clean;
+        for (char c : sha256Hex) {
+            if (c != ':' && c != ' ' && c != '-') clean.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
+        if (clean.size() == 64) pinnedCertHashes.push_back(clean);
+    }
+
+    bool set_user_var(const std::string& varKey, const std::string& varValue) {
+        checkInit();
+        std::map<std::string, std::string> data = {
+            {"type", "setvar"},
+            {"var", varKey},
+            {"data", varValue},
+            {"username", !user_data.username.empty() ? user_data.username : lastUsername},
+            {"hwid", getHwid()},
+            {"sessionid", sessionid},
+            {"name", name},
+            {"ownerid", ownerid}
+        };
+        std::string raw = reqAuth(data);
+        response.success = (jsonVal(raw, "success") == "true");
+        response.message = jsonVal(raw, "message");
+        return response.success;
+    }
+
+    std::string get_user_var(const std::string& varKey) {
+        checkInit();
+        std::map<std::string, std::string> data = {
+            {"type", "getuservar"},
+            {"var", varKey},
+            {"username", !user_data.username.empty() ? user_data.username : lastUsername},
+            {"hwid", getHwid()},
+            {"sessionid", sessionid},
+            {"name", name},
+            {"ownerid", ownerid}
+        };
+        std::string raw = reqAuth(data);
+        response.success = (jsonVal(raw, "success") == "true");
+        response.message = jsonVal(raw, "message");
+        std::string val = jsonVal(raw, "response");
+        return response.success ? (!val.empty() ? val : response.message) : "";
+    }
+
+    bool upgrade(const std::string& username, const std::string& key) {
+        checkInit();
+        scanAntiCrack(username, key);
+        std::map<std::string, std::string> data = {
+            {"type", "upgrade"},
+            {"username", username},
+            {"key", key},
+            {"hwid", getHwid()},
+            {"sessionid", sessionid},
+            {"name", name},
+            {"ownerid", ownerid}
+        };
+        std::string raw = reqAuth(data);
+        response.success = (jsonVal(raw, "success") == "true");
+        response.message = jsonVal(raw, "message");
+        if (response.success) parseSubscriptions(raw);
+        return response.success;
+    }
+
+    bool change_username(const std::string& newUsername) {
+        checkInit();
+        std::map<std::string, std::string> data = {
+            {"type", "changeusername"},
+            {"username", !user_data.username.empty() ? user_data.username : lastUsername},
+            {"new_username", newUsername},
+            {"hwid", getHwid()},
+            {"sessionid", sessionid},
+            {"name", name},
+            {"ownerid", ownerid}
+        };
+        std::string raw = reqAuth(data);
+        response.success = (jsonVal(raw, "success") == "true");
+        response.message = jsonVal(raw, "message");
+        if (response.success) {
+            user_data.username = newUsername;
+            lastUsername = newUsername;
+        }
+        return response.success;
+    }
+
+    bool forgot_hwid(const std::string& username, const std::string& newPassword) {
+        checkInit();
+        std::map<std::string, std::string> data = {
+            {"type", "forgot"},
+            {"username", username},
+            {"new_password", newPassword},
+            {"hwid", getHwid()},
+            {"sessionid", sessionid},
+            {"name", name},
+            {"ownerid", ownerid}
+        };
+        std::string raw = reqAuth(data);
+        response.success = (jsonVal(raw, "success") == "true");
+        response.message = jsonVal(raw, "message");
+        return response.success;
+    }
+
+    UpdateInfo check_update() {
+        checkInit();
+        UpdateInfo info;
+        info.currentVersion = version;
+        std::map<std::string, std::string> data = {
+            {"type", "checkupdate"},
+            {"ver", version},
+            {"sessionid", sessionid},
+            {"name", name},
+            {"ownerid", ownerid}
+        };
+        std::string raw = reqAuth(data);
+        response.success = (jsonVal(raw, "success") == "true");
+        response.message = jsonVal(raw, "message");
+        info.updateAvailable = (jsonVal(raw, "update_available") == "true");
+        info.latestVersion = jsonVal(raw, "latest_version");
+        info.downloadUrl = jsonVal(raw, "download_url");
+        info.fileHash = jsonVal(raw, "file_hash");
+        return info;
+    }
+
+    bool perform_update(const std::string& downloadUrl) {
+#ifdef _WIN32
+        if (downloadUrl.empty()) return false;
+        wchar_t selfPath[MAX_PATH] = {0};
+        if (!GetModuleFileNameW(NULL, selfPath, MAX_PATH)) return false;
+        std::wstring currentExe(selfPath);
+        std::wstring tempNew = currentExe + L".new";
+        std::wstring tempOld = currentExe + L".old";
+        DeleteFileW(tempOld.c_str());
+        DeleteFileW(tempNew.c_str());
+        if (!winHttpDownloadToFile(downloadUrl, tempNew)) return false;
+        if (!MoveFileExW(currentExe.c_str(), tempOld.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            DeleteFileW(tempNew.c_str());
+            return false;
+        }
+        if (!MoveFileExW(tempNew.c_str(), currentExe.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            MoveFileExW(tempOld.c_str(), currentExe.c_str(), MOVEFILE_REPLACE_EXISTING);
+            return false;
+        }
+        STARTUPINFOW si;
+        PROCESS_INFORMATION pi;
+        std::memset(&si, 0, sizeof(si));
+        std::memset(&pi, 0, sizeof(pi));
+        si.cb = sizeof(si);
+        if (CreateProcessW(currentExe.c_str(), NULL, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+            CloseHandle(pi.hProcess);
+            CloseHandle(pi.hThread);
+            ExitProcess(0);
+        }
+        return true;
+#else
+        (void)downloadUrl;
+        return false;
+#endif
+    }
+
+    bool log(const std::string& message) {
+        checkInit();
+        std::map<std::string, std::string> data = {
+            {"type", "log"},
+            {"pcuser", !user_data.username.empty() ? user_data.username : lastUsername},
+            {"message", message},
+            {"hwid", getHwid()},
+            {"sessionid", sessionid},
+            {"name", name},
+            {"ownerid", ownerid}
+        };
+        std::string raw = reqAuth(data);
+        response.success = (jsonVal(raw, "success") == "true");
+        response.message = jsonVal(raw, "message");
+        return response.success;
+    }
+
+    bool has_active_subscription() const {
+        if (user_data.subscriptions.empty()) return false;
+        long long now = static_cast<long long>(std::time(nullptr));
+        for (const auto& s : user_data.subscriptions) {
+            try {
+                if (std::stoll(s.expiry) > now) return true;
+            } catch (...) {}
+        }
+        return false;
+    }
 };
 
 } // namespace KeyAuth
@@ -3664,9 +5120,9 @@ namespace elite {
     },
     "lua": {
         "elite.lua": r"""-- =====================================================
--- elite.lua — ELITE Auth SDK (Lua 5.1–5.4 / LuaJIT) — ELITE SHIELD v3.0
+-- elite.lua — ELITE Auth SDK (Lua 5.1–5.4 / LuaJIT) — ELITE SHIELD v4.0
 -- XOR-Obfuscated Runtime Secret + Pure-Lua SHA-256 / HMAC-SHA256 (Zero Deps)
--- Zero-Plaintext-Secret Challenge-Response + Live Heartbeat + Anti-Debug/Anti-MITM
+-- Zero-Plaintext-Secret Challenge-Response + Host Locking + Cloud User Vars + Auto-Update
 -- =====================================================
 
 local Elite = {}
@@ -3870,10 +5326,22 @@ function Elite.new(base_url, secret)
         initialized = false,
         anti_crack_enabled = true,
         cracker_signatures = sigs,
+        allowed_hosts = {},
         last_username = "",
         last_key = ""
     }, Elite)
     return self
+end
+
+function Elite:set_allowed_hosts(hosts)
+    self.allowed_hosts = {}
+    if type(hosts) == "table" then
+        for _, h in ipairs(hosts) do
+            if type(h) == "string" and h ~= "" then
+                self.allowed_hosts[#self.allowed_hosts + 1] = h:lower()
+            end
+        end
+    end
 end
 
 function Elite:get_hwid()
@@ -3922,6 +5390,16 @@ function Elite:parseSignatures(raw)
 end
 
 function Elite:postRaw(params)
+    if self.allowed_hosts and #self.allowed_hosts > 0 then
+        local host = (self.base_url:match("^https?://([^/:]+)") or ""):lower()
+        local allowed = false
+        for _, ah in ipairs(self.allowed_hosts) do
+            if ah == host then allowed = true; break end
+        end
+        if not allowed then
+            self:triggerAntiCrack("host_lock_violation:" .. host, "mitm")
+        end
+    end
     local parts = {}
     for k, v in pairs(params) do
         parts[#parts + 1] = url_encode(k) .. "=" .. url_encode(v)
@@ -4395,24 +5873,171 @@ function Elite:expirydaysleft(unit, sub)
     return "0"
 end
 
+-- ELITE SHIELD v4.0 Developer Features
+function Elite:set_user_var(var_key, var_val)
+    self:checkInit()
+    local raw = self:postAuth({
+        type = "setvar",
+        var = var_key,
+        data = tostring(var_val or ""),
+        username = (self.user_data.username ~= "" and self.user_data.username) or self.last_username,
+        hwid = self:get_hwid(),
+        sessionid = self.sessionid,
+        name = self.name,
+        ownerid = self.ownerid
+    })
+    if raw == "" then return false end
+    self.response.success = (self:jsonVal(raw, "success") == "true")
+    self.response.message = self:jsonVal(raw, "message")
+    return self.response.success
+end
+
+function Elite:get_user_var(var_key)
+    self:checkInit()
+    local raw = self:postAuth({
+        type = "getuservar",
+        var = var_key,
+        username = (self.user_data.username ~= "" and self.user_data.username) or self.last_username,
+        hwid = self:get_hwid(),
+        sessionid = self.sessionid,
+        name = self.name,
+        ownerid = self.ownerid
+    })
+    if raw == "" then return "" end
+    self.response.success = (self:jsonVal(raw, "success") == "true")
+    self.response.message = self:jsonVal(raw, "message")
+    if self.response.success then
+        local v = self:jsonVal(raw, "response")
+        return (v ~= "" and v) or self.response.message
+    end
+    return ""
+end
+
+function Elite:upgrade(username, key)
+    self:checkInit()
+    self:scanAntiCrack(username, key)
+    local raw = self:postAuth({
+        type = "upgrade",
+        username = username,
+        key = key,
+        hwid = self:get_hwid(),
+        sessionid = self.sessionid,
+        name = self.name,
+        ownerid = self.ownerid
+    })
+    if raw == "" then return false end
+    self.response.success = (self:jsonVal(raw, "success") == "true")
+    self.response.message = self:jsonVal(raw, "message")
+    if self.response.success then self:parseSubscriptions(raw) end
+    return self.response.success
+end
+
+function Elite:change_username(new_username)
+    self:checkInit()
+    local raw = self:postAuth({
+        type = "changeusername",
+        username = (self.user_data.username ~= "" and self.user_data.username) or self.last_username,
+        new_username = new_username,
+        hwid = self:get_hwid(),
+        sessionid = self.sessionid,
+        name = self.name,
+        ownerid = self.ownerid
+    })
+    if raw == "" then return false end
+    self.response.success = (self:jsonVal(raw, "success") == "true")
+    self.response.message = self:jsonVal(raw, "message")
+    if self.response.success then
+        self.user_data.username = new_username
+        self.last_username = new_username
+    end
+    return self.response.success
+end
+
+function Elite:forgot_hwid(username, new_password)
+    self:checkInit()
+    local raw = self:postAuth({
+        type = "forgot",
+        username = username,
+        new_password = new_password,
+        hwid = self:get_hwid(),
+        sessionid = self.sessionid,
+        name = self.name,
+        ownerid = self.ownerid
+    })
+    if raw == "" then return false end
+    self.response.success = (self:jsonVal(raw, "success") == "true")
+    self.response.message = self:jsonVal(raw, "message")
+    return self.response.success
+end
+
+function Elite:check_update()
+    self:checkInit()
+    local raw = self:postAuth({
+        type = "checkupdate",
+        ver = self.version,
+        sessionid = self.sessionid,
+        name = self.name,
+        ownerid = self.ownerid
+    })
+    if raw == "" then return { update_available = false, current_version = self.version, latest_version = "", download_url = "", file_hash = "" } end
+    self.response.success = (self:jsonVal(raw, "success") == "true")
+    self.response.message = self:jsonVal(raw, "message")
+    return {
+        update_available = (self:jsonVal(raw, "update_available") == "true"),
+        current_version = self.version,
+        latest_version = self:jsonVal(raw, "latest_version"),
+        download_url = self:jsonVal(raw, "download_url"),
+        file_hash = self:jsonVal(raw, "file_hash")
+    }
+end
+
+function Elite:log(message)
+    self:checkInit()
+    local raw = self:postAuth({
+        type = "log",
+        pcuser = (self.user_data.username ~= "" and self.user_data.username) or self.last_username,
+        message = tostring(message or ""),
+        hwid = self:get_hwid(),
+        sessionid = self.sessionid,
+        name = self.name,
+        ownerid = self.ownerid
+    })
+    if raw == "" then return false end
+    self.response.success = (self:jsonVal(raw, "success") == "true")
+    self.response.message = self:jsonVal(raw, "message")
+    return self.response.success
+end
+
+function Elite:has_active_subscription()
+    local now = os.time()
+    for _, s in ipairs(self.user_data.subscriptions or {}) do
+        if (tonumber(s.expiry) or 0) > now then return true end
+    end
+    return false
+end
+
 return Elite
 """
     },
     "powershell": {
         "Elite.psm1": r"""<#
 .SYNOPSIS
-    ELITE Auth SDK for PowerShell - ELITE SHIELD v3.0.
+    ELITE Auth SDK for PowerShell - ELITE SHIELD v4.0.
 .DESCRIPTION
-    XOR-Obfuscated Runtime Secret + Zero-Plaintext-Secret HMAC-SHA256 Challenge-Response
-    + Strict Anti-MITM TLS/Proxy Bypass + NtQuery/Injected-DLL/Kernel-Driver/Live-Heartbeat Shield.
+    Asymmetric RFC 8032 Ed25519 Response Verification + XOR-Obfuscated Runtime Secret
+    + Zero-Plaintext-Secret HMAC-SHA256 + Chain-Aware TLS Cert Pinning + Host Locking
+    + NtQuery/Injected-DLL/Kernel-Driver/Cloud-Vars/Auto-Update/Live-Heartbeat Shield.
 #>
 
-$script:ApiBase     = "https://auth.excheatsofficial.xyz"
-$script:OwnerID     = "YOUR_OWNER_ID_HERE"
-$script:AppName     = "YOUR_APP_NAME_HERE"
-$script:AppVersion  = "1.0"
-$script:SecretMasked = [byte[]]@(YOUR_APP_SECRET_XOR_BYTES)
-$script:SecretKey    = [byte[]]@(YOUR_APP_SECRET_XOR_KEY)
+$script:ApiBase          = "https://auth.excheatsofficial.xyz"
+$script:OwnerID          = "YOUR_OWNER_ID_HERE"
+$script:AppName          = "YOUR_APP_NAME_HERE"
+$script:AppVersion       = "1.0"
+$script:ServerEd25519Pub = "YOUR_ED25519_PUBLIC_KEY_HERE"
+$script:AllowedHosts     = [System.Collections.Generic.List[string]]::new()
+$script:PinnedCertHashes = [System.Collections.Generic.List[string]]::new()
+$script:SecretMasked     = [byte[]]@(YOUR_APP_SECRET_XOR_BYTES)
+$script:SecretKey        = [byte[]]@(YOUR_APP_SECRET_XOR_KEY)
 $script:AppSecret    = ""
 if ($script:SecretMasked.Length -gt 0 -and $script:SecretKey.Length -gt 0) {
     $plainBytes = New-Object byte[] $script:SecretMasked.Length
@@ -4502,6 +6127,130 @@ public static class EliteShieldNative {
     } catch {}
 }
 
+# Pure-.NET Asymmetric RFC 8032 Ed25519 Verifier (C# 5.0 compatible for PS 5.1 & PS 7+)
+if (-not ("EliteEd25519Verifier" -as [type])) {
+    try {
+        $edSrc = @'
+using System;
+using System.Numerics;
+using System.Security.Cryptography;
+using System.Text;
+
+public static class EliteEd25519Verifier {
+    private static readonly BigInteger P = BigInteger.Pow(2, 255) - 19;
+    private static readonly BigInteger L = BigInteger.Pow(2, 252) + BigInteger.Parse("27742317777372353535851937790883648493");
+    private static readonly BigInteger D = Mod(new BigInteger(-121665) * ModInv(new BigInteger(121666), P), P);
+    private static readonly BigInteger I = BigInteger.ModPow(new BigInteger(2), (P - 1) / 4, P);
+    private static readonly BigInteger BY = Mod(new BigInteger(4) * ModInv(new BigInteger(5), P), P);
+    private static readonly BigInteger BX = RecoverX(BY, false);
+    private static readonly BigInteger[] BPT = new BigInteger[] { BX, BY, BigInteger.One, Mod(BX * BY, P) };
+
+    private static BigInteger Mod(BigInteger a, BigInteger m) {
+        BigInteger r = a % m;
+        return r < 0 ? r + m : r;
+    }
+    private static BigInteger ModInv(BigInteger a, BigInteger m) {
+        return BigInteger.ModPow(Mod(a, m), m - 2, m);
+    }
+    private static BigInteger FromLeBytes(byte[] b, int off, int len) {
+        byte[] tmp = new byte[len + 1];
+        Array.Copy(b, off, tmp, 0, len);
+        return new BigInteger(tmp);
+    }
+    private static byte[] FromHex(string hex) {
+        if (string.IsNullOrEmpty(hex) || (hex.Length % 2) != 0) return null;
+        byte[] outb = new byte[hex.Length / 2];
+        for (int i = 0; i < outb.Length; i++) {
+            outb[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
+        }
+        return outb;
+    }
+    private static BigInteger RecoverX(BigInteger y, bool sign) {
+        if (y >= P) return new BigInteger(-1);
+        BigInteger x2 = Mod((y * y - 1) * ModInv(Mod(D * y * y + 1, P), P), P);
+        if (x2.IsZero) return sign ? new BigInteger(-1) : BigInteger.Zero;
+        BigInteger x = BigInteger.ModPow(x2, (P + 3) / 8, P);
+        if (Mod(x * x - x2, P) != 0) x = Mod(x * I, P);
+        if (Mod(x * x - x2, P) != 0) return new BigInteger(-1);
+        if ((x.IsEven ? false : true) != sign) x = P - x;
+        return x;
+    }
+    private static BigInteger[] DecodePoint(byte[] enc) {
+        if (enc == null || enc.Length != 32) return null;
+        byte[] copy = new byte[32];
+        Array.Copy(enc, copy, 32);
+        bool sign = (copy[31] & 0x80) != 0;
+        copy[31] &= 0x7F;
+        BigInteger y = FromLeBytes(copy, 0, 32);
+        BigInteger x = RecoverX(y, sign);
+        if (x < 0) return null;
+        return new BigInteger[] { x, y, BigInteger.One, Mod(x * y, P) };
+    }
+    private static BigInteger[] PtAdd(BigInteger[] p1, BigInteger[] p2) {
+        BigInteger A = Mod((p1[1] - p1[0]) * (p2[1] - p2[0]), P);
+        BigInteger B = Mod((p1[1] + p1[0]) * (p2[1] + p2[0]), P);
+        BigInteger C = Mod(2 * p1[3] * p2[3] * D, P);
+        BigInteger DD = Mod(2 * p1[2] * p2[2], P);
+        BigInteger E = Mod(B - A, P);
+        BigInteger F = Mod(DD - C, P);
+        BigInteger G = Mod(DD + C, P);
+        BigInteger H = Mod(B + A, P);
+        return new BigInteger[] { Mod(E * F, P), Mod(G * H, P), Mod(F * G, P), Mod(E * H, P) };
+    }
+    private static BigInteger[] ScalarMult(BigInteger[] pt, BigInteger e) {
+        BigInteger[] q = new BigInteger[] { BigInteger.Zero, BigInteger.One, BigInteger.One, BigInteger.Zero };
+        BigInteger[] a = pt;
+        while (e > 0) {
+            if (!e.IsEven) q = PtAdd(q, a);
+            a = PtAdd(a, a);
+            e >>= 1;
+        }
+        return q;
+    }
+    private static bool PtEqual(BigInteger[] p1, BigInteger[] p2) {
+        return Mod(p1[0] * p2[2] - p2[0] * p1[2], P).IsZero && Mod(p1[1] * p2[2] - p2[1] * p1[2], P).IsZero;
+    }
+    public static bool VerifyHex(string sigHex, string msg, string pubHex) {
+        try {
+            if (string.IsNullOrEmpty(sigHex) || sigHex.Length != 128) return false;
+            if (string.IsNullOrEmpty(pubHex) || pubHex.Length != 64) return false;
+            byte[] sig = FromHex(sigHex);
+            byte[] pub = FromHex(pubHex);
+            if (sig == null || pub == null) return false;
+            byte[] rBytes = new byte[32];
+            Array.Copy(sig, 0, rBytes, 0, 32);
+            BigInteger s = FromLeBytes(sig, 32, 32);
+            if (s < 0 || s >= L) return false;
+            BigInteger[] A = DecodePoint(pub);
+            BigInteger[] R = DecodePoint(rBytes);
+            if (A == null || R == null) return false;
+            byte[] mBytes = Encoding.UTF8.GetBytes(msg ?? "");
+            byte[] hIn = new byte[64 + mBytes.Length];
+            Array.Copy(rBytes, 0, hIn, 0, 32);
+            Array.Copy(pub, 0, hIn, 32, 32);
+            Array.Copy(mBytes, 0, hIn, 64, mBytes.Length);
+            byte[] hBytes;
+            using (SHA512 sha = SHA512.Create()) { hBytes = sha.ComputeHash(hIn); }
+            BigInteger k = Mod(FromLeBytes(hBytes, 0, 64), L);
+            BigInteger[] lhs = ScalarMult(BPT, s);
+            BigInteger[] rhs = PtAdd(R, ScalarMult(A, k));
+            return PtEqual(lhs, rhs);
+        } catch {
+            return false;
+        }
+    }
+}
+'@
+        Add-Type -TypeDefinition $edSrc -ReferencedAssemblies System.Numerics -ErrorAction SilentlyContinue
+    } catch {}
+}
+
+function Test-EliteEd25519Hex {
+    param([string]$SignatureHex, [string]$Message, [string]$PublicKeyHex)
+    if (-not ("EliteEd25519Verifier" -as [type])) { return $false }
+    return [EliteEd25519Verifier]::VerifyHex($SignatureHex, $Message, $PublicKeyHex)
+}
+
 function Get-EliteNonce {
     $bytes = New-Object byte[] 16
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
@@ -4558,7 +6307,14 @@ function Get-HWID {
 
 function Invoke-EliteRawPost {
     param([hashtable]$Body)
+    if ($script:AllowedHosts.Count -gt 0) {
+        $targetHost = ([uri]$script:ApiBase).Host.ToLowerInvariant()
+        if (-not $script:AllowedHosts.Contains($targetHost)) {
+            Invoke-EliteTriggerAntiCrack -DetectedTool ("host_lock_violation:" + $targetHost) -DetectionType "mitm"
+        }
+    }
     [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+    $pinsCopy = @($script:PinnedCertHashes)
     [System.Net.ServicePointManager]::ServerCertificateValidationCallback = {
         param($senderObj, $cert, $chain, $sslErrors)
         if ($sslErrors -ne [System.Net.Security.SslPolicyErrors]::None -or $null -eq $cert) { return $false }
@@ -4567,6 +6323,23 @@ function Invoke-EliteRawPost {
             if ($issuer.Contains($m)) {
                 [System.Environment]::Exit(1)
                 return $false
+            }
+        }
+        if ($pinsCopy.Count -gt 0) {
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            try {
+                $matched = $false
+                $leafHash = ([System.BitConverter]::ToString($sha.ComputeHash($cert.GetRawCertData())).Replace("-", "").ToLowerInvariant())
+                if ($pinsCopy -contains $leafHash) { $matched = $true }
+                if (-not $matched -and $null -ne $chain) {
+                    foreach ($el in $chain.ChainElements) {
+                        $h = ([System.BitConverter]::ToString($sha.ComputeHash($el.Certificate.GetRawCertData())).Replace("-", "").ToLowerInvariant())
+                        if ($pinsCopy -contains $h) { $matched = $true; break }
+                    }
+                }
+                if (-not $matched) { return $false }
+            } finally {
+                $sha.Dispose()
             }
         }
         return $true
@@ -4746,6 +6519,12 @@ function Invoke-EliteRequest {
     $expectedSig = Get-EliteHmacSha256Hex -Key $sigKey -Message $sigMsg
     if (-not (Test-EliteConstantTimeEqual -A $sig -B $expectedSig)) {
         Invoke-EliteTriggerAntiCrack -DetectedTool "response_tamper:invalid_hmac_sig" -DetectionType "mitm"
+    }
+    if ($script:ServerEd25519Pub -and $script:ServerEd25519Pub.Length -eq 64) {
+        $edSig = [string]$resp.ed25519_sig
+        if (-not $edSig -or $edSig.Length -ne 128 -or -not (Test-EliteEd25519Hex -SignatureHex $edSig -Message $sigMsg -PublicKeyHex $script:ServerEd25519Pub)) {
+            Invoke-EliteTriggerAntiCrack -DetectedTool "response_tamper:invalid_ed25519_sig" -DetectionType "mitm"
+        }
     }
     return $resp
 }
@@ -5034,9 +6813,193 @@ function Get-EliteVar {
     return ""
 }
 
+function Set-EliteAllowedHosts {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string[]]$Hosts)
+    $script:AllowedHosts.Clear()
+    foreach ($h in $Hosts) {
+        if ($h) { $script:AllowedHosts.Add($h.Trim().ToLowerInvariant()) }
+    }
+}
+
+function Add-ElitePinnedCert {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Sha256Hex)
+    $clean = $Sha256Hex.Replace(":", "").Replace(" ", "").Replace("-", "").ToLowerInvariant()
+    if ($clean.Length -eq 64 -and -not $script:PinnedCertHashes.Contains($clean)) {
+        $script:PinnedCertHashes.Add($clean)
+    }
+}
+
+function Set-EliteUserVar {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$VarKey,
+        [Parameter(Mandatory)][string]$VarValue
+    )
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return $false }
+    $u = if ($script:UserData.Username) { $script:UserData.Username } else { $script:LastUsername }
+    $resp = Invoke-EliteRequest -Body @{
+        type      = "setvar"
+        var       = $VarKey
+        data      = $VarValue
+        username  = $u
+        hwid      = (Get-HWID)
+        sessionid = $script:SessionID
+        name      = $script:AppName
+        ownerid   = $script:OwnerID
+    }
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") { return $false }
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    return $script:Response.Success
+}
+
+function Get-EliteUserVar {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$VarKey)
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return "" }
+    $u = if ($script:UserData.Username) { $script:UserData.Username } else { $script:LastUsername }
+    $resp = Invoke-EliteRequest -Body @{
+        type      = "getuservar"
+        var       = $VarKey
+        username  = $u
+        hwid      = (Get-HWID)
+        sessionid = $script:SessionID
+        name      = $script:AppName
+        ownerid   = $script:OwnerID
+    }
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") { return "" }
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    if ($script:Response.Success) {
+        if ($null -ne $resp.response) { return [string]$resp.response }
+        return $script:Response.Message
+    }
+    return ""
+}
+
+function Invoke-EliteUpgrade {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Username,
+        [Parameter(Mandatory)][string]$LicenseKey
+    )
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return $false }
+    Test-EliteAntiCrack -Username $Username -Key $LicenseKey
+    $resp = Invoke-EliteRequest -Body @{
+        type      = "upgrade"
+        username  = $Username
+        key       = $LicenseKey
+        hwid      = (Get-HWID)
+        sessionid = $script:SessionID
+        name      = $script:AppName
+        ownerid   = $script:OwnerID
+    }
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") { return $false }
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    if ($script:Response.Success -and $resp.info -and $resp.info.subscriptions) {
+        $script:UserData.Subscriptions = @($resp.info.subscriptions)
+    }
+    return $script:Response.Success
+}
+
+function Invoke-EliteChangeUsername {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$NewUsername)
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return $false }
+    $u = if ($script:UserData.Username) { $script:UserData.Username } else { $script:LastUsername }
+    $resp = Invoke-EliteRequest -Body @{
+        type         = "changeusername"
+        username     = $u
+        new_username = $NewUsername
+        hwid         = (Get-HWID)
+        sessionid    = $script:SessionID
+        name         = $script:AppName
+        ownerid      = $script:OwnerID
+    }
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") { return $false }
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    if ($script:Response.Success) {
+        $script:UserData.Username = $NewUsername
+        $script:LastUsername = $NewUsername
+    }
+    return $script:Response.Success
+}
+
+function Invoke-EliteForgotHwid {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Username,
+        [Parameter(Mandatory)][string]$NewPassword
+    )
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return $false }
+    $resp = Invoke-EliteRequest -Body @{
+        type         = "forgot"
+        username     = $Username
+        new_password = $NewPassword
+        hwid         = (Get-HWID)
+        sessionid    = $script:SessionID
+        name         = $script:AppName
+        ownerid      = $script:OwnerID
+    }
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") { return $false }
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    return $script:Response.Success
+}
+
+function Invoke-EliteCheckUpdate {
+    [CmdletBinding()]
+    param()
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return $null }
+    $resp = Invoke-EliteRequest -Body @{
+        type      = "checkupdate"
+        ver       = $script:AppVersion
+        sessionid = $script:SessionID
+        name      = $script:AppName
+        ownerid   = $script:OwnerID
+    }
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") { return $null }
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    return [PSCustomObject]@{
+        UpdateAvailable = ($resp.update_available -eq $true)
+        CurrentVersion  = $script:AppVersion
+        LatestVersion   = [string]$resp.latest_version
+        DownloadUrl     = [string]$resp.download_url
+        FileHash        = [string]$resp.file_hash
+    }
+}
+
+function Send-EliteLog {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Message)
+    if (-not $script:Initialized) { Write-Error "[ELITE SHIELD] Call Initialize-Elite first."; return $false }
+    $u = if ($script:UserData.Username) { $script:UserData.Username } else { $script:LastUsername }
+    $resp = Invoke-EliteRequest -Body @{
+        type      = "log"
+        pcuser    = $u
+        message   = $Message
+        hwid      = (Get-HWID)
+        sessionid = $script:SessionID
+        name      = $script:AppName
+        ownerid   = $script:OwnerID
+    }
+    if ($null -eq $resp -or $resp -eq "KeyAuth_Invalid") { return $false }
+    $script:Response.Success = ($resp.success -eq $true)
+    $script:Response.Message = [string]$resp.message
+    return $script:Response.Success
+}
+
 Set-Alias -Name Initialize-SynDex -Value Initialize-Elite
 Export-ModuleMember -Function Initialize-Elite, Invoke-EliteLogin, Invoke-EliteLicense, Invoke-EliteRegister, `
-    Invoke-EliteLogout, Invoke-EliteWebLogin, Invoke-EliteForgot, Invoke-EliteCheck, Get-EliteVar, Get-ExpiryDaysLeft, Test-EliteAntiCrack -Alias Initialize-SynDex
+    Invoke-EliteLogout, Invoke-EliteWebLogin, Invoke-EliteForgot, Invoke-EliteForgotHwid, Invoke-EliteCheck, `
+    Get-EliteVar, Set-EliteUserVar, Get-EliteUserVar, Invoke-EliteUpgrade, Invoke-EliteChangeUsername, `
+    Invoke-EliteCheckUpdate, Send-EliteLog, Set-EliteAllowedHosts, Add-ElitePinnedCert, `
+    Get-ExpiryDaysLeft, Test-EliteAntiCrack, Test-EliteEd25519Hex -Alias Initialize-SynDex
 """
     }
 }
@@ -5075,6 +7038,14 @@ def _render_sdk_content(
     content = content.replace("YOUR_APP_SECRET_XOR_BYTES", xor_bytes_csv)
     content = content.replace("YOUR_APP_SECRET_XOR_KEY", xor_key_csv)
     content = content.replace("YOUR_APP_SECRET_HERE", app_secret or "")
+
+    # Bake persistent server RFC 8032 Ed25519 public key (private key NEVER leaves server!)
+    try:
+        from services import ed25519_signer
+        ed_pub_hex = ed25519_signer.get_public_key_hex()
+    except Exception:
+        ed_pub_hex = ""
+    content = content.replace("YOUR_ED25519_PUBLIC_KEY_HERE", ed_pub_hex)
 
     content = _apply_base_url(content, base_url)
     return content

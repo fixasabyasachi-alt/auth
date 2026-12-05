@@ -319,6 +319,16 @@ def create_app():
             return jsonify({"success": False, "message": "Internal server error"}), 500
         return "Internal Server Error", 500
 
+    @app.route("/api/public-key", methods=["GET"])
+    def public_signing_key():
+        from services import ed25519_signer
+        return jsonify({
+            "success": True,
+            "protection": "ELITE-SHIELD-V4.0",
+            "algorithm": "Ed25519",
+            "public_key": ed25519_signer.get_public_key_hex(),
+        })
+
     # ── KeyAuth-compatible Client API ──────────────────────────────────────────────────────────
     @app.route("/", methods=["POST"])
     @app.route("/api/1.3/", methods=["GET", "POST"])
@@ -389,10 +399,14 @@ def create_app():
             if appinfo is not None:
                 out["appinfo"] = appinfo
 
-            # Cryptographic HMAC-SHA256 Response Signing (defeats KeyAuth emulators & MITM spoofing)
+            # Dual Cryptographic Response Signing (ELITE SHIELD v4.0):
+            # 1) Symmetric HMAC-SHA256 (`sig`) AND 2) Asymmetric RFC 8032 Ed25519 (`ed25519_sig`)
+            # Private Ed25519 key NEVER leaves this server -> forging a response is mathematically impossible!
+            ed_sig_hex = ""
+            server_ts_out = ""
             if req_nonce:
                 import hashlib as _hl, hmac as _hm
-                server_ts = str(int(time.time()))
+                server_ts_out = str(int(time.time()))
                 resp_user = (info.get("username") if isinstance(info, dict) else "") or ""
                 if req_sig_mode == "v2" and _resolved_app_secret:
                     sig_key = f"{_resolved_app_secret}:{req_nonce}"
@@ -400,18 +414,28 @@ def create_app():
                 else:
                     sig_key = f"EA2:{oid_out}:{_resolved_app_name}:{req_nonce}"
                     used_mode = "v1"
-                sig_msg = f"{1 if success else 0}|{sessionid}|{oid_out}|{req_nonce}|{server_ts}|{resp_user}"
+                sig_msg = f"{1 if success else 0}|{sessionid}|{oid_out}|{req_nonce}|{server_ts_out}|{resp_user}"
                 out["nonce"] = req_nonce
-                out["server_ts"] = server_ts
+                out["server_ts"] = server_ts_out
                 out["sig_mode"] = used_mode
                 out["sig"] = _hm.new(sig_key.encode("utf-8"), sig_msg.encode("utf-8"), _hl.sha256).hexdigest()
+                try:
+                    from services import ed25519_signer
+                    ed_sig_hex = ed25519_signer.sign_hex(sig_msg)
+                    out["ed25519_sig"] = ed_sig_hex
+                except Exception:
+                    pass
 
             r = jsonify(out)
             r.headers["X-Content-Type-Options"] = "nosniff"
             r.headers["X-Frame-Options"] = "DENY"
             r.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
             r.headers["Pragma"] = "no-cache"
-            r.headers["X-Auth-Protection"] = "ELITE-SHIELD-V3.0"
+            r.headers["X-Auth-Protection"] = "ELITE-SHIELD-V4.0"
+            if ed_sig_hex:
+                r.headers["X-Signature-Ed25519"] = ed_sig_hex
+                r.headers["X-Signature-Timestamp"] = server_ts_out
+                r.headers["X-Signature-Nonce"] = req_nonce
             return r
 
         app_row = db.find_app_by_ownerid_and_name(ownerid, name) if (name and ownerid) else None
@@ -448,6 +472,14 @@ def create_app():
             return resp(False, message="Application paused: owner subscription has expired. Please renew plan.")
         if int(app_row.get("paused") or 0):
             return resp(False, message="Application is currently paused.")
+
+        # Optional per-app Anti-VPN / Proxy / Tor Guard
+        if int(app_row.get("block_vpn") or 0):
+            via_hdr = (request.headers.get("Via") or "").strip()
+            proxy_hdr = (request.headers.get("X-Proxy-ID") or request.headers.get("Proxy-Connection") or "").strip()
+            cf_threat = int(request.headers.get("CF-Threat-Score") or 0) if str(request.headers.get("CF-Threat-Score") or "").isdigit() else 0
+            if via_hdr or proxy_hdr or cf_threat >= 20:
+                return resp(False, message="VPN or Proxy connection blocked by application security policy.")
 
         # Handle Anti-Crack / Cracker Tool Detection Report -> Instant Auto-Blacklist + Key Revoke
         detected_tool = (data.get("detected_tool") or data.get("threat") or data.get("tool") or "").strip()
@@ -594,17 +626,22 @@ def create_app():
 
             return resp(True, message="Initialized", sessionid=session_token, appinfo=appinfo)
 
-        # ── 2. Password Reset / Forgot
+        # ── 2. Password Reset / Forgot (Supports HWID-verified instant reset & email reset)
         if typ == "forgot":
             username = (data.get("username") or data.get("user") or "").strip()
-            with db.get_conn() as conn:
-                cred = conn.execute(
-                    "SELECT * FROM auth_credentials WHERE application_id=? AND username=?",
-                    (app_row["id"], username)
-                ).fetchone()
-            if cred:
-                return resp(True, message="Password reset link sent to your email")
-            return resp(False, message="Username not found")
+            new_pw = (data.get("new_password") or data.get("newpass") or "").strip()
+            req_hwid = (data.get("hwid") or "").strip()
+            cred = db.get_credential_by_username(int(app_row["id"]), username) if username else None
+            if not cred:
+                return resp(False, message="Username not found")
+            if new_pw:
+                stored_hw = (cred.get("hwid") or "none").strip()
+                if not req_hwid or stored_hw in ("none", "single", "") or stored_hw != req_hwid:
+                    return resp(False, message="HWID verification failed. Password reset denied.")
+                if not db.update_credential_password(int(cred["id"]), new_pw):
+                    return resp(False, message="Password must be at least 3 characters.")
+                return resp(True, message="Password reset successfully via HWID verification")
+            return resp(True, message="Password reset link sent to your email")
 
         # ── 3. Login
         if typ == "login":
@@ -811,13 +848,14 @@ def create_app():
         if typ == "logout":
             return resp(True, message="Logged out")
 
-        # ── 7. Authenticated Session Heartbeat & Live Revocation Check (ELITE SHIELD v3.0)
+        # ── 7. Authenticated Session Heartbeat & Live Revocation Check (ELITE SHIELD v4.0)
         if typ in ("check", "checksession"):
             sess_tok = (data.get("sessionid") or "").strip()
             chk_hwid = (data.get("hwid") or "").strip()
             if not _verify_session_token(sess_tok, int(app_row["id"]), chk_hwid):
                 return resp(False, message="Session invalid, expired, or HWID-mismatched")
             chk_user = (data.get("username") or data.get("user") or "").strip()
+            chk_info = {"account_status": "active", "username": chk_user}
             if chk_user:
                 cred = db.get_credential_by_username(int(app_row["id"]), chk_user)
                 if not cred:
@@ -828,7 +866,98 @@ def create_app():
                     return resp(False, message="Session terminated: account banned")
                 if db.is_expired(cred.get("expires_at")):
                     return resp(False, message="Session terminated: subscription expired")
-            return resp(True, message="Session is valid", sessionid=sess_tok)
+                chk_info["expiry"] = cred.get("expires_at") or ""
+                chk_info["subscription"] = "default"
+            return resp(True, message="Session is valid", sessionid=sess_tok, info=chk_info)
+
+        # ── 7b. Account Upgrade / License Extension (apply new license key to existing user)
+        if typ == "upgrade":
+            username = (data.get("username") or data.get("user") or "").strip()
+            key_value = (data.get("key") or data.get("license_key") or "").strip()
+            if not username or not key_value:
+                return resp(False, message="Username and license key required")
+            cred = db.get_credential_by_username(int(app_row["id"]), username)
+            if not cred:
+                return resp(False, message="User account not found")
+            if cred.get("banned"):
+                return resp(False, message="Account is banned")
+            key = db.get_license_key_by_value(key_value, app_row["owner_user_id"])
+            if not key:
+                return resp(False, message="Invalid license key")
+            if str(key.get("assigned_to") or "").startswith("BLACKLISTED:"):
+                return resp(False, message="License key permanently blacklisted")
+            if int(key.get("used") or 0):
+                return resp(False, message="License key already used")
+            if db.is_expired(key.get("expires_at")):
+                return resp(False, message="License key expired")
+            new_exp = db.extend_credential_expiry(int(cred["id"]), int(key.get("days") or 30))
+            db.mark_key_used(key["id"], username)
+            return resp(True, message=f"Account upgraded successfully! New expiry: {new_exp}", info={"username": username, "expiry": new_exp})
+
+        # ── 7c. Change Username (requires valid authenticated session)
+        if typ in ("changeusername", "change_username"):
+            sess_tok = (data.get("sessionid") or "").strip()
+            req_hw = (data.get("hwid") or "").strip()
+            if not _verify_session_token(sess_tok, int(app_row["id"]), req_hw):
+                return resp(False, message="Valid session required to change username")
+            old_u = (data.get("username") or data.get("user") or "").strip()
+            new_u = (data.get("new_username") or data.get("newuser") or "").strip()
+            if not old_u or not new_u:
+                return resp(False, message="Current username and new_username required")
+            cred = db.get_credential_by_username(int(app_row["id"]), old_u)
+            if not cred:
+                return resp(False, message="Account not found")
+            if not db.update_credential_username(int(cred["id"]), int(app_row["id"]), old_u, new_u):
+                return resp(False, message="New username already taken or invalid (2-64 chars)")
+            return resp(True, message="Username changed successfully", sessionid=sess_tok, info={"username": new_u})
+
+        # ── 7d. Per-User Cloud Variables (set_user_var / get_user_var)
+        if typ in ("setvar", "setuservar", "set_user_var"):
+            sess_tok = (data.get("sessionid") or "").strip()
+            req_hw = (data.get("hwid") or "").strip()
+            if not _verify_session_token(sess_tok, int(app_row["id"]), req_hw):
+                return resp(False, message="Valid session required to set user variable")
+            u_name = (data.get("username") or data.get("user") or "").strip()
+            vkey = (data.get("var") or data.get("key") or data.get("varid") or "").strip()
+            vval = data.get("data") if data.get("data") is not None else (data.get("value") or "")
+            if not u_name or not vkey:
+                return resp(False, message="username and key required")
+            if not db.set_user_variable(int(app_row["id"]), u_name, vkey, str(vval)):
+                return resp(False, message="Failed to save user variable")
+            return resp(True, message="User variable saved", sessionid=sess_tok, info={"username": u_name, "key": vkey})
+
+        if typ in ("getuservar", "get_user_var"):
+            sess_tok = (data.get("sessionid") or "").strip()
+            req_hw = (data.get("hwid") or "").strip()
+            if not _verify_session_token(sess_tok, int(app_row["id"]), req_hw):
+                return resp(False, message="Valid session required to read user variable")
+            u_name = (data.get("username") or data.get("user") or "").strip()
+            vkey = (data.get("var") or data.get("key") or data.get("varid") or "").strip()
+            val = db.get_user_variable(int(app_row["id"]), u_name, vkey)
+            if val is None:
+                return resp(False, message="User variable not found")
+            return resp(True, message=val, sessionid=sess_tok, info={"username": u_name, "key": vkey, "response": val})
+
+        # ── 7e. Built-In Auto-Updater Check (checkupdate)
+        if typ in ("checkupdate", "check_update"):
+            client_ver = (data.get("ver") or data.get("version") or "").strip().lstrip("vV")
+            latest_ver = (app_row.get("version") or "1.0.0").strip().lstrip("vV")
+            dl_url = (app_row.get("auto_update_url") or "").strip()
+            latest_file = db.get_latest_app_file(int(app_row["id"]))
+            file_name = latest_file["filename"] if latest_file else ""
+            if not dl_url and latest_file:
+                dl_url = f"{request.url_root.rstrip('/')}/api/1.3/?type=file&name={app_row['name']}&ownerid={ownerid}&fileid={latest_file['file_id']}"
+            update_avail = bool(client_ver and latest_ver and client_ver != latest_ver)
+            return resp(
+                True,
+                message=dl_url if update_avail else "Up to date",
+                info={
+                    "update_available": "true" if update_avail else "false",
+                    "latest_version": latest_ver,
+                    "download_url": dl_url,
+                    "file_name": file_name,
+                },
+            )
 
         if typ == "checkblacklist":
             return resp(True, message="Client is not blacklisted")
@@ -850,6 +979,14 @@ def create_app():
             return resp(True, message=vrow["var_value"], sessionid=sess_tok, info={"response": vrow["var_value"], "var": varid})
 
         if typ == "log":
+            log_msg = (data.get("message") or data.get("msg") or "").strip()
+            log_user = (data.get("username") or data.get("user") or "").strip()
+            log_hw = (data.get("hwid") or "").strip()
+            if log_msg:
+                try:
+                    db.add_app_log(int(app_row["owner_user_id"]), int(app_row["id"]), log_user, log_hw, client_ip, log_msg)
+                except Exception:
+                    pass
             return resp(True, message="Logged")
 
         # ── 8. File Download (KeyAuth standard)

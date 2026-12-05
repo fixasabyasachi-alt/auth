@@ -302,10 +302,32 @@ def init_db() -> None:
                 created_at TEXT NOT NULL,
                 FOREIGN KEY(owner_user_id) REFERENCES platform_users(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS user_variables (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                application_id INTEGER NOT NULL,
+                username TEXT NOT NULL,
+                var_key TEXT NOT NULL,
+                var_value TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL,
+                UNIQUE(application_id, username, var_key)
+            );
+            CREATE TABLE IF NOT EXISTS app_activity_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_user_id INTEGER NOT NULL,
+                application_id INTEGER NOT NULL DEFAULT 0,
+                username TEXT DEFAULT '',
+                hwid TEXT DEFAULT '',
+                ip TEXT DEFAULT '',
+                message TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
         """)
         _ensure_column(conn, "ticket_messages", "attachment_type", "TEXT DEFAULT ''")
         _ensure_column(conn, "ticket_messages", "attachment_name", "TEXT DEFAULT ''")
         _ensure_column(conn, "ticket_messages", "attachment_data", "TEXT DEFAULT ''")
+        _ensure_column(conn, "applications", "auto_update_url", "TEXT DEFAULT ''")
+        _ensure_column(conn, "applications", "block_vpn", "INTEGER DEFAULT 0")
+        _ensure_column(conn, "applications", "hash_check", "TEXT DEFAULT ''")
 
     _ensure_superadmin()
     _ensure_app_ids()
@@ -2657,3 +2679,132 @@ def verify_and_consume_password_reset_code(user_id: int, code: str) -> bool:
         conn.execute("UPDATE password_resets SET used=1 WHERE id=?", (int(row["id"]),))
     notify_db_write()
     return True
+
+
+# ── ELITE SHIELD v4.0: Per-User Variables, Activity Logs, Account Upgrade/Rename/HWID-Reset ──
+
+def get_user_variable(application_id: int, username: str, var_key: str) -> Optional[str]:
+    u = (username or "").strip()
+    k = (var_key or "").strip()
+    if not u or not k:
+        return None
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT var_value FROM user_variables WHERE application_id=? AND username=? AND var_key=?",
+            (int(application_id), u, k),
+        ).fetchone()
+        return row["var_value"] if row else None
+
+
+def set_user_variable(application_id: int, username: str, var_key: str, var_value: str) -> bool:
+    u = (username or "").strip()
+    k = (var_key or "").strip()[:120]
+    v = str(var_value or "")[:4096]
+    if not u or not k:
+        return False
+    now = ts_display()
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO user_variables(application_id, username, var_key, var_value, updated_at)
+            VALUES(?,?,?,?,?)
+            ON CONFLICT(application_id, username, var_key)
+            DO UPDATE SET var_value=excluded.var_value, updated_at=excluded.updated_at
+            """,
+            (int(application_id), u, k, v, now),
+        )
+    notify_db_write()
+    return True
+
+
+def add_app_log(owner_user_id: int, application_id: int, username: str, hwid: str, ip: str, message: str) -> None:
+    msg = (message or "").strip()[:500]
+    if not msg:
+        return
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO app_activity_logs(owner_user_id, application_id, username, hwid, ip, message, created_at)
+            VALUES(?,?,?,?,?,?,?)
+            """,
+            (int(owner_user_id), int(application_id), (username or "")[:80], (hwid or "")[:160], (ip or "")[:64], msg, ts_display()),
+        )
+        # Cap at latest 500 logs per app to keep SQLite compact
+        conn.execute(
+            """
+            DELETE FROM app_activity_logs
+            WHERE application_id=? AND id NOT IN (
+                SELECT id FROM app_activity_logs WHERE application_id=? ORDER BY id DESC LIMIT 500
+            )
+            """,
+            (int(application_id), int(application_id)),
+        )
+    notify_db_write()
+
+
+def list_app_logs(application_id: int, limit: int = 100) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM app_activity_logs WHERE application_id=? ORDER BY id DESC LIMIT ?",
+            (int(application_id), int(limit)),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def update_credential_username(cred_id: int, application_id: int, old_username: str, new_username: str) -> bool:
+    nu = (new_username or "").strip()
+    if not nu or len(nu) < 2 or len(nu) > 64:
+        return False
+    with get_conn() as conn:
+        exists = conn.execute(
+            "SELECT id FROM auth_credentials WHERE application_id=? AND username=? AND id!=?",
+            (int(application_id), nu, int(cred_id)),
+        ).fetchone()
+        if exists:
+            return False
+        conn.execute("UPDATE auth_credentials SET username=? WHERE id=?", (nu, int(cred_id)))
+        conn.execute(
+            "UPDATE user_variables SET username=? WHERE application_id=? AND username=?",
+            (nu, int(application_id), old_username),
+        )
+    notify_db_write()
+    return True
+
+
+def update_credential_password(cred_id: int, new_password: str) -> bool:
+    pw = (new_password or "").strip()
+    if len(pw) < 3:
+        return False
+    with get_conn() as conn:
+        conn.execute("UPDATE auth_credentials SET password=? WHERE id=?", (pw, int(cred_id)))
+    notify_db_write()
+    return True
+
+
+def extend_credential_expiry(cred_id: int, extra_days: int) -> str:
+    days_to_add = max(1, int(extra_days or 30))
+    with get_conn() as conn:
+        row = conn.execute("SELECT expires_at FROM auth_credentials WHERE id=?", (int(cred_id),)).fetchone()
+        base_dt = datetime.utcnow()
+        if row and row["expires_at"]:
+            for fmt in ("%d/%m/%Y", "%d/%m/%Y, %H:%M"):
+                try:
+                    parsed = datetime.strptime(row["expires_at"], fmt)
+                    if parsed > base_dt:
+                        base_dt = parsed
+                    break
+                except Exception:
+                    pass
+        new_exp = (base_dt + timedelta(days=days_to_add)).strftime("%d/%m/%Y")
+        conn.execute("UPDATE auth_credentials SET expires_at=?, active=1 WHERE id=?", (new_exp, int(cred_id)))
+    notify_db_write()
+    return new_exp
+
+
+def get_latest_app_file(application_id: int) -> Optional[dict]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM app_files WHERE application_id=? ORDER BY id DESC LIMIT 1",
+            (int(application_id),),
+        ).fetchone()
+        return dict(row) if row else None
