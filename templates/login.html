@@ -3,13 +3,18 @@
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>ELITE AUTH â€” Private Authentication</title>
+  <title>ELITE AUTH — Developer Login &amp; Authentication</title>
+  <meta name="description" content="Sign in to your ELITE AUTH developer dashboard to manage license keys, applications, HWID locks, webhooks, and v6.0 SDKs."/>
+  <link rel="canonical" href="https://www.eliteauth.online/login"/>
+  <meta property="og:title" content="ELITE AUTH — Developer Login"/>
+  <meta property="og:image" content="https://www.eliteauth.online/static/img/elite-auth-logo-avatar.png"/>
   <link rel="preconnect" href="https://fonts.googleapis.com"/>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'"/>
-  <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}?v=7.0"/>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}?v=8.0"/>
+  <link rel="apple-touch-icon" href="https://www.eliteauth.online/static/img/elite-auth-logo-avatar.png"/>
   <script src="{{ url_for('static', filename='js/fast-nav.js') }}?v=1.0"></script>
-  <script src="{{ url_for('static', filename='js/site-guard.js') }}?v=2.0" defer></script>
+  <script src="{{ url_for('static', filename='js/site-guard.js') }}?v=3.0" defer></script>
 
   <style>
     *, *::before, *::after {
@@ -663,6 +668,25 @@
         </button>
       </form>
 
+      <!-- Optional 2FA Verification Step -->
+      <form id="mfa-form" class="hidden" autocomplete="off" style="display:none;">
+        <div style="margin-bottom:14px;padding:12px 14px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.28);font-size:12.5px;color:#bae6fd;line-height:1.5;">
+          <strong>Two-Factor Authentication Required</strong><br/>
+          Enter the 6-digit code from Google Authenticator / PC Authenticator (or an 8-char backup code).
+        </div>
+        <div class="form-group">
+          <label class="field-label" for="mfa-code-input">Authenticator 2FA Code</label>
+          <div class="input-wrapper">
+            <span class="input-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </span>
+            <input id="mfa-code-input" type="text" class="form-input" placeholder="123456 or XXXX-XXXX" autocomplete="one-time-code" inputmode="numeric" required style="letter-spacing:2px;font-family:'JetBrains Mono',monospace;"/>
+          </div>
+        </div>
+        <button type="submit" class="btn-submit" id="btn-mfa-verify">Verify &amp; Continue</button>
+        <button type="button" id="btn-mfa-back" style="width:100%;margin-top:10px;background:transparent;border:1px solid rgba(255,255,255,0.12);color:#94a3b8;padding:10px;border-radius:10px;cursor:pointer;font-size:12.5px;font-weight:600;">Back to Sign In</button>
+      </form>
+
       <div class="oauth-divider"><span>OR</span></div>
 
       <a href="/auth/oauth/google" class="btn-google" id="btn-google-signin">
@@ -755,6 +779,66 @@
     const btnSpinner = document.getElementById('btn-spinner');
     const btnIcon = document.getElementById('btn-icon');
 
+    const mfaForm = document.getElementById('mfa-form');
+    const mfaInput = document.getElementById('mfa-code-input');
+    const mfaVerifyBtn = document.getElementById('btn-mfa-verify');
+    const mfaBackBtn = document.getElementById('btn-mfa-back');
+    let pendingMfaToken = '';
+
+    function showMfaStep(tok) {
+      pendingMfaToken = tok;
+      form.style.display = 'none';
+      mfaForm.classList.remove('hidden');
+      mfaForm.style.display = 'block';
+      errorBox.classList.add('hidden');
+      if (mfaInput) { mfaInput.value = ''; mfaInput.focus(); }
+      setLoading(false);
+    }
+
+    if (mfaBackBtn) {
+      mfaBackBtn.addEventListener('click', function() {
+        pendingMfaToken = '';
+        mfaForm.style.display = 'none';
+        mfaForm.classList.add('hidden');
+        form.style.display = 'block';
+        errorBox.classList.add('hidden');
+      });
+    }
+
+    if (mfaForm) {
+      mfaForm.addEventListener('submit', async function(e) {
+        e.preventDefault();
+        const code = (mfaInput.value || '').trim();
+        if (!code || !pendingMfaToken) {
+          showError('Please enter your 6-digit Authenticator code.');
+          return;
+        }
+        mfaVerifyBtn.disabled = true;
+        mfaVerifyBtn.textContent = 'Verifying 2FA...';
+        errorBox.classList.add('hidden');
+        try {
+          const r = await fetch('/api/auth/login/verify-2fa', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mfa_token: pendingMfaToken, code })
+          });
+          let data = {};
+          try { data = await r.json(); } catch (_) {}
+          if (r.ok && data.success) {
+            mfaVerifyBtn.textContent = 'Access Granted...';
+            window.location.replace('/dashboard');
+            return;
+          }
+          showError(data.message || 'Invalid 2FA verification code.');
+        } catch (_) {
+          showError('Server connection error during 2FA verification.');
+        }
+        mfaVerifyBtn.disabled = false;
+        mfaVerifyBtn.textContent = 'Verify & Continue';
+      });
+    }
+
     form.addEventListener('submit', async function(e) {
       e.preventDefault();
       
@@ -782,6 +866,11 @@
 
         let data = {};
         try { data = await response.json(); } catch (_) {}
+
+        if (data.requires_2fa && data.mfa_token) {
+          showMfaStep(data.mfa_token);
+          return;
+        }
 
         if (response.ok && data.success) {
           btnText.textContent = 'Access Granted...';
@@ -819,12 +908,16 @@
       errorBox.style.animation = null;
     }
 
-    // Show query error (e.g. from Google OAuth redirect)
+    // Show query error or 2FA prompt (e.g. from Google OAuth redirect)
     (function checkUrlError() {
       try {
         const params = new URLSearchParams(window.location.search);
         const err = params.get('error');
-        if (err) {
+        const mfaTok = params.get('mfa_token');
+        if (mfaTok) {
+          showMfaStep(mfaTok);
+          window.history.replaceState({}, document.title, window.location.pathname);
+        } else if (err) {
           showError(err);
           window.history.replaceState({}, document.title, window.location.pathname);
         }

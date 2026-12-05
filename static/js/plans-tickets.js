@@ -2087,6 +2087,21 @@
 
           <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apSaveOwnerCrackNotice()">Save Global Crack Notice</button>
         </div>
+
+        <!-- 4. Google Sign-In OAuth Callback Setup -->
+        <div class="ap-card" style="padding:20px; border:1px solid rgba(34,197,94,0.26);">
+          <h3 style="margin:0; font-size:16px; color:#fff; font-weight:800;">4. Google Sign-In OAuth Redirect URI (Fix Error 400: redirect_uri_mismatch)</h3>
+          <p style="margin:4px 0 10px; font-size:12.5px; color:#94a3b8;">Copy this exact callback URI into <strong>Google Cloud Console -> APIs &amp; Services -> Credentials -> OAuth Client -> Authorized redirect URIs</strong>:</p>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;">
+            <code style="padding:8px 12px;border-radius:8px;background:#09090f;border:1px solid rgba(255,255,255,0.14);color:#86efac;font-size:12px;">https://www.eliteauth.online/auth/oauth/google/callback</code>
+            <button type="button" class="ap-btn ap-btn-sm ap-btn-secondary" onclick="navigator.clipboard.writeText('https://www.eliteauth.online/auth/oauth/google/callback');apToast('Copied callback URI!','success')">Copy Callback URI</button>
+          </div>
+          <div style="margin-bottom:12px;">
+            <label style="display:block; font-size:11.5px; font-weight:700; color:#cbd5e1; margin-bottom:5px;">Custom Google Redirect URI Override (Leave empty to use canonical www URI above)</label>
+            <input id="ap-oc-google-uri" class="ap-input" value="${apAttr(p.google_redirect_uri || '')}" placeholder="https://www.eliteauth.online/auth/oauth/google/callback"/>
+          </div>
+          <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apSaveOwnerOauth()">Save OAuth Redirect URI</button>
+        </div>
       </div>
     `;
 
@@ -2153,6 +2168,19 @@
       await window.apOwnerControlsPage();
     } else {
       apToast((res && res.message) || 'Failed to save crack notice', 'error');
+    }
+  };
+
+  window.apSaveOwnerOauth = async function () {
+    const google_redirect_uri = (document.getElementById('ap-oc-google-uri')?.value || '').trim();
+    const res = await apFetch('/owner-controls/oauth', {
+      method: 'POST',
+      body: JSON.stringify({ google_redirect_uri })
+    });
+    if (res && res.success) {
+      apToast(res.message || 'OAuth Redirect URI saved', 'success');
+    } else {
+      apToast((res && res.message) || 'Failed to save OAuth settings', 'error');
     }
   };
 })();

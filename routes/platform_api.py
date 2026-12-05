@@ -2033,6 +2033,7 @@ def get_owner_controls_api():
             "global_crack_client_notice": pol["global_crack_client_notice"],
             "has_global_webhook": bool(raw_wh),
             "global_crack_webhook_masked": masked_wh,
+            "google_redirect_uri": pol.get("google_redirect_uri") or "",
         },
     })
 
@@ -2073,7 +2074,7 @@ def save_owner_sdk_policy_api():
     min_ver = (body.get("min_sdk_version") or "6.0.0").strip().lstrip("vV")[:20]
     latest_ver = (body.get("latest_sdk_version") or "6.0.0").strip().lstrip("vV")[:20]
     notice = (body.get("sdk_update_notice") or "").strip()[:500]
-    github_url = (body.get("sdk_github_url") or "https://github.com/fixasabyasachi-alt/auth/tree/main/ELITE-SDKs").strip()[:300]
+    github_url = (body.get("sdk_github_url") or "https://github.com/EliteAuth").strip()[:300]
     strict_int = "1" if body.get("sdk_strict_integrity", True) else "0"
     db.set_setting("min_sdk_version", min_ver)
     db.set_setting("latest_sdk_version", latest_ver)
@@ -2111,3 +2112,143 @@ def save_owner_crack_notice_api():
     except Exception:
         pass
     return jsonify({"success": True, "message": "Global Owner Crack Notice & Alert Settings saved for ALL applications!"})
+
+
+@platform_bp.route("/owner-controls/oauth", methods=["POST"])
+@api_login_required
+def save_owner_oauth_api():
+    if _platform_role() != "superadmin":
+        return jsonify({"success": False, "message": "Access denied: Owner privileges required."}), 403
+    body = request.json or {}
+    g_uri = (body.get("google_redirect_uri") or "").strip()[:300]
+    if g_uri and not (g_uri.startswith("https://") or g_uri.startswith("http://localhost") or g_uri.startswith("http://127.0.0.1")):
+        return jsonify({"success": False, "message": "Redirect URI must start with https:// (or http://localhost)."}), 400
+    db.set_setting("google_redirect_uri", g_uri)
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    return jsonify({"success": True, "message": "Google OAuth Redirect URI saved."})
+
+
+# ── Optional Two-Factor Authentication (TOTP 2FA for Web & PC Authenticators) ──
+
+def _totp_setup_serializer():
+    import config as cfg
+    from itsdangerous import URLSafeTimedSerializer
+    return URLSafeTimedSerializer(cfg.SECRET_KEY, salt="elite-totp-setup-v1")
+
+
+@platform_bp.route("/2fa/status", methods=["GET"])
+@api_login_required
+def get_2fa_status_api():
+    if session.get("is_team_member"):
+        return jsonify({"success": True, "supported": False, "totp_enabled": False, "backup_remaining": 0})
+    u = db.get_platform_user_by_id(_platform_user_id())
+    if not u:
+        return jsonify({"success": False, "message": "User not found"}), 404
+    import json as _js
+    try:
+        rem = len(_js.loads(u.get("totp_backup_codes") or "[]"))
+    except Exception:
+        rem = 0
+    return jsonify({
+        "success": True,
+        "supported": True,
+        "totp_enabled": bool(int(u.get("totp_enabled") or 0)),
+        "backup_remaining": rem,
+    })
+
+
+@platform_bp.route("/2fa/setup", methods=["POST"])
+@api_login_required
+def setup_2fa_api():
+    if session.get("is_team_member"):
+        return jsonify({"success": False, "message": "2FA is managed on main platform accounts."}), 400
+    u = db.get_platform_user_by_id(_platform_user_id())
+    if not u:
+        return jsonify({"success": False, "message": "User not found"}), 404
+    from services import totp as totp_svc
+    secret_b32 = totp_svc.generate_secret()
+    acct = u.get("email") or u["username"]
+    uri = totp_svc.build_otpauth_uri(secret_b32, acct, issuer="ELITE AUTH")
+    qr_uri = totp_svc.make_qr_data_uri(uri)
+    setup_token = _totp_setup_serializer().dumps({"uid": int(u["id"]), "sec": secret_b32})
+    return jsonify({
+        "success": True,
+        "secret": secret_b32,
+        "otpauth_uri": uri,
+        "qr_data_uri": qr_uri,
+        "setup_token": setup_token,
+    })
+
+
+@platform_bp.route("/2fa/enable", methods=["POST"])
+@api_login_required
+def enable_2fa_api():
+    if session.get("is_team_member"):
+        return jsonify({"success": False, "message": "Not supported for team sub-logins."}), 400
+    uid = _platform_user_id()
+    body = request.json or {}
+    setup_token = (body.get("setup_token") or "").strip()
+    code = (body.get("code") or "").strip()
+    if not setup_token or not code:
+        return jsonify({"success": False, "message": "Enter the 6-digit code from your Authenticator app."}), 400
+    from itsdangerous import BadSignature, SignatureExpired
+    try:
+        data = _totp_setup_serializer().loads(setup_token, max_age=600)
+    except (BadSignature, SignatureExpired):
+        return jsonify({"success": False, "message": "Setup session expired. Click Enable 2FA again."}), 400
+    if int(data.get("uid") or 0) != uid:
+        return jsonify({"success": False, "message": "Setup session mismatch."}), 403
+    secret_b32 = (data.get("sec") or "").strip()
+    from services import totp as totp_svc
+    import config as cfg
+    if not totp_svc.verify_totp_code(secret_b32, code, window=1):
+        return jsonify({"success": False, "message": "Invalid 6-digit code. Check device clock & try again."}), 400
+    backup_codes = totp_svc.generate_backup_codes(8)
+    backup_hashes = totp_svc.hash_backup_codes(backup_codes, cfg.SECRET_KEY)
+    db.set_user_totp(uid, secret_b32, 1, backup_hashes)
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    return jsonify({
+        "success": True,
+        "message": "Two-Factor Authentication (2FA) enabled!",
+        "backup_codes": backup_codes,
+    })
+
+
+@platform_bp.route("/2fa/disable", methods=["POST"])
+@api_login_required
+def disable_2fa_api():
+    if session.get("is_team_member"):
+        return jsonify({"success": False, "message": "Not supported for team sub-logins."}), 400
+    uid = _platform_user_id()
+    u = db.get_platform_user_by_id(uid)
+    if not u:
+        return jsonify({"success": False, "message": "User not found"}), 404
+    body = request.json or {}
+    credential = (body.get("code") or body.get("password") or "").strip()
+    if not credential:
+        return jsonify({"success": False, "message": "Enter your 6-digit 2FA code or account password to disable 2FA."}), 400
+    from werkzeug.security import check_password_hash
+    from services import totp as totp_svc
+    secret_b32 = (u.get("totp_secret") or "").strip()
+    ok = False
+    if secret_b32 and totp_svc.verify_totp_code(secret_b32, credential, window=1):
+        ok = True
+    elif check_password_hash(u["password_hash"], credential):
+        ok = True
+    if not ok:
+        return jsonify({"success": False, "message": "Verification failed. Enter valid 2FA code or password."}), 403
+    db.set_user_totp(uid, "", 0, "")
+    try:
+        from services import mongo_persistence
+        mongo_persistence.trigger_sync_async()
+    except Exception:
+        pass
+    return jsonify({"success": True, "message": "Two-Factor Authentication (2FA) disabled for your account."})

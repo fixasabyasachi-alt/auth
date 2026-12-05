@@ -328,6 +328,9 @@ def init_db() -> None:
         _ensure_column(conn, "applications", "auto_update_url", "TEXT DEFAULT ''")
         _ensure_column(conn, "applications", "block_vpn", "INTEGER DEFAULT 0")
         _ensure_column(conn, "applications", "hash_check", "TEXT DEFAULT ''")
+        _ensure_column(conn, "platform_users", "totp_secret", "TEXT DEFAULT ''")
+        _ensure_column(conn, "platform_users", "totp_enabled", "INTEGER DEFAULT 0")
+        _ensure_column(conn, "platform_users", "totp_backup_codes", "TEXT DEFAULT ''")
 
     _ensure_superadmin()
     _ensure_app_ids()
@@ -512,7 +515,26 @@ def get_owner_control_state() -> dict:
         "global_crack_alert_title": _SETTINGS_CACHE.get("global_crack_alert_title") or "ELITE SHIELD INTRUSION DETECTED",
         "global_crack_client_notice": _SETTINGS_CACHE.get("global_crack_client_notice") or "SECURITY VIOLATION on {app}: Unauthorized cracking/debugging/tampering ({tool} · {type}) detected! HWID & key permanently locked.",
         "global_crack_webhook_url": _SETTINGS_CACHE.get("global_crack_webhook_url") or "",
+        "google_redirect_uri": (_SETTINGS_CACHE.get("google_redirect_uri") or "").strip(),
     }
+
+
+def set_user_totp(uid: int, secret: str, enabled: int, backup_hashes_json: str = "") -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE platform_users SET totp_secret=?, totp_enabled=?, totp_backup_codes=? WHERE id=?",
+            (secret or "", 1 if int(enabled or 0) else 0, backup_hashes_json or "", int(uid)),
+        )
+    notify_db_write()
+
+
+def update_user_totp_backup_codes(uid: int, backup_hashes_json: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE platform_users SET totp_backup_codes=? WHERE id=?",
+            (backup_hashes_json or "[]", int(uid)),
+        )
+    notify_db_write()
 
 
 # â”€â”€ Platform Users CRUD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

@@ -320,14 +320,16 @@ def login_api():
         }), 403
 
     # Set session (clear first to prevent session fixation)
-    session.clear()
-    session["user_id"] = user["id"]
-    session["username"] = user["username"]
-    session["role"] = user["role"]
-    session["display_name"] = user.get("display_name") or user["username"]
-    session["ap_user"] = user["username"]
-    session["ap_role"] = user["role"]
-    _stamp_fresh_login()
+    if int(user.get("totp_enabled") or 0) == 1 and (user.get("totp_secret") or "").strip():
+        mfa_tok = _make_mfa_token(int(user["id"]))
+        return jsonify({
+            "success": False,
+            "requires_2fa": True,
+            "mfa_token": mfa_tok,
+            "message": "Two-Factor Authentication required. Enter your 6-digit Authenticator code.",
+        }), 200
+
+    _establish_platform_session(user)
 
     # Also keep plain_password updated if not set
     if not user.get("plain_password"):
@@ -345,6 +347,100 @@ def login_api():
             "plan": user.get("plan", "Free"),
             "owner_id": user.get("owner_id", ""),
         }
+    })
+
+
+_CONSUMED_MFA_JTIS: set[str] = set()
+
+
+def _mfa_serializer() -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(cfg.SECRET_KEY, salt="elite-2fa-mfa-v1")
+
+
+def _make_mfa_token(uid: int) -> str:
+    return _mfa_serializer().dumps({"uid": int(uid), "typ": "2fa", "jti": secrets.token_hex(12)})
+
+
+def _establish_platform_session(user: dict) -> None:
+    session.clear()
+    session["user_id"] = user["id"]
+    session["username"] = user["username"]
+    session["role"] = user["role"]
+    session["display_name"] = user.get("display_name") or user["username"]
+    session["ap_user"] = user["username"]
+    session["ap_role"] = user["role"]
+    _stamp_fresh_login()
+
+
+@auth_bp.route("/api/auth/login/verify-2fa", methods=["POST"])
+def login_verify_2fa_api():
+    from services import totp as totp_svc
+    body = request.get_json(silent=True) or request.form
+    mfa_token = (body.get("mfa_token") or "").strip()
+    code = (body.get("code") or "").strip()
+
+    if not mfa_token or not code:
+        return jsonify({"success": False, "message": "2FA token and verification code are required."}), 400
+
+    try:
+        data = _mfa_serializer().loads(mfa_token, max_age=300)
+    except (BadSignature, SignatureExpired):
+        return jsonify({"success": False, "message": "2FA verification expired. Please sign in again."}), 401
+
+    if data.get("typ") != "2fa" or not data.get("uid") or not data.get("jti"):
+        return jsonify({"success": False, "message": "Invalid 2FA token."}), 401
+
+    jti = str(data["jti"])
+    if jti in _CONSUMED_MFA_JTIS:
+        return jsonify({"success": False, "message": "2FA session already used. Please sign in again."}), 401
+
+    user = db.get_platform_user_by_id(int(data["uid"]))
+    if not user or user.get("banned"):
+        return jsonify({"success": False, "message": "Account unavailable."}), 403
+
+    owner_pol = db.get_owner_control_state()
+    if owner_pol.get("maintenance_mode") != "off" and user.get("role") != "superadmin":
+        return jsonify({
+            "success": False,
+            "maintenance": True,
+            "message": f"Platform is under maintenance: {owner_pol.get('maintenance_reason')}.",
+        }), 403
+
+    secret_b32 = (user.get("totp_secret") or "").strip()
+    if not int(user.get("totp_enabled") or 0) or not secret_b32:
+        return jsonify({"success": False, "message": "2FA is not enabled on this account."}), 400
+
+    verified = totp_svc.verify_totp_code(secret_b32, code, window=1)
+    used_backup = False
+    if not verified:
+        ok_bk, new_hashes = totp_svc.consume_backup_code(
+            user.get("totp_backup_codes") or "[]", code, cfg.SECRET_KEY
+        )
+        if ok_bk:
+            verified = True
+            used_backup = True
+            db.update_user_totp_backup_codes(int(user["id"]), new_hashes)
+
+    if not verified:
+        return jsonify({"success": False, "message": "Invalid 6-digit Authenticator or backup code."}), 401
+
+    if len(_CONSUMED_MFA_JTIS) > 2000:
+        _CONSUMED_MFA_JTIS.clear()
+    _CONSUMED_MFA_JTIS.add(jti)
+
+    _establish_platform_session(user)
+    return jsonify({
+        "success": True,
+        "message": "Backup code verified" if used_backup else "2FA verified",
+        "user": {
+            "id": user["id"],
+            "username": user["username"],
+            "display_name": user.get("display_name") or user["username"],
+            "role": user["role"],
+            "credits": user["credits"],
+            "plan": user.get("plan", "Free"),
+            "owner_id": user.get("owner_id", ""),
+        },
     })
 
 
@@ -711,6 +807,12 @@ def _google_redirect_uri() -> str:
     override = _get_runtime_val("GOOGLE_REDIRECT_URI", "google_redirect_uri", "")
     if override:
         return override
+    try:
+        ctrl_uri = (db.get_owner_control_state().get("google_redirect_uri") or "").strip()
+        if ctrl_uri:
+            return ctrl_uri
+    except Exception:
+        pass
     origin = _request_origin()
     if "localhost" in origin or "127.0.0.1" in origin:
         return origin + url_for("auth_api.oauth_google_callback", _external=False)
@@ -781,6 +883,7 @@ def _find_or_create_google_user(user_info: dict) -> tuple[dict | None, str | Non
 
 
 @auth_bp.route("/auth/oauth/google/callback")
+@auth_bp.route("/api/auth/oauth/google/callback")
 def oauth_google_callback():
     client_id, client_secret = _get_google_oauth_creds()
     code = request.args.get("code")
@@ -828,14 +931,15 @@ def oauth_google_callback():
             handoff = _oauth_serializer().dumps({"uid": int(user["id"]), "jti": secrets.token_hex(12)})
             return redirect(f"{ret_origin}/auth/oauth/complete?token={quote_plus(handoff)}")
 
-        session.clear()
-        session["user_id"] = user["id"]
-        session["username"] = user["username"]
-        session["role"] = user["role"]
-        session["display_name"] = user.get("display_name") or user["username"]
-        session["ap_user"] = user["username"]
-        session["ap_role"] = user["role"]
-        _stamp_fresh_login()
+        owner_pol = db.get_owner_control_state()
+        if owner_pol.get("maintenance_mode") != "off" and user.get("role") != "superadmin":
+            return redirect(login_base + "?error=" + quote_plus("Platform is currently under maintenance (Owner access only)."))
+
+        if int(user.get("totp_enabled") or 0) == 1 and (user.get("totp_secret") or "").strip():
+            mfa_tok = _make_mfa_token(int(user["id"]))
+            return redirect(login_base + "?mfa_token=" + quote_plus(mfa_tok))
+
+        _establish_platform_session(user)
 
         return redirect(url_for("pages.dashboard_page"))
     except Exception as e:
@@ -869,14 +973,11 @@ def oauth_complete_handoff():
     if owner_pol.get("maintenance_mode") != "off" and user.get("role") != "superadmin":
         return redirect(url_for("pages.home_page"))
 
-    session.clear()
-    session["user_id"] = user["id"]
-    session["username"] = user["username"]
-    session["role"] = user["role"]
-    session["display_name"] = user.get("display_name") or user["username"]
-    session["ap_user"] = user["username"]
-    session["ap_role"] = user["role"]
-    _stamp_fresh_login()
+    if int(user.get("totp_enabled") or 0) == 1 and (user.get("totp_secret") or "").strip():
+        mfa_tok = _make_mfa_token(int(user["id"]))
+        return redirect(url_for("pages.login_page") + "?mfa_token=" + quote_plus(mfa_tok))
+
+    _establish_platform_session(user)
     return redirect(url_for("pages.dashboard_page"))
 
 
@@ -937,13 +1038,11 @@ def oauth_discord_callback():
                 display_name=user_info.get("global_name") or discord_username
             )
 
-        session["user_id"] = user["id"]
-        session["username"] = user["username"]
-        session["role"] = user["role"]
-        session["display_name"] = user.get("display_name") or user["username"]
-        session["ap_user"] = user["username"]
-        session["ap_role"] = user["role"]
-        _stamp_fresh_login()
+        if int(user.get("totp_enabled") or 0) == 1 and (user.get("totp_secret") or "").strip():
+            mfa_tok = _make_mfa_token(int(user["id"]))
+            return redirect(url_for("pages.login_page") + "?mfa_token=" + quote_plus(mfa_tok))
+
+        _establish_platform_session(user)
 
         return redirect(url_for("pages.dashboard_page"))
     except Exception as e:

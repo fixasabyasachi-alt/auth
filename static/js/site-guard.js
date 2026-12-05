@@ -2,6 +2,11 @@
 (function () {
   'use strict';
 
+  var ua = (navigator.userAgent || '');
+  if (/(googlebot|bingbot|bingpreview|msnbot|duckduckbot|slurp|yandex|baiduspider|applebot|discordbot|facebookexternalhit|twitterbot)/i.test(ua)) {
+    return;
+  }
+
   var LOCK_ID = '__elite_guard_lock__';
   var isLocked = false;
   var originalTitle = document.title;
@@ -230,6 +235,7 @@
 
   function checkDockedDevTools() {
     if (isMobileDevice()) return false;
+    if (!window.outerWidth || !window.outerHeight || !window.innerWidth || !window.innerHeight) return false;
     var wDiff = Math.abs((window.outerWidth || 0) - (window.innerWidth || 0));
     var hDiff = Math.abs((window.outerHeight || 0) - (window.innerHeight || 0));
     return wDiff > 180 || hDiff > 220;

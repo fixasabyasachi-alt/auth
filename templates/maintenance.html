@@ -94,41 +94,59 @@
       <div id="owner-err" class="err"></div>
       <input id="ow-user" class="inp" type="text" placeholder="Owner Username" autocomplete="username" required/>
       <input id="ow-pass" class="inp" type="password" placeholder="Owner Password" autocomplete="current-password" required/>
+      <input id="ow-mfa" class="inp" type="text" placeholder="2FA Code (only if enabled)" autocomplete="one-time-code" style="display:none;letter-spacing:2px;"/>
       <button id="ow-btn" class="btn" type="submit">Unlock &amp; Enter Owner Panel</button>
     </form>
   </div>
 
   <script>
+    var __pendingOwnerMfaToken = '';
     async function ownerSignIn(ev) {
       ev.preventDefault();
       var err = document.getElementById('owner-err');
       var btn = document.getElementById('ow-btn');
+      var mfaInp = document.getElementById('ow-mfa');
       err.style.display = 'none';
       btn.disabled = true;
       btn.textContent = 'Verifying Owner...';
       try {
-        var res = await fetch('/api/auth/login', {
+        var url = __pendingOwnerMfaToken ? '/api/auth/login/verify-2fa' : '/api/auth/login';
+        var body = __pendingOwnerMfaToken
+          ? { mfa_token: __pendingOwnerMfaToken, code: mfaInp.value.trim() }
+          : { username: document.getElementById('ow-user').value.trim(), password: document.getElementById('ow-pass').value };
+        var res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'same-origin',
-          body: JSON.stringify({
-            username: document.getElementById('ow-user').value.trim(),
-            password: document.getElementById('ow-pass').value
-          })
+          body: JSON.stringify(body)
         });
         var data = await res.json();
+        if (data && data.requires_2fa && data.mfa_token) {
+          __pendingOwnerMfaToken = data.mfa_token;
+          mfaInp.style.display = 'block';
+          mfaInp.required = true;
+          mfaInp.focus();
+          btn.disabled = false;
+          btn.textContent = 'Verify 2FA & Unlock';
+          err.textContent = 'Enter your 6-digit Authenticator 2FA code.';
+          err.style.color = '#93c5fd';
+          err.style.display = 'block';
+          return false;
+        }
         if (res.ok && data.success) {
           window.location.replace('/dashboard');
           return false;
         }
+        err.style.color = '#fca5a5';
         err.textContent = data.message || 'Owner login denied during maintenance.';
         err.style.display = 'block';
       } catch (e) {
+        err.style.color = '#fca5a5';
         err.textContent = 'Connection error while verifying owner access.';
         err.style.display = 'block';
       }
       btn.disabled = false;
-      btn.textContent = 'Unlock & Enter Owner Panel';
+      btn.textContent = __pendingOwnerMfaToken ? 'Verify 2FA & Unlock' : 'Unlock & Enter Owner Panel';
       return false;
     }
   </script>

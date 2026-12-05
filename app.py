@@ -154,7 +154,10 @@ def create_app():
             response.delete_cookie("elite_clearance", path="/")
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
-        response.headers["X-Robots-Tag"] = "noarchive, nosnippet"
+        if request.path.startswith("/dashboard") or request.path.startswith("/api/"):
+            response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        else:
+            response.headers["X-Robots-Tag"] = "index, follow, max-snippet:-1, max-image-preview:large"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "geolocation=(), microphone=(self), camera=(), payment=(), display-capture=()"
         response.headers["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups"
@@ -229,7 +232,7 @@ def create_app():
                 "/api/auth-platform/maintenance-status",
             )
             is_owner_login_link = (p_req == "/login" and request.args.get("owner") == "1")
-            is_bypass = (p_req == "/health") or is_owner_login_link or any(p_req.startswith(bp) for bp in bypass_prefixes)
+            is_bypass = (p_req in ("/health", "/robots.txt", "/sitemap.xml", "/favicon.ico")) or is_owner_login_link or any(p_req.startswith(bp) for bp in bypass_prefixes)
             if not is_owner_session and not is_bypass:
                 is_client_api = (
                     p_req.startswith("/api/1.")
@@ -267,12 +270,17 @@ def create_app():
             is_keyauth_get = bool(request.args.get("type") or request.args.get("ownerid"))
             ua_raw = request.headers.get("User-Agent") or ""
             ua_low = ua_raw.lower()
+            is_search_bot = any(b in ua_low for b in (
+                "googlebot", "bingbot", "bingpreview", "msnbot", "duckduckbot",
+                "slurp", "yandex", "baiduspider", "applebot", "discordbot",
+                "facebookexternalhit", "twitterbot",
+            ))
             has_single_pass = security.verify_clearance_token(request.cookies.get("elite_clearance", ""), ua_raw)
             has_nav_pass = security.verify_clearance_token(request.cookies.get("elite_nav_ok", ""), ua_raw)
             has_cf_edge = bool(request.cookies.get("cf_clearance"))
 
             needs_verify = False
-            if (is_home or is_sub_page) and not is_keyauth_get and "cloudflare" not in ua_low and not has_cf_edge:
+            if (is_home or is_sub_page) and not is_keyauth_get and not is_search_bot and "cloudflare" not in ua_low and not has_cf_edge:
                 if is_home:
                     # Always verify on fresh homepage open/reload; consume single-use pass right after rendering
                     if has_single_pass:
@@ -481,6 +489,51 @@ def create_app():
             "X-Auth-Protection": "ELITE-SHIELD-V6.0",
         }
         return Response(code, mimetype="text/plain; charset=utf-8", headers=headers)
+
+    @app.route("/favicon.ico", methods=["GET"])
+    def favicon_ico():
+        from flask import send_from_directory
+        return send_from_directory(os.path.join(app.root_path, "static", "img"), "favicon.png", mimetype="image/png")
+
+    @app.route("/robots.txt", methods=["GET"])
+    def robots_txt():
+        from flask import Response
+        from config import PUBLIC_BASE_URL
+        base = (PUBLIC_BASE_URL or "https://www.eliteauth.online").rstrip("/")
+        txt = (
+            "User-agent: *\n"
+            "Allow: /\n"
+            "Disallow: /dashboard\n"
+            "Disallow: /api/auth-platform/\n"
+            f"Sitemap: {base}/sitemap.xml\n"
+        )
+        return Response(txt, mimetype="text/plain; charset=utf-8")
+
+    @app.route("/sitemap.xml", methods=["GET"])
+    def sitemap_xml():
+        from flask import Response
+        from config import PUBLIC_BASE_URL
+        base = (PUBLIC_BASE_URL or "https://www.eliteauth.online").rstrip("/")
+        urls = [
+            ("/", "1.0", "daily"),
+            ("/docs", "0.9", "weekly"),
+            ("/integrate", "0.85", "weekly"),
+            ("/security", "0.9", "weekly"),
+            ("/status", "0.8", "hourly"),
+            ("/login", "0.8", "monthly"),
+            ("/register", "0.8", "monthly"),
+        ]
+        items = "".join(
+            f"<url><loc>{base}{path}</loc><changefreq>{freq}</changefreq><priority>{prio}</priority></url>"
+            for path, prio, freq in urls
+        )
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            f"{items}"
+            "</urlset>"
+        )
+        return Response(xml, mimetype="application/xml; charset=utf-8")
 
     @app.route("/status", methods=["GET"])
     @app.route("/security", methods=["GET"])

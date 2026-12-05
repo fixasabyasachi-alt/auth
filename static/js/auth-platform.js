@@ -6153,8 +6153,136 @@ function apSettings() {
           </form>
         </div>
       </div>
+
+      <!-- Optional 2FA Card (Google / PC Authenticator TOTP) -->
+      <div class="ap-card" style="margin-top:18px; border:1px solid rgba(56,189,248,0.25);">
+        <div class="ap-card-hd">
+          <div>
+            <div class="ap-card-title">Two-Factor Authentication (2FA — Optional)</div>
+            <div class="ap-card-sub">Protect your account with Google Authenticator or any PC TOTP app (WinAuth, Bitwarden, KeePassXC, 1Password). Completely optional — enable only if you want it.</div>
+          </div>
+          <span id="ap-2fa-badge" class="ap-badge ap-badge-gray">Checking...</span>
+        </div>
+        <div class="ap-card-body" id="ap-2fa-body">
+          <div style="color:#94a3b8; font-size:13px;">Loading 2FA status...</div>
+        </div>
+      </div>
     </div>
   `;
+  apLoad2faCard();
+}
+
+async function apLoad2faCard() {
+  const body = document.getElementById('ap-2fa-body');
+  const badge = document.getElementById('ap-2fa-badge');
+  if (!body || !badge) return;
+  const res = await apFetch('/2fa/status');
+  if (!res || !res.success) {
+    body.innerHTML = `<div style="color:#fca5a5;font-size:13px;">Could not load 2FA status.</div>`;
+    return;
+  }
+  if (!res.supported) {
+    badge.className = 'ap-badge ap-badge-gray';
+    badge.textContent = 'MAIN ACCOUNT ONLY';
+    body.innerHTML = `<div style="color:#94a3b8;font-size:13px;">2FA is managed on the primary developer account.</div>`;
+    return;
+  }
+  if (res.totp_enabled) {
+    badge.className = 'ap-badge ap-badge-green';
+    badge.textContent = 'ENABLED';
+    body.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
+        <div style="font-size:13px;color:#cbd5e1;">
+          Authenticator 2FA is <strong style="color:#4ade80;">ACTIVE</strong> on your account. Backup codes remaining: <strong>${Number(res.backup_remaining || 0)}</strong>
+        </div>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+        <input id="ap-2fa-disable-cred" type="password" class="ap-input" style="max-width:260px;" placeholder="Enter 6-digit code or password"/>
+        <button type="button" class="ap-btn ap-btn-sm" style="background:rgba(239,68,68,0.16);border:1px solid rgba(239,68,68,0.4);color:#fca5a5;" onclick="apDisable2fa()">Disable 2FA</button>
+      </div>
+    `;
+  } else {
+    badge.className = 'ap-badge ap-badge-gray';
+    badge.textContent = 'OFF (OPTIONAL)';
+    body.innerHTML = `
+      <p style="font-size:13px;color:#94a3b8;margin:0 0 14px;">2FA is currently off. You can log in directly with your password/Google, or click below to link an Authenticator app on your phone or PC.</p>
+      <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apStart2faSetup()">Enable Google / PC 2FA</button>
+      <div id="ap-2fa-setup-area" style="margin-top:16px;"></div>
+    `;
+  }
+}
+
+async function apStart2faSetup() {
+  const area = document.getElementById('ap-2fa-setup-area');
+  if (!area) return;
+  area.innerHTML = `<div style="color:#94a3b8;font-size:13px;">Generating secure TOTP secret...</div>`;
+  const res = await apFetch('/2fa/setup', 'POST', {});
+  if (!res || !res.success) {
+    area.innerHTML = `<div style="color:#fca5a5;font-size:13px;">${apEsc((res && res.message) || 'Setup failed')}</div>`;
+    return;
+  }
+  window.__ap2faSetupToken = res.setup_token || '';
+  area.innerHTML = `
+    <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start;padding:16px;border-radius:12px;background:rgba(15,23,42,0.65);border:1px solid rgba(255,255,255,0.1);">
+      <div style="background:#fff;padding:8px;border-radius:10px;line-height:0;">
+        <img src="${apAttr(res.qr_data_uri)}" width="150" height="150" alt="2FA QR Code" style="display:block;"/>
+      </div>
+      <div style="flex:1;min-width:240px;">
+        <div style="font-size:13px;font-weight:700;color:#fff;margin-bottom:6px;">Step 1: Scan QR or Copy Manual Key (Phone or PC)</div>
+        <div style="font-size:12px;color:#94a3b8;margin-bottom:8px;">Scan with Google Authenticator, or paste this Base32 secret into PC apps (WinAuth / Bitwarden / KeePassXC):</div>
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap;">
+          <code style="padding:7px 10px;border-radius:8px;background:#09090f;border:1px solid rgba(255,255,255,0.14);color:#7dd3fc;font-size:12.5px;letter-spacing:1px;">${apEsc(res.secret)}</code>
+          <button type="button" class="ap-btn ap-btn-sm ap-btn-secondary" onclick="navigator.clipboard.writeText('${apAttr(res.secret)}');apToast('2FA key copied!','success')">Copy Key</button>
+        </div>
+        <div style="font-size:13px;font-weight:700;color:#fff;margin-bottom:6px;">Step 2: Enter 6-digit code to activate</div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <input id="ap-2fa-verify-code" class="ap-input" style="max-width:170px;letter-spacing:2px;font-family:monospace;" placeholder="123456" maxlength="10"/>
+          <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apConfirm2faEnable()">Verify &amp; Activate 2FA</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function apConfirm2faEnable() {
+  const code = (document.getElementById('ap-2fa-verify-code')?.value || '').trim();
+  const setup_token = window.__ap2faSetupToken || '';
+  if (!code) { apToast('Enter the 6-digit code from your app', 'error'); return; }
+  const res = await apFetch('/2fa/enable', 'POST', { setup_token, code });
+  if (!res || !res.success) {
+    apToast((res && res.message) || 'Invalid 6-digit code', 'error');
+    return;
+  }
+  apToast('2FA Enabled!', 'success');
+  const codes = Array.isArray(res.backup_codes) ? res.backup_codes : [];
+  await apLoad2faCard();
+  if (codes.length) {
+    const body = document.getElementById('ap-2fa-body');
+    if (body) {
+      const box = document.createElement('div');
+      box.style.cssText = 'margin-top:14px;padding:14px;border-radius:10px;background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.35);';
+      box.innerHTML = `
+        <div style="font-size:13px;font-weight:800;color:#4ade80;margin-bottom:6px;">Save Your One-Time Backup Recovery Codes</div>
+        <div style="font-size:12px;color:#cbd5e1;margin-bottom:8px;">Keep these safe in case you lose your phone or PC authenticator:</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px;font-family:monospace;font-size:12px;color:#fff;">
+          ${codes.map(c => `<span style="padding:4px 8px;background:rgba(0,0,0,0.4);border-radius:6px;text-align:center;">${apEsc(c)}</span>`).join('')}
+        </div>
+      `;
+      body.appendChild(box);
+    }
+  }
+}
+
+async function apDisable2fa() {
+  const cred = (document.getElementById('ap-2fa-disable-cred')?.value || '').trim();
+  if (!cred) { apToast('Enter your current 6-digit 2FA code or password', 'error'); return; }
+  const res = await apFetch('/2fa/disable', 'POST', { code: cred });
+  if (res && res.success) {
+    apToast(res.message || '2FA disabled', 'success');
+    await apLoad2faCard();
+  } else {
+    apToast((res && res.message) || 'Could not disable 2FA', 'error');
+  }
 }
 
 async function apSaveSettings(e) {

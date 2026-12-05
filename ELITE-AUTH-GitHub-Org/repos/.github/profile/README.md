@@ -1,6 +1,6 @@
 <div align="center">
   <a href="https://www.eliteauth.online">
-    <img src="https://www.eliteauth.online/static/img/elite-github-avatar.png" width="100" height="100" alt="ELITE-AUTH Logo" />
+    <img src="https://www.eliteauth.online/static/img/elite-auth-logo-avatar.png" width="100" height="100" alt="ELITE-AUTH Logo" />
   </a>
   <h1>ELITE-AUTH</h1>
 </div>
