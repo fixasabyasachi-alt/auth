@@ -80,7 +80,7 @@ foreach ($repoName in $repoMeta.Keys) {
         $remoteUrl = "https://x-access-token:$Token@github.com/$OrgName/$repoName.git"
         git remote add origin $remoteUrl 2>$null
         if ($LASTEXITCODE -ne 0) { git remote set-url origin $remoteUrl 2>$null }
-        $pushOut = git push -u origin main --force 2>&1
+        $pushOut = git -c credential.helper= push -u origin main --force 2>&1
         if ($LASTEXITCODE -ne 0) {
             throw ("git push failed for ${repoName}: " + ($pushOut -join "`n"))
         }
