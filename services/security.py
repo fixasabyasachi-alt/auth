@@ -195,7 +195,7 @@ def is_scraper_blocked() -> bool:
         or path.startswith("/files/download/")
         or path.startswith("/auth/oauth/")
         or path.startswith("/cdn-cgi/")
-        or path == "/health"
+        or path in ("/health", "/status", "/security")
     ):
         return False
 
