@@ -11,13 +11,19 @@
   } catch (_) {}
 
   var prefetched = {};
+  function isUnsafePrefetchPath(p) {
+    if (!p || p === '/' || p === '/login' || p === '/register' || p === '/logout') return true;
+    if (p.indexOf('/dashboard') === 0 || p.indexOf('/auth') === 0 || p.indexOf('/api/') === 0) return true;
+    return false;
+  }
+
   function prefetchUrl(href) {
     if (!href || prefetched[href]) return;
     try {
       var u = new URL(href, window.location.origin);
       if (u.origin !== window.location.origin) return;
       if (u.pathname === window.location.pathname) return;
-      if (u.pathname.indexOf('/api/') === 0 && u.pathname.indexOf('/sdk/') === -1) return;
+      if (isUnsafePrefetchPath(u.pathname)) return;
       prefetched[href] = true;
       var l = document.createElement('link');
       l.rel = 'prefetch';
@@ -28,6 +34,7 @@
   }
 
   function warmNav() {
+    if (window.location.pathname.indexOf('/dashboard') === 0) return;
     var handler = function (ev) {
       var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
       if (a) prefetchUrl(a.href);
@@ -35,9 +42,9 @@
     document.addEventListener('pointerenter', handler, { capture: true, passive: true });
     document.addEventListener('touchstart', handler, { capture: true, passive: true });
 
-    // Background idle prefetch for core routes (only if not on Save-Data)
+    // Background idle prefetch ONLY for read-only public pages (never /login or /register!)
     if (!window.__ELITE_LOW_BW) {
-      var core = ['/login', '/register', '/docs', '/status', '/security'];
+      var core = ['/docs', '/integrate', '/status', '/security'];
       var run = function () {
         for (var i = 0; i < core.length; i++) prefetchUrl(core[i]);
       };

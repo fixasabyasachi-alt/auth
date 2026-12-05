@@ -20,8 +20,15 @@ def _server_base_url() -> str:
     return request.url_root.rstrip("/")
 
 
+def _is_prefetch_request() -> bool:
+    sp = (request.headers.get("Sec-Purpose") or request.headers.get("Purpose") or request.headers.get("X-Moz") or "").lower()
+    return "prefetch" in sp
+
+
 def _clear_auth_response(html_body: str):
-    """Clear any existing login session so opening homepage/login/register never auto-logs in."""
+    """Clear any existing login session so opening homepage/login/register never auto-logs in (ignoring browser prefetches)."""
+    if _is_prefetch_request():
+        return make_response(html_body)
     if session.get("user_id") or session.get("login_nonce"):
         session.clear()
     resp = make_response(html_body)
