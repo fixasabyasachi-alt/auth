@@ -62,21 +62,34 @@ foreach ($repoName in $repoMeta.Keys) {
         # Repo may already exist
     }
 
-    Push-Location $localPath
+    $tmpStage = Join-Path $env:TEMP ("elite_org_pub_" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $tmpStage | Out-Null
+    Copy-Item (Join-Path $localPath "*") $tmpStage -Recurse -Force -Exclude ".git"
+
+    $prevErr = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    Push-Location $tmpStage
     try {
-        if (-not (Test-Path ".git")) { git init | Out-Null }
-        git checkout -B main | Out-Null
-        git add -A | Out-Null
-        git commit -m "feat: publish ELITE SHIELD v6.0" 2>$null | Out-Null
+        git init -b main 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            git init | Out-Null
+            git checkout -B main 2>$null | Out-Null
+        }
+        git add -A 2>$null | Out-Null
+        git -c user.name="ELITE-AUTH" -c user.email="support@eliteauth.online" commit -m "feat: publish ELITE SHIELD v6.0" 2>$null | Out-Null
         $remoteUrl = "https://x-access-token:$Token@github.com/$OrgName/$repoName.git"
-        git remote remove origin 2>$null
-        git remote add origin $remoteUrl
-        git push -u origin main --force | Out-Null
-        git remote set-url origin "https://github.com/$OrgName/$repoName.git"
+        git remote add origin $remoteUrl 2>$null
+        if ($LASTEXITCODE -ne 0) { git remote set-url origin $remoteUrl 2>$null }
+        $pushOut = git push -u origin main --force 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw ("git push failed for ${repoName}: " + ($pushOut -join "`n"))
+        }
         Write-Host "   Published -> https://github.com/$OrgName/$repoName" -ForegroundColor Green
     } finally {
         Pop-Location
+        $ErrorActionPreference = $prevErr
+        Remove-Item -Recurse -Force $tmpStage -ErrorAction SilentlyContinue
     }
 }
 
-Write-Host "`nDONE! Visit https://github.com/$OrgName and upload elite-auth-avatar.png under Org Settings -> Profile picture!" -ForegroundColor Yellow
+Write-Host "`nDONE! Visit https://github.com/$OrgName and upload elite-auth-logo-avatar.png under Org Settings -> Profile picture!" -ForegroundColor Yellow
