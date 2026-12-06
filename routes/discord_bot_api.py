@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hmac
 import os
+import time
 from flask import Blueprint, jsonify, request
 from database import db
 from routes.platform_api import _platform_user, api_login_required
@@ -14,6 +15,38 @@ from services import discord_interactions
 
 discord_bp = Blueprint("discord_bot_api", __name__, url_prefix="/api/auth-platform/discord-bot")
 discord_interactions_bp = Blueprint("discord_interactions_api", __name__)
+
+_HOSTED_BOT_HB: dict = {"last_ts": 0.0, "host": "", "latency_ms": 0, "guilds": 0, "bot_tag": ""}
+
+
+def _get_hosted_bot_status() -> dict:
+    now = time.time()
+    hb = dict(_HOSTED_BOT_HB)
+    if os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+        try:
+            from services import mongo_persistence
+            rc = mongo_persistence.get_runtime_config()
+            rc_ts = float(rc.get("bot_hb_ts") or 0)
+            if rc_ts > hb.get("last_ts", 0):
+                hb = {
+                    "last_ts": rc_ts,
+                    "host": rc.get("bot_hb_host") or "External Host",
+                    "latency_ms": int(float(rc.get("bot_hb_ms") or 0)),
+                    "guilds": int(float(rc.get("bot_hb_guilds") or 0)),
+                    "bot_tag": rc.get("bot_hb_tag") or "",
+                }
+        except Exception:
+            pass
+    age = int(max(0, now - float(hb.get("last_ts") or 0)))
+    online = bool(hb.get("last_ts")) and age <= 95
+    return {
+        "online": online,
+        "age_sec": age if hb.get("last_ts") else None,
+        "host": hb.get("host") or "",
+        "latency_ms": hb.get("latency_ms") or 0,
+        "guilds": hb.get("guilds") or 0,
+        "bot_tag": hb.get("bot_tag") or "",
+    }
 
 
 def _sync_db_async() -> None:
@@ -130,6 +163,9 @@ def _build_overview_payload(user: dict) -> dict:
 
     if is_owner:
         tok = off.get("bot_token") or ""
+        fwd_host = (request.headers.get("X-Forwarded-Host") or "").split(",")[0].strip()
+        host = fwd_host or request.host or "www.eliteauth.online"
+        api_base = f"http://{host}" if ("localhost" in host or "127.0.0.1" in host) else f"https://{host}"
         payload["owner_config"] = {
             "has_token": bool(tok),
             "masked_token": "••••••••••••••••••••••••••••••••" if tok else "",
@@ -144,8 +180,10 @@ def _build_overview_payload(user: dict) -> dict:
             "promo_whitelist": db.get_promo_whitelist_ids(),
             "bot_enabled": bool(off.get("bot_enabled")),
             "interactions_url": _interactions_url(),
+            "api_base": api_base.rstrip("/"),
             "worker_secret": off.get("worker_secret") or "",
             "promo_claims": db.list_discord_promo_claims(100),
+            "hosted_bot_status": _get_hosted_bot_status(),
         }
 
     return payload
@@ -467,6 +505,63 @@ def save_promo_role_route():
 
 
 # ── Gateway Bot Runner -> Live Backend Bridge (Secret-Authenticated) ──────────
+
+@discord_interactions_bp.route("/api/discord-bot/bootstrap", methods=["GET"])
+def bot_runner_bootstrap():
+    if not _verify_worker_secret():
+        return jsonify({"success": False, "message": "Invalid bot secret"}), 401
+    off = db.get_official_discord_settings()
+    return jsonify({
+        "success": True,
+        "bot_token": off.get("bot_token") or "",
+        "bot_client_id": off.get("bot_client_id") or "",
+        "bot_name": off.get("bot_name") or "ELITE AUTH Official",
+        "guild_id": off.get("guild_id") or "1578812379578372209",
+        "promo_channel_id": off.get("promo_channel_id") or "1578914696059289632",
+        "promo_role_id": off.get("promo_role_id") or "",
+        "server_invite": off.get("server_invite") or "https://discord.gg/FaGsjCRHfZ",
+        "bot_enabled": bool(off.get("bot_enabled")),
+    }), 200
+
+
+@discord_interactions_bp.route("/api/discord-bot/heartbeat", methods=["POST"])
+def bot_runner_heartbeat():
+    if not _verify_worker_secret():
+        return jsonify({"success": False, "message": "Invalid bot secret"}), 401
+    body = request.get_json(silent=True) or {}
+    now = time.time()
+    host_name = str(body.get("host") or "External Bot Host").strip()[:60]
+    lat = int(body.get("latency_ms") or 0)
+    guilds = int(body.get("guilds") or 0)
+    tag = str(body.get("bot_tag") or "").strip()[:60]
+    _HOSTED_BOT_HB.update({
+        "last_ts": now,
+        "host": host_name,
+        "latency_ms": lat,
+        "guilds": guilds,
+        "bot_tag": tag,
+    })
+    if os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+        try:
+            from services import mongo_persistence
+            mongo_persistence.set_runtime_config({
+                "bot_hb_ts": str(now),
+                "bot_hb_host": host_name,
+                "bot_hb_ms": str(lat),
+                "bot_hb_guilds": str(guilds),
+                "bot_hb_tag": tag,
+            })
+        except Exception:
+            pass
+    off = db.get_official_discord_settings()
+    return jsonify({
+        "success": True,
+        "bot_enabled": bool(off.get("bot_enabled")),
+        "guild_id": off.get("guild_id") or "",
+        "promo_channel_id": off.get("promo_channel_id") or "",
+        "promo_role_id": off.get("promo_role_id") or "",
+    }), 200
+
 
 @discord_interactions_bp.route("/api/discord-bot/promo-claim", methods=["POST"])
 def bot_runner_promo_claim():

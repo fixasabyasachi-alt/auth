@@ -1,0 +1,5 @@
+{
+  "api_base": "https://www.eliteauth.online",
+  "bot_secret": "PASTE_WORKER_SECRET_FROM_OWNER_PANEL",
+  "host_label": "Velatrix Hosting"
+}

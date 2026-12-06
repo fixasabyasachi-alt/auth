@@ -8572,11 +8572,23 @@ async function apDiscordBotPage() {
 
 function apRenderOwnerDiscordConfigCard(ownerConf, logs) {
   const claims = Array.isArray(ownerConf.promo_claims) ? ownerConf.promo_claims : [];
+  const hb = ownerConf.hosted_bot_status || {};
+  const velatrixCfg = JSON.stringify({
+    api_base: ownerConf.api_base || apGetServerUrl(),
+    bot_secret: ownerConf.worker_secret || '',
+    host_label: 'Velatrix Hosting',
+  }, null, 2);
+  const hbBadge = hb.online
+    ? `<span class="ap-badge ap-badge-green" style="font-size:11px;">🟢 Bot Host Online (${apEsc(hb.host || 'Velatrix')} · ${Number(hb.latency_ms || 0)}ms)</span>`
+    : `<span class="ap-badge ap-badge-gray" style="font-size:11px;">⚫ Bot Host Offline (Upload bot_host/ to Velatrix)</span>`;
   return `
     <div class="ap-card" style="margin:0; padding:26px 28px; border-radius:18px; border:1px solid rgba(251,191,36,0.38); background:linear-gradient(145deg,#181024 0%,#0b0913 100%);">
       <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:18px; padding-bottom:12px; border-bottom:1px solid rgba(255,255,255,0.08);">
         <div>
-          <h4 style="font-size:16px; font-weight:800; color:#fde047; margin:0;">👑 Main Owner Only — Official Bot &amp; Promo Channel Setup</h4>
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <h4 style="font-size:16px; font-weight:800; color:#fde047; margin:0;">👑 Main Owner Only — Official Bot &amp; Promo Channel Setup</h4>
+            ${hbBadge}
+          </div>
           <p style="font-size:12px; color:#cbd5e1; margin:3px 0 0;">Configure the single Official ELITE AUTH Discord Bot token, Official Server invite link, and 6-Month Free Seller Plan verification channel ID.</p>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -8626,10 +8638,11 @@ function apRenderOwnerDiscordConfigCard(ownerConf, logs) {
           </div>
         </div>
         <div>
-          <div style="font-size:11px; color:#94a3b8; font-weight:700;">Gateway Worker Secret (for discord_bot_runner.py)</div>
-          <div style="display:flex; gap:6px; align-items:center; margin-top:4px;">
+          <div style="font-size:11px; color:#94a3b8; font-weight:700;">Velatrix Bot Host Secret &amp; Ready Config (bot_host/config.json)</div>
+          <div style="display:flex; gap:6px; align-items:center; margin-top:4px; flex-wrap:wrap;">
             <code style="font-size:11.5px; color:#86efac; word-break:break-all;">${apEsc((ownerConf.worker_secret || '').slice(0, 12))}••••••••</code>
             <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apCopy('${apAttr(ownerConf.worker_secret || '')}')">Copy Secret</button>
+            <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apCopy(decodeURIComponent('${encodeURIComponent(velatrixCfg)}')); apToast('Velatrix config.json copied!', 'success')">Copy Velatrix config.json</button>
           </div>
         </div>
       </div>
