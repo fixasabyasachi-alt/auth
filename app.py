@@ -80,7 +80,7 @@ def create_app():
                     p in ("/", "/login", "/register", "/docs", "/integrate", "/status", "/security", "/dashboard")
                     or p.startswith("/dashboard/")
                 ) and not (request.args.get("type") or request.args.get("ownerid"))
-                cooldown = 35.0 if is_html_nav else 10.0
+                cooldown = 90.0 if is_html_nav else 45.0
                 if mongo_persistence.refresh_from_mongo_if_newer(cooldown):
                     db.invalidate_settings_cache()
             except Exception:

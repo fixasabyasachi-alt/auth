@@ -11,7 +11,7 @@
 <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon-v8.png') }}"/>
 <script src="{{ url_for('static', filename='js/fast-nav-v3.js') }}"></script>
 <script src="{{ url_for('static', filename='js/site-guard-v3.js') }}" defer></script>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/auth-platform.css') }}?v=55.0"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/auth-platform.css') }}?v=56.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/lighting.css') }}?v=1.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/liquid-chrome.css') }}"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/light-rays.css') }}"/>
@@ -234,6 +234,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
         <span>Maintenance &amp; Notices</span>
       </div>
+      <div class="ap-nav-item" data-page="promo-claims" id="ap-nav-promo-claims" style="display:none" onclick="apNav('promo-claims',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6L9 17l-5-5"/><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" opacity="0.45"/></svg>
+        <span>Free Plan Claims</span>
+      </div>
       <div class="ap-nav-item" data-page="discord-bot" id="ap-nav-discord-bot" style="display:none" onclick="apNav('discord-bot',this)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6h-2a6 6 0 0 0-12 0H2a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2a6 6 0 0 0 12 0h2a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2z"/><circle cx="8" cy="12" r="1.5"/><circle cx="16" cy="12" r="1.5"/><line x1="8" y1="2" x2="8" y2="4"/><line x1="16" y1="2" x2="16" y2="4"/></svg>
         <span>Discord Bot</span>
@@ -403,9 +407,9 @@
 
 <div id="ap-toasts"></div>
 
-<script src="{{ url_for('static', filename='js/auth-platform-v76.js') }}" defer></script>
-<script src="{{ url_for('static', filename='js/plans-tickets-v14.js') }}" defer></script>
-<script src="{{ url_for('static', filename='js/liquid-chrome-bg.js') }}?v=3.0" data-color="#b91c34" data-speed="0.14" data-amplitude="0.26" data-detail="2" data-thickness="1" defer></script>
+<script src="{{ url_for('static', filename='js/auth-platform-v77.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/plans-tickets-v15.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/liquid-chrome-bg.js') }}?v=4.0" data-color="#b91c34" data-speed="0.06" data-amplitude="0.22" data-detail="1" data-thickness="1" defer></script>
 <script src="{{ url_for('static', filename='js/shiny-text.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/star-border.js') }}" defer></script>
 <script>

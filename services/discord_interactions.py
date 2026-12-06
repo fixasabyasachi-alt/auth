@@ -383,11 +383,70 @@ def add_discord_reaction(bot_token: str, channel_id: str, message_id: str, emoji
         return False
 
 
+def build_discord_avatar_url(discord_user_id: str, avatar_hash: str = "", discriminator: str = "0") -> str:
+    d_uid = str(discord_user_id or "").strip()
+    av = str(avatar_hash or "").strip()
+    if av and d_uid:
+        ext = "gif" if av.startswith("a_") else "png"
+        return f"https://cdn.discordapp.com/avatars/{d_uid}/{av}.{ext}?size=128"
+    if d_uid.isdigit():
+        idx = (int(d_uid) >> 22) % 6
+    else:
+        try:
+            idx = int(discriminator or 0) % 5
+        except Exception:
+            idx = 0
+    return f"https://cdn.discordapp.com/embed/avatars/{idx}.png"
+
+
+def fetch_discord_user_profile(bot_token: str, discord_user_id: str) -> dict:
+    tok = (bot_token or "").strip()
+    d_uid = str(discord_user_id or "").strip()
+    if not tok or not d_uid:
+        return {"username": "", "avatar_url": ""}
+    try:
+        r = requests.get(
+            f"{DISCORD_API}/users/{d_uid}",
+            headers={"Authorization": f"Bot {tok}"},
+            timeout=2.5,
+        )
+        if r.status_code == 200:
+            u = r.json() or {}
+            uname = (u.get("global_name") or u.get("username") or "").strip()
+            av_url = build_discord_avatar_url(d_uid, u.get("avatar") or "", u.get("discriminator") or "0")
+            return {"username": uname, "avatar_url": av_url}
+    except Exception:
+        pass
+    return {"username": "", "avatar_url": ""}
+
+
+def assign_promo_seller_role(bot_token: str, guild_id: str, discord_user_id: str, role_id: str) -> bool:
+    tok = (bot_token or "").strip()
+    gid = str(guild_id or "").strip()
+    uid = str(discord_user_id or "").strip()
+    rid = str(role_id or "").strip()
+    if not (tok and gid and uid and rid):
+        return False
+    try:
+        r = requests.put(
+            f"{DISCORD_API}/guilds/{gid}/members/{uid}/roles/{rid}",
+            headers={
+                "Authorization": f"Bot {tok}",
+                "X-Audit-Log-Reason": "ELITE AUTH 6-Month Free Seller Plan Auto-Role",
+            },
+            timeout=3.5,
+        )
+        return r.status_code in (200, 204)
+    except Exception:
+        return False
+
+
 def poll_official_promo_channel() -> dict:
     conf = db.get_official_discord_settings()
     token = (conf.get("bot_token") or "").strip()
     channel_id = (conf.get("promo_channel_id") or "").strip()
     guild_id = (conf.get("guild_id") or "").strip()
+    promo_role_id = (conf.get("promo_role_id") or "").strip()
     if not token or not channel_id:
         return {"ok": False, "processed": 0, "message": "Official Bot Token or Promo Channel ID is not configured."}
 
@@ -426,12 +485,16 @@ def poll_official_promo_channel() -> dict:
             continue
 
         d_uid = str(author.get("id") or "").strip()
+        d_uname = str(author.get("global_name") or author.get("username") or "").strip()
+        d_avatar = build_discord_avatar_url(d_uid, author.get("avatar") or "", author.get("discriminator") or "0")
         content = str(msg.get("content") or "").strip()
         candidate = extract_email_candidate(content) or content
 
         res = db.claim_discord_free_seller_plan(
             discord_user_id=d_uid,
             gmail=candidate,
+            discord_username=d_uname,
+            discord_avatar=d_avatar,
             guild_id=guild_id,
             channel_id=channel_id,
             message_id=mid,
@@ -440,10 +503,18 @@ def poll_official_promo_channel() -> dict:
         add_discord_reaction(token, channel_id, mid, res["reaction"])
         if res.get("ok"):
             granted += 1
-            add_owner_log(1, "success", f"Promo 6m Seller granted to {res.get('gmail')} (Discord {d_uid})", actor=str(author.get("username") or d_uid))
+            role_assigned = False
+            if promo_role_id and guild_id:
+                role_assigned = assign_promo_seller_role(token, guild_id, d_uid, promo_role_id)
+            add_owner_log(
+                1,
+                "success",
+                f"Promo 6m Seller granted to {res.get('gmail')} (Discord {d_uname or d_uid}){' + Seller Role assigned' if role_assigned else ''}",
+                actor=d_uname or d_uid,
+            )
         else:
             rejected += 1
-            add_owner_log(1, "warning", f"Promo rejected ({res.get('code')}): {res.get('gmail') or content[:40]}", actor=str(author.get("username") or d_uid))
+            add_owner_log(1, "warning", f"Promo rejected ({res.get('code')}): {res.get('gmail') or content[:40]}", actor=d_uname or d_uid)
 
     if newest_id and newest_id != conf.get("last_message_id"):
         db.save_official_discord_settings({"last_message_id": newest_id})

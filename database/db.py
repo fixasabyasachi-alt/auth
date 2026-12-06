@@ -325,7 +325,9 @@ def init_db() -> None:
             );
             CREATE TABLE IF NOT EXISTS discord_promo_claims (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                discord_user_id TEXT NOT NULL UNIQUE,
+                discord_user_id TEXT NOT NULL,
+                discord_username TEXT DEFAULT '',
+                discord_avatar TEXT DEFAULT '',
                 gmail TEXT NOT NULL UNIQUE,
                 platform_user_id INTEGER NOT NULL UNIQUE,
                 guild_id TEXT DEFAULT '',
@@ -366,6 +368,42 @@ def init_db() -> None:
         _ensure_column(conn, "platform_users", "totp_secret", "TEXT DEFAULT ''")
         _ensure_column(conn, "platform_users", "totp_enabled", "INTEGER DEFAULT 0")
         _ensure_column(conn, "platform_users", "totp_backup_codes", "TEXT DEFAULT ''")
+        _ensure_column(conn, "discord_promo_claims", "discord_username", "TEXT DEFAULT ''")
+        _ensure_column(conn, "discord_promo_claims", "discord_avatar", "TEXT DEFAULT ''")
+
+        # Migrate legacy UNIQUE(discord_user_id) -> non-unique so Owner-whitelisted testers can verify multiple Gmails
+        try:
+            tbl = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='discord_promo_claims'"
+            ).fetchone()
+            tbl_sql = (tbl["sql"] if tbl else "") or ""
+            if "discord_user_id TEXT NOT NULL UNIQUE" in tbl_sql:
+                conn.executescript("""
+                    CREATE TABLE IF NOT EXISTS discord_promo_claims_v2 (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        discord_user_id TEXT NOT NULL,
+                        discord_username TEXT DEFAULT '',
+                        discord_avatar TEXT DEFAULT '',
+                        gmail TEXT NOT NULL UNIQUE,
+                        platform_user_id INTEGER NOT NULL UNIQUE,
+                        guild_id TEXT DEFAULT '',
+                        channel_id TEXT DEFAULT '',
+                        message_id TEXT DEFAULT '',
+                        plan_granted TEXT DEFAULT 'Seller',
+                        days_granted INTEGER DEFAULT 180,
+                        created_at TEXT NOT NULL,
+                        FOREIGN KEY(platform_user_id) REFERENCES platform_users(id) ON DELETE CASCADE
+                    );
+                    INSERT INTO discord_promo_claims_v2
+                        (id, discord_user_id, discord_username, discord_avatar, gmail, platform_user_id, guild_id, channel_id, message_id, plan_granted, days_granted, created_at)
+                    SELECT id, discord_user_id, COALESCE(discord_username,''), COALESCE(discord_avatar,''), gmail, platform_user_id, guild_id, channel_id, message_id, plan_granted, days_granted, created_at
+                    FROM discord_promo_claims;
+                    DROP TABLE discord_promo_claims;
+                    ALTER TABLE discord_promo_claims_v2 RENAME TO discord_promo_claims;
+                """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_promo_discord_uid ON discord_promo_claims(discord_user_id)")
+        except Exception:
+            pass
 
     _ensure_superadmin()
     _ensure_app_ids()
@@ -1821,6 +1859,7 @@ def get_official_discord_settings() -> dict:
         "bot_invite_url": inv_url,
         "guild_id": (_SETTINGS_CACHE.get("official_discord_guild_id") or "").strip(),
         "promo_channel_id": (_SETTINGS_CACHE.get("official_discord_promo_channel_id") or "").strip(),
+        "promo_role_id": (_SETTINGS_CACHE.get("official_discord_promo_role_id") or "").strip(),
         "bot_enabled": (_SETTINGS_CACHE.get("official_discord_bot_enabled") or "1").strip() == "1",
         "last_message_id": (_SETTINGS_CACHE.get("official_discord_last_message_id") or "").strip(),
         "worker_secret": worker_secret,
@@ -1848,6 +1887,8 @@ def save_official_discord_settings(data: dict) -> dict:
         set_setting("official_discord_guild_id", (data.get("guild_id") or "").strip())
     if "promo_channel_id" in data:
         set_setting("official_discord_promo_channel_id", (data.get("promo_channel_id") or "").strip())
+    if "promo_role_id" in data:
+        set_setting("official_discord_promo_role_id", (data.get("promo_role_id") or "").strip())
     if "bot_enabled" in data:
         set_setting("official_discord_bot_enabled", "1" if data.get("bot_enabled") else "0")
     if "last_message_id" in data:
@@ -1857,6 +1898,39 @@ def save_official_discord_settings(data: dict) -> dict:
     elif not curr.get("worker_secret"):
         set_setting("official_discord_worker_secret", secrets.token_urlsafe(32))
     return get_official_discord_settings()
+
+
+def get_promo_whitelist_ids() -> list[str]:
+    """Return list of Discord User IDs whitelisted by Owner for unlimited promo testing claims."""
+    raw = (get_setting("official_discord_promo_whitelist", "") or "").strip()
+    if not raw:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for part in raw.replace("\n", ",").split(","):
+        did = part.strip()
+        if did.isdigit() and did not in seen:
+            seen.add(did)
+            out.append(did)
+    return out
+
+
+def add_promo_whitelist_id(discord_user_id: str) -> list[str]:
+    did = (discord_user_id or "").strip()
+    if not did.isdigit():
+        raise ValueError("Discord User ID must contain digits only.")
+    curr = get_promo_whitelist_ids()
+    if did not in curr:
+        curr.append(did)
+        set_setting("official_discord_promo_whitelist", ",".join(curr))
+    return curr
+
+
+def remove_promo_whitelist_id(discord_user_id: str) -> list[str]:
+    did = (discord_user_id or "").strip()
+    curr = [x for x in get_promo_whitelist_ids() if x != did]
+    set_setting("official_discord_promo_whitelist", ",".join(curr))
+    return curr
 
 
 def resolve_seller_api_app(seller_api_key: str) -> tuple[bool, str, Optional[dict]]:
@@ -2180,6 +2254,8 @@ def claim_discord_free_seller_plan(
     *,
     discord_user_id: str,
     gmail: str,
+    discord_username: str = "",
+    discord_avatar: str = "",
     guild_id: str = "",
     channel_id: str = "",
     message_id: str = "",
@@ -2187,16 +2263,20 @@ def claim_discord_free_seller_plan(
 ) -> dict:
     """
     Atomically verify Gmail registration and grant 6-month (180d) Free Seller Plan.
-    Enforces strict lifetime limit: 1 Discord Account = 1 Claim AND 1 Gmail/Website Account = 1 Claim.
+    Enforces strict limit: 1 Discord Account = 1 Claim (unless whitelisted by Owner for testing)
+    AND 1 Gmail/Website Account = 1 Claim.
     """
     import re
     d_uid = (discord_user_id or "").strip()
+    d_uname = (discord_username or "").strip()[:80]
+    d_avatar = (discord_avatar or "").strip()[:300]
     em = (gmail or "").strip().lower()
     if not d_uid:
         return {"ok": False, "reaction": "❌", "code": "missing_discord_user", "message": "Discord User ID missing.", "gmail": em}
     if not re.fullmatch(r"[a-z0-9._%+\-]+@(gmail\.com|googlemail\.com)", em):
         return {"ok": False, "reaction": "❌", "code": "invalid_gmail", "message": "Only valid @gmail.com addresses are eligible.", "gmail": em}
 
+    is_whitelisted = d_uid in set(get_promo_whitelist_ids())
     grant_days = max(1, int(days or 180))
     now = ts_display()
     new_exp = add_days(grant_days)
@@ -2205,20 +2285,21 @@ def claim_discord_free_seller_plan(
         conn.isolation_level = None
         conn.execute("BEGIN IMMEDIATE")
         try:
-            # 1. One lifetime claim per Discord account (blocks testing a 2nd Gmail from same Discord account)
-            prev_discord = conn.execute(
-                "SELECT gmail, created_at FROM discord_promo_claims WHERE discord_user_id=? LIMIT 1",
-                (d_uid,),
-            ).fetchone()
-            if prev_discord:
-                conn.execute("ROLLBACK")
-                return {
-                    "ok": False,
-                    "reaction": "❌",
-                    "code": "discord_already_claimed",
-                    "message": "This Discord account has already claimed the 6-month Seller Plan.",
-                    "gmail": em,
-                }
+            # 1. One lifetime claim per Discord account (bypassed when Owner whitelisted this ID for testing)
+            if not is_whitelisted:
+                prev_discord = conn.execute(
+                    "SELECT gmail, created_at FROM discord_promo_claims WHERE discord_user_id=? LIMIT 1",
+                    (d_uid,),
+                ).fetchone()
+                if prev_discord:
+                    conn.execute("ROLLBACK")
+                    return {
+                        "ok": False,
+                        "reaction": "❌",
+                        "code": "discord_already_claimed",
+                        "message": "This Discord account has already claimed the 6-month Seller Plan.",
+                        "gmail": em,
+                    }
 
             # 2. Must be an existing registered account on the website with matching Gmail
             u = conn.execute(
@@ -2272,9 +2353,9 @@ def claim_discord_free_seller_plan(
             # 5. Atomic claim insert + upgrade user to Seller Plan (180 days) + unpause apps
             conn.execute(
                 """INSERT INTO discord_promo_claims
-                   (discord_user_id, gmail, platform_user_id, guild_id, channel_id, message_id, plan_granted, days_granted, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, 'Seller', ?, ?)""",
-                (d_uid, em, uid, (guild_id or "").strip(), (channel_id or "").strip(), (message_id or "").strip(), grant_days, now),
+                   (discord_user_id, discord_username, discord_avatar, gmail, platform_user_id, guild_id, channel_id, message_id, plan_granted, days_granted, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Seller', ?, ?)""",
+                (d_uid, d_uname, d_avatar, em, uid, (guild_id or "").strip(), (channel_id or "").strip(), (message_id or "").strip(), grant_days, now),
             )
             conn.execute(
                 """UPDATE platform_users
@@ -2316,21 +2397,57 @@ def claim_discord_free_seller_plan(
         "message": f"6-Month Free Seller Plan activated for {em} until {new_exp}.",
         "gmail": em,
         "username": u["username"],
+        "discord_user_id": d_uid,
+        "discord_username": d_uname,
+        "discord_avatar": d_avatar,
         "plan": "Seller",
         "expires_at": new_exp,
     }
 
 
-def list_discord_promo_claims(limit: int = 50) -> list[dict]:
+def list_discord_promo_claims(limit: int = 100) -> list[dict]:
     with get_conn() as conn:
         rows = conn.execute(
-            """SELECT c.*, COALESCE(u.username, '') AS username
+            """SELECT c.*, COALESCE(u.username, '') AS username, COALESCE(u.plan, '') AS current_plan, COALESCE(u.plan_expires_at, '') AS current_plan_expires_at
                FROM discord_promo_claims c
                LEFT JOIN platform_users u ON u.id = c.platform_user_id
                ORDER BY c.id DESC LIMIT ?""",
             (int(limit),),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+def update_discord_promo_claim_profile(claim_id: int, discord_username: str = "", discord_avatar: str = "") -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE discord_promo_claims SET discord_username=?, discord_avatar=? WHERE id=?",
+            ((discord_username or "").strip()[:80], (discord_avatar or "").strip()[:300], int(claim_id)),
+        )
+    notify_db_write()
+
+
+def reset_discord_promo_claim(claim_id: int) -> tuple[bool, str, Optional[dict]]:
+    """Reset a claimed promo row (Owner only) and revert promo Seller grant (non-superadmin) so testing can be repeated."""
+    with get_conn() as conn:
+        row = conn.execute(
+            """SELECT c.*, COALESCE(u.username, '') AS username, COALESCE(u.role, '') AS user_role
+               FROM discord_promo_claims c
+               LEFT JOIN platform_users u ON u.id = c.platform_user_id
+               WHERE c.id=? LIMIT 1""",
+            (int(claim_id),),
+        ).fetchone()
+        if not row:
+            return False, "Claim record not found.", None
+        conn.execute("DELETE FROM discord_promo_claims WHERE id=?", (int(claim_id),))
+        if int(row["platform_user_id"] or 0) > 0 and (row["user_role"] or "").lower() != "superadmin":
+            conn.execute(
+                """UPDATE platform_users
+                   SET role='free_user', plan='Free', plan_expires_at='', seller_api_enabled=0, seller_api_expires_at=''
+                   WHERE id=? AND role!='superadmin'""",
+                (int(row["platform_user_id"]),),
+            )
+    notify_db_write()
+    return True, "Claim limit reset successfully.", dict(row)
 
 
 # ── Subscription Plans, Limits, Auto-Pause & Seller API Gating ───────────────

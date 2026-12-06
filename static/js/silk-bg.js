@@ -386,8 +386,12 @@ void main() {
     const frame = now => {
       raf = 0;
       if (document.hidden) return;
+      if (last && (now - last) < 50) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
       const s = settings;
-      const dt = last ? Math.min(0.05, (now - last) / 1000) : 1 / 60;
+      const dt = last ? Math.min(0.08, (now - last) / 1000) : 1 / 20;
       last = now;
       const flowing = !s.paused && s.speed !== 0;
       if (flowing) state.flow += dt * 0.28 * s.speed;
@@ -454,7 +458,7 @@ void main() {
     const resize = () => {
       const width = Math.max(1, container.clientWidth);
       const height = Math.max(1, container.clientHeight);
-      const ratio = Math.min(settings.dpr || window.devicePixelRatio || 1, 2);
+      const ratio = 0.45;
       view.width = width;
       view.height = height;
       view.ratio = ratio;

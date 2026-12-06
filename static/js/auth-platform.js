@@ -65,7 +65,7 @@ async function apFetch(path, method = 'GET', body = null) {
       _apGetCache.clear();
     }
     if (!opts.signal && typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
-      opts.signal = AbortSignal.timeout(18000);
+      opts.signal = AbortSignal.timeout(12000);
     }
     const r = await fetch(AP + path, opts);
     if (r.status === 401) { window.location.href = '/login'; return { success: false }; }
@@ -264,6 +264,7 @@ const AP_PAGES = {
   'security-rules': { title: 'Blacklists & Whitelists', bc: 'Security Rules' },
   'anti-crack':     { title: 'Anti-Crack & Auto-Blacklist Shield', bc: 'Anti-Crack Shield' },
   'owner-controls': { title: 'Owner Maintenance & Global Notices', bc: 'Maintenance & Notices' },
+  'promo-claims':   { title: 'Free Seller Plan Claims', bc: 'Free Plan Claims' },
   credentials:      { title: 'Create User',     bc: 'Create User' },
   keys:             { title: 'Licenses',        bc: 'Licenses' },
   webhooks:         { title: 'Webhooks',        bc: 'Webhooks' },
@@ -321,7 +322,7 @@ async function apRenderPage(page) {
       if (myToken === _apRenderToken && c.dataset.renderedPage !== page) {
         c.innerHTML = `<div class="ap-loading"><div class="ap-spinner"></div></div>`;
       }
-    }, 150);
+    }, 380);
   }
   c.dataset.renderedPage = '';
   try {
@@ -354,6 +355,14 @@ async function apRenderPage(page) {
           return;
         }
         await window.apOwnerControlsPage();
+        break;
+      case 'promo-claims':
+        if (AP_USER?.role !== 'superadmin') {
+          if (spinnerTimer) clearTimeout(spinnerTimer);
+          apNav('applications', document.querySelector('.ap-nav-item[data-page="applications"]'));
+          return;
+        }
+        await window.apPromoClaimsPage();
         break;
       case 'ap-integration': apIntegration(); break;
       case 'create-account':
@@ -5655,6 +5664,7 @@ async function apBootstrap() {
       document.getElementById('ap-nav-ticket-history')?.style.removeProperty('display');
       document.getElementById('ap-nav-anti-crack')?.style.removeProperty('display');
       document.getElementById('ap-nav-owner-controls')?.style.removeProperty('display');
+      document.getElementById('ap-nav-promo-claims')?.style.removeProperty('display');
       if (typeof window.apSyncMaintenanceBanner === 'function') {
         window.apSyncMaintenanceBanner();
       }
@@ -5664,6 +5674,7 @@ async function apBootstrap() {
       document.getElementById('ap-nav-ticket-history')?.style.setProperty('display', 'none', 'important');
       document.getElementById('ap-nav-anti-crack')?.style.setProperty('display', 'none', 'important');
       document.getElementById('ap-nav-owner-controls')?.style.setProperty('display', 'none', 'important');
+      document.getElementById('ap-nav-promo-claims')?.style.setProperty('display', 'none', 'important');
       document.getElementById('ap-nav-discord-bot')?.style.removeProperty('display');
       if (AP_USER?.subscription?.telegram_bot_active) {
         document.getElementById('ap-nav-telegram-bot')?.style.removeProperty('display');
@@ -5711,7 +5722,7 @@ async function apBootstrap() {
         const hashMatch = hash.match(/^#\/([a-zA-Z0-9_-]+)/);
         const pageFromUrl = (pathMatch && pathMatch[1] !== 'app') ? pathMatch[1] : (hashMatch ? hashMatch[1] : null);
         const savedPage = pageFromUrl || (sessionStorage.getItem('ap-current-page') || 'applications');
-        const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'anti-crack', 'owner-controls', 'plans', 'tickets', 'ticket-history'];
+        const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'anti-crack', 'owner-controls', 'promo-claims', 'plans', 'tickets', 'ticket-history'];
         const targetPage = validPages.includes(savedPage) ? savedPage : 'applications';
 
         const navItem = document.querySelector(`.ap-nav-item[data-page="${targetPage}"]`);
@@ -5743,7 +5754,7 @@ function apHandleRouteNavigation() {
     const pathMatch = path.match(/\/dashboard\/([a-zA-Z0-9_-]+)/);
     const hashMatch = hash.match(/^#\/([a-zA-Z0-9_-]+)/);
     const targetPage = (pathMatch && pathMatch[1] !== 'app') ? pathMatch[1] : (hashMatch ? hashMatch[1] : 'applications');
-    const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'anti-crack', 'owner-controls', 'plans', 'tickets', 'ticket-history'];
+    const validPages = ['applications', 'files', 'dashboard', 'credentials', 'keys', 'webhooks', 'apikeys', 'examples', 'sdk', 'ap-integration', 'create-account', 'platform-users', 'settings', 'team', 'discord-bot', 'telegram-bot', 'variables', 'security-rules', 'anti-crack', 'owner-controls', 'promo-claims', 'plans', 'tickets', 'ticket-history'];
     const resolvedPage = validPages.includes(targetPage) ? targetPage : 'applications';
     if (apActiveApp) {
       document.getElementById('ap-sb-app-workspace')?.style.setProperty('display', 'none');
@@ -8709,28 +8720,235 @@ async function apPollPromoChannelNow(btnEl) {
 }
 
 
-// ── Global Specular Pointer Highlight for Buttons & 3D Tilt for Cards (Optimized) ──
-let _apLastTiltedCard = null;
+// ── Owner-Only: 6-Month Free Seller Plan Claims, Reset Limit, Whitelist & Auto-Role ──
+let _apPromoClaimsData = { claims: [], whitelist: [], promo_role_id: '', guild_id: '', promo_channel_id: '' };
+
+function _apRenderPromoClaimsRows(query = '') {
+  const tbody = document.getElementById('ap-promo-claims-tbody');
+  if (!tbody) return;
+  const q = (query || '').trim().toLowerCase();
+  const rows = (_apPromoClaimsData.claims || []).filter(r => {
+    if (!q) return true;
+    return (
+      String(r.gmail || '').toLowerCase().includes(q) ||
+      String(r.discord_username || '').toLowerCase().includes(q) ||
+      String(r.discord_user_id || '').toLowerCase().includes(q) ||
+      String(r.username || '').toLowerCase().includes(q)
+    );
+  });
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:28px;color:var(--ap-text-muted);">No Free Seller Plan claims found yet.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = rows.map(r => {
+    const dName = r.discord_username || 'Discord User';
+    const fallbackUrl = `https://cdn.discordapp.com/embed/avatars/${Math.abs(parseInt((r.discord_user_id || '0').slice(-3), 10) || 0) % 6}.png`;
+    const avatarUrl = r.discord_avatar || fallbackUrl;
+    const planText = `${r.plan_granted || 'Seller'} (${r.days_granted || 180}d)`;
+    const expText = r.current_plan_expires_at ? `Exp: ${r.current_plan_expires_at}` : '';
+    return `
+      <tr>
+        <td>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <img src="${apEsc(avatarUrl)}" onerror="this.onerror=null;this.src='${fallbackUrl}'" alt="" style="width:34px;height:34px;border-radius:50%;object-fit:cover;border:1px solid rgba(255,255,255,0.16);background:#18181f;"/>
+            <div>
+              <div style="font-weight:700;color:#fff;font-size:13px;">${apEsc(dName)}</div>
+              <div style="font-family:monospace;font-size:11px;color:#94a3b8;">ID: ${apEsc(r.discord_user_id || '')}</div>
+            </div>
+          </div>
+        </td>
+        <td style="font-weight:600;color:#f8fafc;">${apEsc(r.gmail || '')}</td>
+        <td>
+          <div style="font-weight:600;color:#e2e8f0;">${apEsc(r.username || 'N/A')}</div>
+          <div style="font-size:11px;color:#94a3b8;">${apEsc(r.current_plan || 'Seller')}</div>
+        </td>
+        <td>
+          <span class="ap-badge ap-badge-green">${apEsc(planText)}</span>
+          ${expText ? `<div style="font-size:11px;color:#94a3b8;margin-top:3px;">${apEsc(expText)}</div>` : ''}
+        </td>
+        <td style="font-size:12px;color:#94a3b8;">${apEsc(r.created_at || '')}</td>
+        <td style="text-align:right;">
+          <button class="ap-btn ap-btn-danger ap-btn-sm" onclick="apResetPromoClaim(${Number(r.id)}, '${apEsc(r.gmail || '')}')">Reset Limit</button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+window.apPromoClaimsPage = async function () {
+  const c = document.getElementById('ap-content');
+  if (!c) return;
+  if (AP_USER?.role !== 'superadmin') {
+    c.innerHTML = `<div class="ap-card" style="padding:24px;">Access Denied: Main Owner only.</div>`;
+    return;
+  }
+  const res = await apFetch('/discord-bot/promo-claims?nocache=1');
+  if (!res || !res.success) {
+    c.innerHTML = `
+      <div class="ap-card" style="padding:24px;text-align:center;max-width:520px;margin:40px auto;">
+        <h3 style="color:var(--ap-red);margin-bottom:8px;">Could Not Load Free Plan Claims</h3>
+        <p style="color:var(--ap-text-muted);margin-bottom:14px;">${apEsc(res?.message || 'Request failed')}</p>
+        <button class="ap-btn ap-btn-primary" onclick="apPromoClaimsPage()">Retry</button>
+      </div>`;
+    return;
+  }
+  _apPromoClaimsData = {
+    claims: res.claims || [],
+    whitelist: res.whitelist || [],
+    promo_role_id: res.promo_role_id || '',
+    guild_id: res.guild_id || '',
+    promo_channel_id: res.promo_channel_id || '',
+  };
+
+  const wlHtml = (_apPromoClaimsData.whitelist || []).length
+    ? _apPromoClaimsData.whitelist.map(did => `
+        <span class="ap-badge ap-badge-green" style="display:inline-flex;align-items:center;gap:8px;padding:6px 10px;font-family:monospace;">
+          ${apEsc(did)}
+          <button type="button" onclick="apRemovePromoWhitelist('${apEsc(did)}')" style="background:none;border:none;color:#fca5a5;cursor:pointer;font-weight:900;font-size:14px;line-height:1;">&times;</button>
+        </span>
+      `).join('')
+    : `<span style="font-size:12px;color:#94a3b8;">No Discord IDs whitelisted yet. Standard 1-claim-per-Discord limit applies to everyone.</span>`;
+
+  c.innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:18px;max-width:1180px;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;">
+        <div class="ap-card">
+          <div class="ap-card-hd">
+            <div>
+              <div class="ap-card-title">Testing Whitelist (Unlimited Claims)</div>
+              <div class="ap-card-sub">Whitelisted Discord User IDs bypass the 1-claim limit so you can test multiple Gmails cleanly.</div>
+            </div>
+          </div>
+          <form onsubmit="apAddPromoWhitelist(event)" class="ap-card-body" style="display:flex;flex-direction:column;gap:12px;">
+            <div style="display:flex;gap:8px;">
+              <input id="ap-wl-discord-id" class="ap-input" placeholder="Paste Discord User ID (e.g. 123456789012345678)" style="flex:1;" autocomplete="off"/>
+              <button type="submit" class="ap-btn ap-btn-primary">Whitelist</button>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;">${wlHtml}</div>
+          </form>
+        </div>
+
+        <div class="ap-card">
+          <div class="ap-card-hd">
+            <div>
+              <div class="ap-card-title">Auto-Assign Seller Discord Role</div>
+              <div class="ap-card-sub">Bot automatically gives this Discord Role ID whenever it grants ✅ Free 6-Month Seller Plan.</div>
+            </div>
+          </div>
+          <form onsubmit="apSavePromoRole(event)" class="ap-card-body" style="display:flex;flex-direction:column;gap:12px;">
+            <div style="display:flex;gap:8px;">
+              <input id="ap-promo-role-id" class="ap-input" placeholder="Enter Discord Role ID (digits)" value="${apEsc(_apPromoClaimsData.promo_role_id || '')}" style="flex:1;" autocomplete="off"/>
+              <button type="submit" class="ap-btn ap-btn-primary">Save Role</button>
+            </div>
+            <div style="font-size:12px;color:#94a3b8;">
+              Make sure the ELITE AUTH bot role sits higher than this target role in your Discord Server Settings &rarr; Roles.
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div class="ap-card">
+        <div class="ap-card-hd" style="flex-wrap:wrap;gap:12px;">
+          <div>
+            <div class="ap-card-title">6-Month Free Seller Plan Claims (${_apPromoClaimsData.claims.length})</div>
+            <div class="ap-card-sub">All users who claimed the free Seller Plan via Gmail verification in Discord. Click <strong>Reset Limit</strong> to allow re-testing.</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <input id="ap-promo-claims-search" class="ap-input" oninput="_apRenderPromoClaimsRows(this.value)" placeholder="Search Gmail, Discord name or ID..." style="width:240px;"/>
+            <button class="ap-btn ap-btn-outline ap-btn-sm" onclick="apPromoClaimsPage()">Refresh</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="ap-table">
+            <thead>
+              <tr>
+                <th>Discord User</th>
+                <th>Claimed Gmail</th>
+                <th>Website Account</th>
+                <th>Plan Granted</th>
+                <th>Claimed At</th>
+                <th style="text-align:right;">Action</th>
+              </tr>
+            </thead>
+            <tbody id="ap-promo-claims-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+  _apRenderPromoClaimsRows('');
+};
+
+window.apResetPromoClaim = async function (claimId, gmail) {
+  const ok = await apConfirm({
+    title: 'Reset Free Plan Claim Limit',
+    message: `Reset claim limit for ${gmail || 'this user'}? This removes their claim record and reverts their free Seller trial back to Free so they can test claiming again.`,
+    confirmText: 'Reset Limit',
+    type: 'danger',
+  });
+  if (!ok) return;
+  const res = await apFetch(`/discord-bot/promo-claims/${claimId}/reset`, 'POST', {});
+  if (res && res.success) {
+    apToast(res.message || 'Claim limit reset!', 'success');
+    _apPromoClaimsData.claims = res.claims || [];
+    const q = document.getElementById('ap-promo-claims-search')?.value || '';
+    _apRenderPromoClaimsRows(q);
+  } else {
+    apToast(res?.message || 'Reset failed', 'error');
+  }
+};
+
+window.apAddPromoWhitelist = async function (e) {
+  e.preventDefault();
+  const inp = document.getElementById('ap-wl-discord-id');
+  const did = (inp?.value || '').trim();
+  if (!did || !/^\d+$/.test(did)) {
+    apToast('Enter a valid numeric Discord User ID.', 'error');
+    return;
+  }
+  const res = await apFetch('/discord-bot/promo-whitelist', 'POST', { action: 'add', discord_user_id: did });
+  if (res && res.success) {
+    apToast(res.message || 'Whitelisted!', 'success');
+    await window.apPromoClaimsPage();
+  } else {
+    apToast(res?.message || 'Failed to whitelist Discord ID', 'error');
+  }
+};
+
+window.apRemovePromoWhitelist = async function (did) {
+  const res = await apFetch('/discord-bot/promo-whitelist', 'POST', { action: 'remove', discord_user_id: did });
+  if (res && res.success) {
+    apToast(res.message || 'Removed from whitelist', 'success');
+    await window.apPromoClaimsPage();
+  } else {
+    apToast(res?.message || 'Failed to remove whitelist', 'error');
+  }
+};
+
+window.apSavePromoRole = async function (e) {
+  e.preventDefault();
+  const roleId = (document.getElementById('ap-promo-role-id')?.value || '').trim();
+  if (roleId && !/^\d+$/.test(roleId)) {
+    apToast('Discord Role ID must contain digits only.', 'error');
+    return;
+  }
+  const res = await apFetch('/discord-bot/promo-role', 'POST', { promo_role_id: roleId });
+  if (res && res.success) {
+    apToast(res.message || 'Seller Role saved!', 'success');
+    _apPromoClaimsData.promo_role_id = res.promo_role_id || '';
+  } else {
+    apToast(res?.message || 'Failed to save Seller Role', 'error');
+  }
+};
+
+
+// ── Lightweight Button Pointer Highlight (No GPU 3D Layer Thrash) ──────────────
 document.addEventListener('pointermove', function(e) {
   if (e.pointerType === 'touch') return;
-  const btn = e.target.closest?.('.ap-btn, .authcloud-btn-primary, .btn-client-login, .btn-admin-login, .btn-hero-primary, .btn-hero-outline, .ah-dev-touch, .ah-dev-bookmark, .ah-dev-share, .ap-modal-close, .ap-tab-btn, .rb-pill-tab, .app-ws-tab, button');
+  const btn = e.target.closest?.('.ap-btn, .authcloud-btn-primary, .btn-hero-primary, button');
   if (btn) {
     const r = btn.getBoundingClientRect();
     btn.style.setProperty('--rx', (e.clientX - r.left).toFixed(0) + 'px');
     btn.style.setProperty('--ry', (e.clientY - r.top).toFixed(0) + 'px');
-  }
-  const card = e.target.closest?.('.ap-card, .rb-3d-preview, .app-metric-card, .app-ql-card');
-  if (_apLastTiltedCard && _apLastTiltedCard !== card) {
-    _apLastTiltedCard.style.transform = '';
-    _apLastTiltedCard = null;
-  }
-  if (card) {
-    const r = card.getBoundingClientRect();
-    const px = (e.clientX - r.left) / r.width - 0.5;
-    const py = (e.clientY - r.top) / r.height - 0.5;
-    card.style.setProperty('--mx', (e.clientX - r.left).toFixed(0) + 'px');
-    card.style.setProperty('--my', (e.clientY - r.top).toFixed(0) + 'px');
-    card.style.transform = 'perspective(900px) rotateX(' + (-py * 6).toFixed(2) + 'deg) rotateY(' + (px * 6).toFixed(2) + 'deg) translateY(-2px)';
-    _apLastTiltedCard = card;
   }
 }, { passive: true });

@@ -140,10 +140,12 @@ def _build_overview_payload(user: dict) -> dict:
             "server_invite": off.get("server_invite") or "https://discord.gg/FaGsjCRHfZ",
             "guild_id": off.get("guild_id") or "",
             "promo_channel_id": off.get("promo_channel_id") or "",
+            "promo_role_id": off.get("promo_role_id") or "",
+            "promo_whitelist": db.get_promo_whitelist_ids(),
             "bot_enabled": bool(off.get("bot_enabled")),
             "interactions_url": _interactions_url(),
             "worker_secret": off.get("worker_secret") or "",
-            "promo_claims": db.list_discord_promo_claims(30),
+            "promo_claims": db.list_discord_promo_claims(100),
         }
 
     return payload
@@ -318,6 +320,7 @@ def save_owner_official_bot_config():
         "bot_invite_url",
         "guild_id",
         "promo_channel_id",
+        "promo_role_id",
         "bot_enabled",
         "rotate_worker_secret",
     ):
@@ -367,6 +370,96 @@ def get_official_logs_route():
     return jsonify({"success": True, "logs": discord_interactions.get_owner_logs(1)})
 
 
+@discord_bp.route("/promo-claims", methods=["GET"])
+@api_login_required
+def list_promo_claims_owner_route():
+    user = _platform_user()
+    if not user or (user.get("role") or "").lower() != "superadmin":
+        return jsonify({"success": False, "message": "Access denied: Main Owner only."}), 403
+    off = db.get_official_discord_settings()
+    claims = db.list_discord_promo_claims(200)
+    bot_token = (off.get("bot_token") or "").strip()
+    if bot_token:
+        enriched = 0
+        for row in claims:
+            if enriched >= 8:
+                break
+            if not row.get("discord_username") or not row.get("discord_avatar"):
+                prof = discord_interactions.fetch_discord_user_profile(bot_token, row.get("discord_user_id") or "")
+                if prof.get("username") or prof.get("avatar_url"):
+                    row["discord_username"] = prof.get("username") or row.get("discord_username") or ""
+                    row["discord_avatar"] = prof.get("avatar_url") or row.get("discord_avatar") or ""
+                    try:
+                        db.update_discord_promo_claim_profile(int(row["id"]), row["discord_username"], row["discord_avatar"])
+                    except Exception:
+                        pass
+                    enriched += 1
+    return jsonify({
+        "success": True,
+        "claims": claims,
+        "whitelist": db.get_promo_whitelist_ids(),
+        "promo_role_id": off.get("promo_role_id") or "",
+        "guild_id": off.get("guild_id") or "",
+        "promo_channel_id": off.get("promo_channel_id") or "",
+    })
+
+
+@discord_bp.route("/promo-claims/<int:claim_id>/reset", methods=["POST"])
+@api_login_required
+def reset_promo_claim_owner_route(claim_id):
+    user = _platform_user()
+    if not user or (user.get("role") or "").lower() != "superadmin":
+        return jsonify({"success": False, "message": "Access denied: Main Owner only."}), 403
+    ok, msg, old_row = db.reset_discord_promo_claim(claim_id)
+    if not ok:
+        return jsonify({"success": False, "message": msg}), 404
+    discord_interactions.add_owner_log(
+        1,
+        "info",
+        f"Owner reset Free Plan claim limit for {old_row.get('gmail')} (Discord {old_row.get('discord_user_id')})",
+        actor=user.get("username") or "Owner",
+    )
+    _sync_db_async()
+    return jsonify({"success": True, "message": msg, "claims": db.list_discord_promo_claims(200)})
+
+
+@discord_bp.route("/promo-whitelist", methods=["POST"])
+@api_login_required
+def manage_promo_whitelist_route():
+    user = _platform_user()
+    if not user or (user.get("role") or "").lower() != "superadmin":
+        return jsonify({"success": False, "message": "Access denied: Main Owner only."}), 403
+    body = request.get_json(silent=True) or {}
+    action = (body.get("action") or "add").strip().lower()
+    d_uid = (body.get("discord_user_id") or "").strip()
+    if action == "remove":
+        wl = db.remove_promo_whitelist_id(d_uid)
+        _sync_db_async()
+        return jsonify({"success": True, "message": f"Removed {d_uid} from testing whitelist.", "whitelist": wl})
+    if not d_uid or not d_uid.isdigit():
+        return jsonify({"success": False, "message": "Enter a valid numeric Discord User ID."}), 400
+    wl = db.add_promo_whitelist_id(d_uid)
+    discord_interactions.add_owner_log(1, "info", f"Whitelisted Discord ID {d_uid} for unlimited promo testing", actor=user.get("username") or "Owner")
+    _sync_db_async()
+    return jsonify({"success": True, "message": f"Whitelisted Discord ID {d_uid} for unlimited promo testing!", "whitelist": wl})
+
+
+@discord_bp.route("/promo-role", methods=["POST"])
+@api_login_required
+def save_promo_role_route():
+    user = _platform_user()
+    if not user or (user.get("role") or "").lower() != "superadmin":
+        return jsonify({"success": False, "message": "Access denied: Main Owner only."}), 403
+    body = request.get_json(silent=True) or {}
+    role_id = (body.get("promo_role_id") or "").strip()
+    if role_id and not role_id.isdigit():
+        return jsonify({"success": False, "message": "Discord Role ID must contain digits only."}), 400
+    saved = db.save_official_discord_settings({"promo_role_id": role_id})
+    _sync_db_async()
+    msg = f"Auto-assign Seller Role saved ({role_id})!" if role_id else "Auto-assign Seller Role cleared."
+    return jsonify({"success": True, "message": msg, "promo_role_id": saved.get("promo_role_id") or ""})
+
+
 # ── Gateway Bot Runner -> Live Backend Bridge (Secret-Authenticated) ──────────
 
 @discord_interactions_bp.route("/api/discord-bot/promo-claim", methods=["POST"])
@@ -375,22 +468,43 @@ def bot_runner_promo_claim():
         return jsonify({"success": False, "message": "Invalid bot secret"}), 401
     body = request.get_json(silent=True) or {}
     d_uid = str(body.get("discord_user_id") or "").strip()
+    d_uname = str(body.get("discord_username") or "").strip()
+    d_avatar = str(body.get("discord_avatar") or "").strip()
     content = str(body.get("content") or body.get("gmail") or "").strip()
     guild_id = str(body.get("guild_id") or "").strip()
     channel_id = str(body.get("channel_id") or "").strip()
     message_id = str(body.get("message_id") or "").strip()
 
+    off = db.get_official_discord_settings()
+    bot_token = (off.get("bot_token") or "").strip()
+    if d_uid and bot_token and (not d_uname or not d_avatar):
+        prof = discord_interactions.fetch_discord_user_profile(bot_token, d_uid)
+        d_uname = d_uname or prof.get("username") or ""
+        d_avatar = d_avatar or prof.get("avatar_url") or ""
+
     candidate = discord_interactions.extract_email_candidate(content) or content
     res = db.claim_discord_free_seller_plan(
         discord_user_id=d_uid,
         gmail=candidate,
+        discord_username=d_uname,
+        discord_avatar=d_avatar,
         guild_id=guild_id,
         channel_id=channel_id,
         message_id=message_id,
         days=180,
     )
     if res.get("ok"):
-        discord_interactions.add_owner_log(1, "success", f"Gateway Promo ✅: {res.get('gmail')} (Discord {d_uid})", actor="GatewayBot")
+        role_assigned = False
+        target_guild = guild_id or (off.get("guild_id") or "").strip()
+        promo_role_id = (off.get("promo_role_id") or "").strip()
+        if bot_token and target_guild and promo_role_id:
+            role_assigned = discord_interactions.assign_promo_seller_role(bot_token, target_guild, d_uid, promo_role_id)
+        discord_interactions.add_owner_log(
+            1,
+            "success",
+            f"Gateway Promo ✅: {res.get('gmail')} (Discord {d_uname or d_uid}){' + Seller Role assigned' if role_assigned else ''}",
+            actor="GatewayBot",
+        )
     else:
         discord_interactions.add_owner_log(1, "warning", f"Gateway Promo ❌ ({res.get('code')}): {res.get('gmail') or content[:40]}", actor="GatewayBot")
     _sync_db_async()

@@ -1582,12 +1582,29 @@
   window.apTelegramBotPage = async function () {
     const c = document.getElementById('ap-content');
     if (!c) return;
-    const res = await apFetch('/telegram-bot');
-    if (res && res.telegram_locked) {
+    let res = null;
+    try {
+      res = await apFetch('/telegram-bot');
+    } catch (e) {
+      res = { success: false, message: (e && e.message) || 'Network timeout loading Telegram Bot config.' };
+    }
+    if (!res || res.success === false) {
+      c.innerHTML = `
+        <div class="app-ws-container" style="max-width:600px;">
+          <div class="ap-card" style="padding:24px;text-align:center;">
+            <div class="ap-card-title" style="color:var(--ap-red);margin-bottom:6px;">Telegram Bot Unavailable</div>
+            <div class="ap-card-sub" style="margin-bottom:16px;">${apEsc((res && res.message) || 'Could not load Telegram Bot configuration. Please retry.')}</div>
+            <button class="ap-btn ap-btn-primary" onclick="apTelegramBotPage()">Retry</button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+    if (res.telegram_locked) {
       c.innerHTML = renderLockedCard('Telegram Bot Locked', res.message, 'Seller');
       return;
     }
-    const cfg = res?.config || {};
+    const cfg = res.config || {};
     c.innerHTML = `
       <div class="app-ws-container" style="max-width:680px;">
         <div class="ap-card">

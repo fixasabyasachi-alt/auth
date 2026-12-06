@@ -59,6 +59,8 @@ async def on_message(message: discord.Message):
 
     payload = {
         "discord_user_id": str(message.author.id),
+        "discord_username": getattr(message.author, "display_name", None) or str(message.author),
+        "discord_avatar": str(message.author.display_avatar.url) if getattr(message.author, "display_avatar", None) else "",
         "content": (message.content or "").strip(),
         "guild_id": str(message.guild.id) if message.guild else "",
         "channel_id": str(message.channel.id),
