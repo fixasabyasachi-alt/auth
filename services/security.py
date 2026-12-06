@@ -37,7 +37,7 @@ RATE_RULES = {
 }
 POST_ONLY_RATE_RULES = {
     "/api/auth-platform/tickets": (3, 3600, 3600),
-    "/api/auth-platform/applications": (5, 300, 900),
+    "/api/auth-platform/applications": (8, 300, 600),
 }
 KEYAUTH_RULE = (90, 60, 120)
 GLOBAL_L7_BURST_RULE = (120, 30, 120)   # max 120 dynamic requests / 30s per IP
@@ -125,18 +125,53 @@ def is_payload_too_large(path: str, method: str, content_length: int | None) -> 
     return content_length > 512 * 1024  # 512 KB cap for normal JSON/auth routes
 
 
-def rate_limit_response(retry_after: int):
+def rate_limit_response(retry_after: int, *, force_logout: bool = False):
     if request.path.startswith("/api/") or request.method == "POST":
-        resp = jsonify({
+        payload = {
             "success": False,
-            "message": "Too many requests. Try again later.",
+            "message": "Too many rapid requests! Signed out for security." if force_logout else "Too many requests. Try again later.",
             "retry_after": retry_after,
-        })
+        }
+        if force_logout:
+            payload["force_logout"] = True
+            payload["redirect"] = "/login?kicked=spam"
+        resp = jsonify(payload)
     else:
         resp = jsonify({"error": "Too many requests"})
     resp.status_code = 429
     resp.headers["Retry-After"] = str(retry_after)
     return resp
+
+
+def check_user_rolling_limit(key: str, limit: int, window_sec: int) -> tuple[bool, int]:
+    """Sliding-window per-user limiter returning (allowed, wait_seconds)."""
+    with _LOCK:
+        now = time.time()
+        _prune_buckets(now)
+        hits = [t for t in _BUCKETS.get(key, []) if isinstance(t, (int, float)) and (now - t) < window_sec]
+        if len(hits) >= limit:
+            oldest = min(hits)
+            wait = max(1, int(window_sec - (now - oldest)))
+            _BUCKETS[key] = hits
+            return False, wait
+        hits.append(now)
+        _BUCKETS[key] = hits
+        return True, 0
+
+
+def record_spam_tap_and_should_kick(user_id: int, ip: str, action: str, *, kick_after: int = 3, window_sec: int = 20) -> bool:
+    """Track repeated rapid spam taps after limits/blocks and signal force-logout kick."""
+    key = f"spam_kick:{action}:{int(user_id or 0)}:{ip or 'unknown'}"
+    with _LOCK:
+        now = time.time()
+        _prune_buckets(now)
+        hits = [t for t in _BUCKETS.get(key, []) if isinstance(t, (int, float)) and (now - t) < window_sec]
+        hits.append(now)
+        _BUCKETS[key] = hits
+        if len(hits) >= kick_after:
+            _BUCKETS[key] = []
+            return True
+    return False
 
 
 def is_cors_allowed(origin: str) -> bool:

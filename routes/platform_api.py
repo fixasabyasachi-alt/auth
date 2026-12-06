@@ -429,6 +429,70 @@ def create_application():
             "message": "Maximum limit of 25 applications reached for this account. Delete unused applications or contact Owner."
         }), 403
 
+    # Strict anti-spam cooldown for non-superadmin: max 1 app per 1 minute AND max 5 apps per 5 minutes
+    if role != "superadmin":
+        ip_addr = security.client_ip()
+        now_utc = datetime.utcnow()
+        cur_min_lbl = now_utc.strftime("%d/%m/%Y, %H:%M")
+        last_5m_lbls = tuple((now_utc - timedelta(minutes=m)).strftime("%d/%m/%Y, %H:%M") for m in range(5))
+        with db.get_conn() as conn:
+            dup_row = conn.execute(
+                "SELECT id FROM applications WHERE owner_user_id=? AND lower(trim(name))=lower(?) LIMIT 1",
+                (int(owner_id), name),
+            ).fetchone()
+            if dup_row:
+                if security.record_spam_tap_and_should_kick(owner_id, ip_addr, "create_app", kick_after=4, window_sec=20):
+                    session.clear()
+                    return jsonify({
+                        "success": False,
+                        "force_logout": True,
+                        "redirect": "/login?kicked=spam",
+                        "message": "Spam tapping detected — signed out from ELITE AUTH.",
+                    }), 429
+                return jsonify({"success": False, "message": f"Application named '{name}' already exists in your account."}), 409
+            cnt_1m = int(conn.execute(
+                "SELECT COUNT(*) FROM applications WHERE owner_user_id=? AND created_at=?",
+                (int(owner_id), cur_min_lbl),
+            ).fetchone()[0])
+            placeholders = ",".join("?" for _ in last_5m_lbls)
+            cnt_5m = int(conn.execute(
+                f"SELECT COUNT(*) FROM applications WHERE owner_user_id=? AND created_at IN ({placeholders})",
+                (int(owner_id), *last_5m_lbls),
+            ).fetchone()[0])
+
+        ok_1m, wait_1m = security.check_user_rolling_limit(f"app_1m:{owner_id}", 1, 60)
+        ok_5m, wait_5m = security.check_user_rolling_limit(f"app_5m:{owner_id}", 5, 300)
+        if cnt_1m >= 1 or not ok_1m:
+            wait_s = max(wait_1m, 45)
+            if security.record_spam_tap_and_should_kick(owner_id, ip_addr, "create_app", kick_after=3, window_sec=20):
+                session.clear()
+                return jsonify({
+                    "success": False,
+                    "force_logout": True,
+                    "redirect": "/login?kicked=spam",
+                    "message": "Spam tapping detected — signed out from ELITE AUTH.",
+                }), 429
+            return jsonify({
+                "success": False,
+                "message": f"Wait {wait_s}s — you can create only 1 application per minute.",
+                "retry_after": wait_s,
+            }), 429
+        if cnt_5m >= 5 or not ok_5m:
+            wait_s = max(wait_5m, 120)
+            if security.record_spam_tap_and_should_kick(owner_id, ip_addr, "create_app", kick_after=3, window_sec=20):
+                session.clear()
+                return jsonify({
+                    "success": False,
+                    "force_logout": True,
+                    "redirect": "/login?kicked=spam",
+                    "message": "Spam tapping detected — signed out from ELITE AUTH.",
+                }), 429
+            return jsonify({
+                "success": False,
+                "message": "Rate limit reached: maximum 5 applications allowed every 5 minutes.",
+                "retry_after": wait_s,
+            }), 429
+
     try:
         app_row = db.create_application(
             owner_user_id=owner_id,
@@ -437,6 +501,14 @@ def create_application():
             version=(body.get("version") or "1.0.0").strip(),
         )
     except ValueError as e:
+        if role != "superadmin" and security.record_spam_tap_and_should_kick(owner_id, security.client_ip(), "create_app", kick_after=4, window_sec=20):
+            session.clear()
+            return jsonify({
+                "success": False,
+                "force_logout": True,
+                "redirect": "/login?kicked=spam",
+                "message": "Spam tapping detected — signed out from ELITE AUTH.",
+            }), 429
         return jsonify({"success": False, "message": str(e)}), 409
 
     try:
@@ -1463,6 +1535,14 @@ def create_support_ticket():
     if not is_owner:
         existing = db.get_active_ticket_for_user(user["id"])
         if existing:
+            if security.record_spam_tap_and_should_kick(user["id"], security.client_ip(), "create_ticket", kick_after=3, window_sec=20):
+                session.clear()
+                return jsonify({
+                    "success": False,
+                    "force_logout": True,
+                    "redirect": "/login?kicked=spam",
+                    "message": "Too many rapid ticket attempts! Signed out for security.",
+                }), 429
             return jsonify({
                 "success": False,
                 "ticket_limit_reached": True,

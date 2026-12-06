@@ -217,7 +217,14 @@ def create_app():
 
         allowed, retry_after = security.check_rate(request.path, security.client_ip())
         if not allowed:
-            return security.rate_limit_response(retry_after)
+            kick = False
+            if (request.method or "").upper() == "POST" and request.path in ("/api/auth-platform/applications", "/api/auth-platform/tickets"):
+                uid = int(session.get("user_id") or 0)
+                if uid and (session.get("role") or "").lower() != "superadmin":
+                    kick = security.record_spam_tap_and_should_kick(uid, security.client_ip(), f"rl:{request.path}", kick_after=3, window_sec=20)
+                    if kick:
+                        session.clear()
+            return security.rate_limit_response(retry_after, force_logout=kick)
 
         # Dual-Mode Maintenance Enforcement (website_only vs full_shutdown + Owner Bypass)
         p_req = request.path or "/"

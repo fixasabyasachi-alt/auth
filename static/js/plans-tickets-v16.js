@@ -1947,38 +1947,51 @@
     }
   };
 
+  let _apTicketSubmitting = false;
   window.apSubmitCreateTicket = async function (e) {
     e.preventDefault();
-    const ticket_type = document.getElementById('ap-tk-type')?.value || 'purchase';
-    const requested_plan = ticket_type === 'purchase' ? (document.getElementById('ap-tk-plan')?.value || 'Developer') : '';
-    const requested_days = ticket_type === 'purchase' ? parseInt(document.getElementById('ap-tk-days')?.value || '30', 10) : 0;
-    const payment_method = ticket_type === 'purchase' ? (document.getElementById('ap-tk-method')?.value || '') : '';
-    const payment_reference = ticket_type === 'purchase' ? (document.getElementById('ap-tk-ref')?.value || '') : '';
-    const subject = (document.getElementById('ap-tk-subject')?.value || '').trim();
-    const message = (document.getElementById('ap-tk-msg')?.value || '').trim();
+    if (_apTicketSubmitting) return;
+    _apTicketSubmitting = true;
+    const submitBtn = e.submitter || e.target?.querySelector('button[type="submit"]');
+    const origTxt = submitBtn ? submitBtn.textContent : '';
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Submitting...'; }
 
-    const res = await apFetch('/tickets', 'POST', {
-      ticket_type,
-      requested_plan,
-      requested_days,
-      payment_method,
-      payment_reference,
-      subject,
-      message,
-    });
-    if (res && res.success) {
-      document.getElementById('ap-create-ticket-modal')?.remove();
-      apToast(res.message || 'Ticket created!', 'success');
-      const newTid = res.data && res.data.id;
-      window.apCurrentPage = 'tickets';
-      await window.apOpenSidebarTicket(newTid);
-    } else if (res && res.ticket_limit_reached && res.existing_ticket_id) {
-      document.getElementById('ap-create-ticket-modal')?.remove();
-      apToast(res.message || 'Only 1 active ticket per user is allowed.', 'warning');
-      window.apCurrentPage = 'tickets';
-      await window.apOpenSidebarTicket(res.existing_ticket_id);
-    } else {
-      apToast((res && res.message) || 'Could not create ticket', 'error');
+    try {
+      const ticket_type = document.getElementById('ap-tk-type')?.value || 'purchase';
+      const requested_plan = ticket_type === 'purchase' ? (document.getElementById('ap-tk-plan')?.value || 'Developer') : '';
+      const requested_days = ticket_type === 'purchase' ? parseInt(document.getElementById('ap-tk-days')?.value || '30', 10) : 0;
+      const payment_method = ticket_type === 'purchase' ? (document.getElementById('ap-tk-method')?.value || '') : '';
+      const payment_reference = ticket_type === 'purchase' ? (document.getElementById('ap-tk-ref')?.value || '') : '';
+      const subject = (document.getElementById('ap-tk-subject')?.value || '').trim();
+      const message = (document.getElementById('ap-tk-msg')?.value || '').trim();
+
+      const res = await apFetch('/tickets', 'POST', {
+        ticket_type,
+        requested_plan,
+        requested_days,
+        payment_method,
+        payment_reference,
+        subject,
+        message,
+      });
+      if (res && res.force_logout) return;
+      if (res && res.success) {
+        document.getElementById('ap-create-ticket-modal')?.remove();
+        apToast(res.message || 'Ticket created!', 'success');
+        const newTid = res.data && res.data.id;
+        window.apCurrentPage = 'tickets';
+        await window.apOpenSidebarTicket(newTid);
+      } else if (res && res.ticket_limit_reached && res.existing_ticket_id) {
+        document.getElementById('ap-create-ticket-modal')?.remove();
+        apToast(res.message || 'Only 1 active ticket per user is allowed.', 'warning');
+        window.apCurrentPage = 'tickets';
+        await window.apOpenSidebarTicket(res.existing_ticket_id);
+      } else {
+        apToast((res && res.message) || 'Could not create ticket', 'error');
+      }
+    } finally {
+      _apTicketSubmitting = false;
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = origTxt || 'Submit Ticket'; }
     }
   };
 

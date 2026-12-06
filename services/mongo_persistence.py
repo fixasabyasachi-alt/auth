@@ -25,7 +25,7 @@ log = logging.getLogger("elite.mongo_persist")
 
 BUCKET = "db_snapshots"
 SNAPSHOT_NAME = "syndex_auth.sqlite3"
-KEEP_VERSIONS = 25
+KEEP_VERSIONS = 3
 _IS_PRODUCTION_HOST = bool(
     os.environ.get("VERCEL")
     or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
@@ -45,12 +45,36 @@ _state = {
 _stop = threading.Event()
 _thread: Optional[threading.Thread] = None
 _lock = threading.Lock()
+_CLIENTS_LOCK = threading.Lock()
+_CLIENTS_CACHE: dict = {}
 _last_known_stats: dict = {"users": 0, "apps": 0, "creds": 0, "keys": 0, "score": 0}
 
 
 def _client(uri: str):
     from pymongo import MongoClient
-    return MongoClient(uri, serverSelectionTimeoutMS=5000, connectTimeoutMS=5000)
+    with _CLIENTS_LOCK:
+        cli = _CLIENTS_CACHE.get(uri)
+        if cli is not None:
+            return cli
+        cli = MongoClient(
+            uri,
+            serverSelectionTimeoutMS=2500,
+            connectTimeoutMS=2500,
+            socketTimeoutMS=4500,
+            maxPoolSize=8,
+        )
+        _CLIENTS_CACHE[uri] = cli
+        return cli
+
+
+def _drop_client(uri: str) -> None:
+    with _CLIENTS_LOCK:
+        cli = _CLIENTS_CACHE.pop(uri, None)
+    if cli is not None:
+        try:
+            cli.close()
+        except Exception:
+            pass
 
 
 def _bucket(client):
@@ -139,8 +163,9 @@ def audit_clusters(limit_per_cluster: int = 8) -> list[dict]:
                         **st,
                     })
                 entry["ok"] = True
-            finally:
-                client.close()
+            except Exception:
+                _drop_client(uri)
+                raise
         except Exception as exc:  # noqa: BLE001
             entry["error"] = str(exc)[:200]
         out.append(entry)
@@ -211,8 +236,9 @@ def restore_if_missing() -> bool:
                         best_latest = (ud2, st, raw, idx)
                     if best_rich is None or (st["score"], ud2) > (best_rich[0], best_rich[1]):
                         best_rich = (st["score"], ud2, st, raw, idx)
-            finally:
-                client.close()
+            except Exception:
+                _drop_client(uri)
+                raise
         except Exception as exc:  # noqa: BLE001
             _state["last_error"] = str(exc)[:300]
             log.warning("MongoDB restore scan failed on cluster #%s: %s", idx, exc)
@@ -319,8 +345,9 @@ def _upload_one(uri: str, data: bytes, *, keep_versions: int = KEEP_VERSIONS, pu
                     chunks_col.delete_many({})
             except Exception:
                 pass
-    finally:
-        client.close()
+    except Exception:
+        _drop_client(uri)
+        raise
     return deleted_old
 
 
@@ -491,8 +518,9 @@ def refresh_from_mongo_if_newer(min_interval_sec: float = 12.0) -> bool:
             _last_remote_upload_date = latest.upload_date
             _last_local_epoch = _time.time()
             return True
-        finally:
-            client.close()
+        except Exception:
+            _drop_client(MONGODB_URIS[0])
+            raise
     except Exception as exc:  # noqa: BLE001
         log.warning("MongoDB freshness check skipped: %s", exc)
         return False
@@ -579,7 +607,6 @@ def get_runtime_config(force_refresh: bool = False) -> dict:
         try:
             client = _client(uri)
             doc = client[MONGODB_DB_NAME][_RC_COLLECTION].find_one({"_id": _RC_DOC_ID})
-            client.close()
             if doc:
                 clean = {k: v for k, v in doc.items() if k != "_id"}
                 with _rc_lock:
@@ -587,6 +614,7 @@ def get_runtime_config(force_refresh: bool = False) -> dict:
                     _rc_cache_ts = _time.monotonic()
                 return dict(clean)
         except Exception as exc:  # noqa: BLE001
+            _drop_client(uri)
             log.warning("MongoDB runtime_config read failed: %s", exc)
     return dict(_rc_cache)
 
@@ -609,9 +637,9 @@ def set_runtime_config(updates: dict) -> dict:
                 {"$set": payload},
                 upsert=True,
             )
-            client.close()
             sent += 1
         except Exception as exc:  # noqa: BLE001
+            _drop_client(uri)
             last_err = str(exc)[:300]
             log.warning("MongoDB runtime_config write failed: %s", exc)
     if sent > 0:

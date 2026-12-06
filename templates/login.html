@@ -910,9 +910,13 @@
       try {
         const params = new URLSearchParams(window.location.search);
         const err = params.get('error');
+        const kicked = params.get('kicked');
         const mfaTok = params.get('mfa_token');
         if (mfaTok) {
           showMfaStep(mfaTok);
+          window.history.replaceState({}, document.title, window.location.pathname);
+        } else if (kicked === 'spam') {
+          showError('Too many rapid save attempts! Signed out automatically for security.');
           window.history.replaceState({}, document.title, window.location.pathname);
         } else if (err) {
           showError(err);

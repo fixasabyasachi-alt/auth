@@ -86,6 +86,14 @@ async function apFetch(path, method = 'GET', body = null) {
     });
     if (r.status === 401) { window.location.href = '/login'; return { success: false }; }
     const parsed = await r.json().catch(() => ({ success: false, message: 'Parse error' }));
+    if (parsed && parsed.force_logout) {
+      try {
+        localStorage.removeItem('ap-active-app-id');
+        sessionStorage.clear();
+      } catch (_) {}
+      window.location.replace(parsed.redirect || '/login?kicked=spam');
+      return parsed;
+    }
     if (isCacheableGet && parsed && parsed.success) {
       _apGetCache.set(path, { ts: Date.now(), data: parsed });
     }
@@ -3868,8 +3876,8 @@ function apEnsureAppModal() {
       <div class="ap-field"><label>App Name *</label><input id="ap-app-name" placeholder="e.g. My Loader"/></div>
       <div class="ap-field"><label>Description</label><input id="ap-app-desc" placeholder="Optional"/></div>
       <div class="ap-field"><label>Version</label><input id="ap-app-ver" value="1.0.0" placeholder="1.0.0"/></div>
-      <p class="ap-hint" style="margin-bottom:16px">💡 Creating an app costs <strong>10 credits</strong>. Editing is free.</p>
-      <button class="ap-btn ap-btn-primary" style="width:100%;justify-content:center" onclick="apSubmitApp()">Save</button>
+      <p class="ap-hint" style="margin-bottom:16px">Limit: 1 app per minute · max 5 per 5 minutes.</p>
+      <button id="ap-app-save-btn" class="ap-btn ap-btn-primary" style="width:100%;justify-content:center" onclick="apSubmitApp()">Save</button>
     </div>
   </div>`;
   document.body.appendChild(m);
@@ -3877,6 +3885,8 @@ function apEnsureAppModal() {
 
 function apOpenAppModal(id, name, desc, ver) {
   apEnsureAppModal();
+  const btn = document.getElementById('ap-app-save-btn');
+  if (btn) { btn.disabled = false; btn.textContent = 'Save'; }
   document.getElementById('ap-app-modal-ttl').textContent = id ? 'Edit Application' : 'New Application';
   document.getElementById('ap-app-id').value = id || '';
   document.getElementById('ap-app-name').value = name || '';
@@ -3885,27 +3895,44 @@ function apOpenAppModal(id, name, desc, ver) {
   apOpenModal('ap-app-modal');
 }
 
+let _apSubmittingApp = false;
 async function apSubmitApp() {
+  if (_apSubmittingApp) return;
   const id = document.getElementById('ap-app-id').value;
   const name = document.getElementById('ap-app-name').value.trim();
   const description = document.getElementById('ap-app-desc').value.trim();
   const version = document.getElementById('ap-app-ver').value.trim() || '1.0.0';
-  if (!name) { apToast('App name required','error'); return; }
-  const res = id
-    ? await apFetch(`/applications/${id}/settings`, 'PUT', { name, description, version })
-    : await apFetch('/applications', 'POST', { name, description, version });
-  if (res.success) {
-    apToast(id ? 'App updated' : 'App created','success');
-    apCloseModal('ap-app-modal');
-    if (AP_USER) { const me = await apFetch('/me'.replace('/api/auth-platform','')); if (me.success) { AP_USER = me.user; window.AP_USER = AP_USER; } }
-    apRefreshCredits();
-    await apPopulateAppSelector();
-    if (apCurrentPage === 'dashboard') {
-      await apDashboard();
+  if (!name) { apToast('App name required', 'error'); return; }
+
+  _apSubmittingApp = true;
+  const btn = document.getElementById('ap-app-save-btn');
+  if (btn) { btn.disabled = true; btn.textContent = id ? 'Saving...' : 'Creating...'; }
+  try {
+    const res = id
+      ? await apFetch(`/applications/${id}/settings`, 'PUT', { name, description, version })
+      : await apFetch('/applications', 'POST', { name, description, version });
+    if (res && res.force_logout) return;
+    if (res && res.success) {
+      apToast(id ? 'App updated' : 'App created', 'success');
+      apCloseModal('ap-app-modal');
+      if (!id && res.data && Array.isArray(apAppsList)) {
+        apAppsList = [res.data, ...apAppsList.filter(a => String(a.id) !== String(res.data.id))];
+        window.INITIAL_APPS = apAppsList;
+      }
+      apRefreshCredits();
+      if (apCurrentPage === 'dashboard') {
+        await apDashboard();
+      } else {
+        await apApps();
+      }
+      apPopulateAppSelector();
     } else {
-      await apApps();
+      apToast((res && res.message) || 'Failed', 'error');
     }
-  } else apToast(res.message || 'Failed','error');
+  } finally {
+    _apSubmittingApp = false;
+    if (btn) { btn.disabled = false; btn.textContent = 'Save'; }
+  }
 }
 
 async function apDelApp(id) {
