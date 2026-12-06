@@ -3529,6 +3529,8 @@ select option:focus {
   color: #ffffff !important;
 }
 
+.ap-comp-table { min-width: 640px; }
+
 /* ── MOBILE & TABLET FULL SUPPORT OVERRIDE (RUNS LAST) ── */
 @media (max-width: 860px) {
   html, body {
@@ -3549,24 +3551,118 @@ select option:focus {
     top: 0 !important;
     bottom: 0 !important;
     left: -280px !important;
-    width: 264px !important;
-    min-width: 264px !important;
+    width: 246px !important;
+    min-width: 246px !important;
     height: 100dvh !important;
-    z-index: 120 !important;
+    background: #09090e !important;
+    border-right: 1px solid rgba(255, 255, 255, 0.14) !important;
+    box-shadow: 16px 0 44px rgba(0, 0, 0, 0.92) !important;
+    z-index: 140 !important;
     transition: left 0.22s ease !important;
   }
   .ap-sb.open, .ap-sidebar.open {
     left: 0 !important;
   }
+  .ap-sb-backdrop {
+    background: rgba(0, 0, 0, 0.82) !important;
+    z-index: 130 !important;
+  }
+  .ap-sb .ap-nav-item {
+    padding: 8px 12px !important;
+    font-size: 12.5px !important;
+  }
+  .ap-topbar {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    height: 48px !important;
+    padding: 0 10px !important;
+    gap: 6px !important;
+    background: rgba(9, 9, 14, 0.96) !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12) !important;
+    z-index: 115 !important;
+  }
+  .ap-topbar-left { gap: 6px !important; min-width: 0; flex: 1; }
+  .ap-menu-btn {
+    width: 30px !important;
+    height: 30px !important;
+    border-radius: 7px !important;
+    flex-shrink: 0;
+  }
+  .ap-bell-btn {
+    width: 28px !important;
+    height: 28px !important;
+  }
+  .ap-page-title {
+    font-size: 13px !important;
+    max-width: calc(100vw - 185px) !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ap-owner-chip {
+    padding: 4px 8px !important;
+    border-radius: 7px !important;
+    gap: 4px !important;
+  }
+  .ap-owner-chip span { font-size: 10px !important; letter-spacing: 0.4px !important; }
+  .ap-owner-chip svg { width: 11px !important; height: 11px !important; }
+  .ap-profile-avatar {
+    width: 28px !important;
+    height: 28px !important;
+    font-size: 11px !important;
+    border-radius: 7px !important;
+  }
+  #ap-billing-corner-btn {
+    width: 30px !important;
+    height: 30px !important;
+  }
   .ap-main {
     width: 100% !important;
     min-width: 0 !important;
-    overflow-x: hidden !important;
+    padding-top: 48px !important;
+    overflow-x: clip !important;
   }
-  .ap-card, .app-ws-container, .app-ws-header {
+  .ap-content { padding: 10px 9px 24px !important; }
+  .ap-card {
+    padding: 13px 11px !important;
+    border-radius: 12px !important;
+    margin-bottom: 12px !important;
     max-width: 100% !important;
     min-width: 0 !important;
   }
+  .ap-card-title { font-size: 14px !important; }
+  .ap-card-sub { font-size: 11.5px !important; line-height: 1.45 !important; }
+  .ap-btn { padding: 7px 11px !important; font-size: 11.5px !important; border-radius: 9px !important; }
+  .ap-btn-sm { padding: 5px 9px !important; font-size: 11px !important; }
+  .ap-input, .ap-select { padding: 8px 10px !important; font-size: 12px !important; }
+  .ap-table th, .ap-table td { padding: 7px 7px !important; font-size: 11px !important; }
+  .pricing-plans { grid-template-columns: 1fr !important; gap: 10px !important; }
+  .pricing-card { padding: 14px 12px !important; }
+  .app-ws-container, .app-ws-header { max-width: 100% !important; min-width: 0 !important; }
+  .app-ws-header { padding: 14px 12px !important; }
+  .app-ws-title { font-size: 17px !important; }
+  .app-ws-tabs { padding: 5px !important; gap: 5px !important; margin-bottom: 14px !important; }
+  .app-ws-tab { padding: 7px 11px !important; font-size: 12px !important; gap: 6px !important; }
+  .app-metric-card { padding: 14px !important; min-height: auto !important; }
+  .app-metric-val { font-size: 26px !important; margin: 4px 0 !important; }
+  .app-ql-card { padding: 14px !important; min-height: auto !important; }
+  .app-ql-title { font-size: 15px !important; }
+  .ap-comp-table {
+    width: 100% !important;
+    min-width: 0 !important;
+    table-layout: fixed !important;
+  }
+  .ap-comp-table th, .ap-comp-table td {
+    padding: 6px 4px !important;
+    font-size: 10px !important;
+    line-height: 1.28 !important;
+    word-break: break-word !important;
+  }
+  .ap-comp-table th:first-child, .ap-comp-table td:first-child { width: 38% !important; }
+  .ap-comp-table th > div { font-size: 8.5px !important; line-height: 1.2 !important; }
   body.ap-mobile-nav-open {
     overflow: hidden !important;
   }

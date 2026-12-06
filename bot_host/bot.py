@@ -131,6 +131,18 @@ async def on_ready():
         )
     except Exception:
         pass
+    # Auto-register all global slash commands on startup so Discord profile & '/' stay synced
+    try:
+        r_sync = await asyncio.to_thread(
+            requests.post,
+            f"{API_BASE}/api/discord-bot/sync-commands-bridge",
+            headers={"X-Bot-Secret": BOT_SECRET},
+            timeout=15,
+        )
+        print(f"[Commands Sync] HTTP {r_sync.status_code}: {r_sync.text[:140]}")
+    except Exception as exc:
+        print(f"[Commands Sync Error] {exc}")
+
     # Catch up any messages sent while bot was restarting
     try:
         await asyncio.to_thread(
@@ -144,6 +156,46 @@ async def on_ready():
     if not _hb_started:
         _hb_started = True
         client.loop.create_task(_heartbeat_loop())
+
+
+@client.event
+async def on_interaction(interaction: discord.Interaction):
+    """Handle Gateway slash commands & autocomplete when Developer Portal HTTP Interactions isn't used."""
+    try:
+        member_roles = [str(r.id) for r in getattr(interaction.user, "roles", [])]
+        user_obj = {
+            "id": str(interaction.user.id),
+            "username": getattr(interaction.user, "name", "") or "",
+            "global_name": getattr(interaction.user, "display_name", "") or "",
+        }
+        payload = {
+            "id": str(interaction.id),
+            "token": interaction.token,
+            "type": int(interaction.type.value),
+            "guild_id": str(interaction.guild_id or ""),
+            "channel_id": str(interaction.channel_id or ""),
+            "data": interaction.data or {},
+            "member": {"roles": member_roles, "user": user_obj} if interaction.guild_id else None,
+            "user": user_obj,
+        }
+        resp = await asyncio.to_thread(
+            requests.post,
+            f"{API_BASE}/api/discord-bot/interactions-bridge",
+            headers={"X-Bot-Secret": BOT_SECRET, "Content-Type": "application/json"},
+            json=payload,
+            timeout=12,
+        )
+        if resp.status_code == 200:
+            cb_json = resp.json()
+            await asyncio.to_thread(
+                requests.post,
+                f"https://discord.com/api/v10/interactions/{interaction.id}/{interaction.token}/callback",
+                headers={"Authorization": f"Bot {BOT_TOKEN}", "Content-Type": "application/json"},
+                json=cb_json,
+                timeout=10,
+            )
+    except Exception as exc:
+        print(f"[Gateway Interaction Error] {exc}")
 
 
 @client.event

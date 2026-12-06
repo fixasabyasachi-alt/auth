@@ -11,7 +11,7 @@
 <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon-v8.png') }}"/>
 <script src="{{ url_for('static', filename='js/fast-nav-v3.js') }}"></script>
 <script src="{{ url_for('static', filename='js/site-guard-v3.js') }}" defer></script>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/auth-platform.css') }}?v=57.0"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/auth-platform.css') }}?v=58.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/lighting.css') }}?v=1.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/liquid-chrome.css') }}"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/light-rays.css') }}"/>
@@ -300,13 +300,13 @@
       <div class="ap-topbar-right">
 
         <!-- Notice Bell widget -->
-        <button class="ap-menu-btn" style="display:flex; position:relative;" onclick="apToast('You have no unread notifications.', 'info')">
+        <button class="ap-menu-btn ap-bell-btn" style="display:flex; position:relative;" onclick="apToast('You have no unread notifications.', 'info')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
           <span style="position:absolute; top:2px; right:2px; width:6px; height:6px; background:var(--ap-red); border-radius:50%;"></span>
         </button>
         <!-- Owner / Plan Chip display -->
         {% if user and user.role == 'superadmin' %}
-        <div style="background:linear-gradient(135deg, rgba(200,16,46,0.24), rgba(142,11,32,0.18)); backdrop-filter:blur(8px); border:1px solid rgba(239,35,60,0.45); border-radius:10px; padding:6px 14px; display:flex; align-items:center; gap:7px; box-shadow:0 0 16px rgba(200,16,46,0.28);">
+        <div class="ap-owner-chip" style="background:linear-gradient(135deg, rgba(200,16,46,0.24), rgba(142,11,32,0.18)); border:1px solid rgba(239,35,60,0.45); border-radius:10px; padding:6px 14px; display:flex; align-items:center; gap:7px; box-shadow:0 0 16px rgba(200,16,46,0.28);">
           <svg viewBox="0 0 24 24" fill="none" stroke="#ff4d6d" stroke-width="2.2" width="13" height="13"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
           <span style="font-size:12px; font-weight:800; color:#ff6b81; letter-spacing:0.8px;">OWNER</span>
         </div>
@@ -411,7 +411,7 @@
 <div id="ap-toasts"></div>
 
 <script src="{{ url_for('static', filename='js/auth-platform-v83.js') }}" defer></script>
-<script src="{{ url_for('static', filename='js/plans-tickets-v17.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/plans-tickets-v18.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/liquid-chrome-bg.js') }}?v=7.0" data-color="#b91c34" data-speed="0.10" data-amplitude="0.22" data-detail="1" data-thickness="1" defer></script>
 <script src="{{ url_for('static', filename='js/shiny-text.js') }}?v=2.0" defer></script>
 <script src="{{ url_for('static', filename='js/star-border.js') }}?v=2.0" defer></script>

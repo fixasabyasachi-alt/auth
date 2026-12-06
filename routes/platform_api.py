@@ -441,7 +441,7 @@ def create_application():
                 (int(owner_id), name),
             ).fetchone()
             if dup_row:
-                if security.record_spam_tap_and_should_kick(owner_id, ip_addr, "create_app", kick_after=4, window_sec=20):
+                if security.record_spam_tap_and_should_kick(owner_id, ip_addr, "create_app", kick_after=6, window_sec=15):
                     session.clear()
                     return jsonify({
                         "success": False,
@@ -464,7 +464,7 @@ def create_application():
         ok_5m, wait_5m = security.check_user_rolling_limit(f"app_5m:{owner_id}", 5, 300)
         if cnt_1m >= 1 or not ok_1m:
             wait_s = max(wait_1m, 45)
-            if security.record_spam_tap_and_should_kick(owner_id, ip_addr, "create_app", kick_after=3, window_sec=20):
+            if security.record_spam_tap_and_should_kick(owner_id, ip_addr, "create_app", kick_after=6, window_sec=15):
                 session.clear()
                 return jsonify({
                     "success": False,
@@ -479,7 +479,7 @@ def create_application():
             }), 429
         if cnt_5m >= 5 or not ok_5m:
             wait_s = max(wait_5m, 120)
-            if security.record_spam_tap_and_should_kick(owner_id, ip_addr, "create_app", kick_after=3, window_sec=20):
+            if security.record_spam_tap_and_should_kick(owner_id, ip_addr, "create_app", kick_after=6, window_sec=15):
                 session.clear()
                 return jsonify({
                     "success": False,
@@ -1535,7 +1535,7 @@ def create_support_ticket():
     if not is_owner:
         existing = db.get_active_ticket_for_user(user["id"])
         if existing:
-            if security.record_spam_tap_and_should_kick(user["id"], security.client_ip(), "create_ticket", kick_after=3, window_sec=20):
+            if security.record_spam_tap_and_should_kick(user["id"], security.client_ip(), "create_ticket", kick_after=6, window_sec=15):
                 session.clear()
                 return jsonify({
                     "success": False,

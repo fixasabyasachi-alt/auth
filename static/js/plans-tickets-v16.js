@@ -368,7 +368,7 @@
               <div style="font-size:12px; color:var(--ap-muted);">Official ELITE AUTH plan matrix — exact quotas &amp; module permissions</div>
             </div>
             <div style="overflow-x:auto;">
-              <table class="ap-table" style="min-width:640px;">
+              <table class="ap-table ap-comp-table">
                 <thead>
                   <tr>
                     <th style="width:42%;">Features</th>

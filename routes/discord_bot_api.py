@@ -718,6 +718,15 @@ def bot_runner_interactions_bridge():
     return jsonify(result), 200
 
 
+@discord_interactions_bp.route("/api/discord-bot/sync-commands-bridge", methods=["POST"])
+def bot_runner_sync_commands_bridge():
+    if not _verify_worker_secret():
+        return jsonify({"success": False, "message": "Invalid bot secret"}), 401
+    ok, msg, _ = discord_interactions.sync_official_slash_commands()
+    _sync_db_async()
+    return jsonify({"success": ok, "message": msg}), (200 if ok else 400)
+
+
 @discord_interactions_bp.route("/api/discord/promo-sync", methods=["POST", "GET"])
 def public_cron_promo_sync():
     if not _verify_worker_secret():
