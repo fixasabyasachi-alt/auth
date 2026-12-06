@@ -1,10 +1,10 @@
 /* React Bits <LiquidChrome /> WebGL2 Component (Vanilla JS Port — Full Interactive Red Chrome) */
 (function () {
   if (window.__ELITE_LOW_BW) return;
-  const PIXEL_BUDGET = 16000;
-  const SIM_CELL = 16;
-  const SIM_STEP = 1 / 12;
-  const FRAME_MIN_MS = 100; // Ultra-light ~10fps chrome background to keep Edge GPU near zero
+  const PIXEL_BUDGET = 22000;
+  const SIM_CELL = 14;
+  const SIM_STEP = 1 / 24;
+  const FRAME_MIN_MS = 30; // Silky ~33fps ambient liquid chrome with tiny buffer & idle wave bypass
 
   const VERTEX = `#version 300 es
 const vec2 corners[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
@@ -482,14 +482,17 @@ void main() {
       view.pitch += view.vpitch * dt;
 
       gl.bindVertexArray(vao);
-      if (slopeTarget) {
+      if (slopeTarget && (energy > 0.005 || strokes.length > 0)) {
         accumulator += dt;
-        const steps = Math.min(4, Math.floor(accumulator / SIM_STEP));
+        const steps = Math.min(3, Math.floor(accumulator / SIM_STEP));
         accumulator -= steps * SIM_STEP;
         if (steps > 0) {
           simulate(steps);
           energy = Math.max(0, energy * Math.pow(0.982, steps));
         }
+      } else {
+        accumulator = 0;
+        strokes.length = 0;
       }
       render();
 

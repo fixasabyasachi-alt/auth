@@ -386,7 +386,7 @@ void main() {
     const frame = now => {
       raf = 0;
       if (document.hidden) return;
-      if (last && (now - last) < 95) {
+      if (last && (now - last) < 32) {
         raf = requestAnimationFrame(frame);
         return;
       }
