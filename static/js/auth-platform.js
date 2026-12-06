@@ -8819,6 +8819,27 @@ window.apPromoClaimsPage = async function () {
 
   c.innerHTML = `
     <div style="display:flex;flex-direction:column;gap:18px;max-width:1180px;">
+      <div class="ap-card" style="border:1px solid rgba(56,189,248,0.28);">
+        <div class="ap-card-hd" style="flex-wrap:wrap;gap:12px;">
+          <div>
+            <div class="ap-card-title">Live Promo Channel Sync Status (${apEsc(res.has_bot_token ? 'Bot Token Connected' : 'Bot Token Not Saved Yet')})</div>
+            <div class="ap-card-sub">
+              Channel ID: <code>${apEsc(res.promo_channel_id || '1578914696059289632')}</code> &middot;
+              ${res.has_bot_token
+                ? 'Click <strong>Sync Channel Messages Now</strong> to process pending Discord Gmails immediately, OR paste the 24/7 Cron URL below in <code>cron-job.org</code> (1 min) / run <code>discord_bot_runner.py</code>.'
+                : 'Go to <strong>Discord Bot &rarr; Owner Setup</strong> and save your Official Bot Token first!'}
+            </div>
+          </div>
+          <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apSyncPromoFromClaimsPage(this)">↻ Sync Channel Messages Now</button>
+        </div>
+        ${res.cron_sync_url ? `
+          <div class="ap-card-body" style="padding-top:4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span style="font-size:12px;color:#94a3b8;font-weight:700;">24/7 Auto-Poll URL (cron-job.org):</span>
+            <input class="ap-input" value="${apEsc(res.cron_sync_url)}" readonly onclick="this.select()" style="flex:1;min-width:260px;font-family:monospace;font-size:11.5px;"/>
+            <button type="button" class="ap-btn ap-btn-outline ap-btn-sm" onclick="navigator.clipboard?.writeText('${apEsc(res.cron_sync_url)}'); apToast('Cron Sync URL copied!', 'success')">Copy URL</button>
+          </div>` : ''}
+      </div>
+
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;">
         <div class="ap-card">
           <div class="ap-card-hd">
@@ -8946,6 +8967,19 @@ window.apSavePromoRole = async function (e) {
     _apPromoClaimsData.promo_role_id = res.promo_role_id || '';
   } else {
     apToast(res?.message || 'Failed to save Seller Role', 'error');
+  }
+};
+
+
+window.apSyncPromoFromClaimsPage = async function (btnEl) {
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = 'Syncing Discord...'; }
+  const res = await apFetch('/discord-bot/poll-promo', 'POST', {});
+  if (btnEl) { btnEl.disabled = false; btnEl.textContent = '↻ Sync Channel Messages Now'; }
+  if (res && res.ok) {
+    apToast(res.message || 'Promo channel synced!', 'success');
+    await window.apPromoClaimsPage();
+  } else {
+    apToast(res?.message || 'Sync failed — check Bot Token & Channel permissions.', 'error');
   }
 };
 

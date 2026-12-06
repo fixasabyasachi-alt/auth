@@ -471,9 +471,7 @@ def poll_official_promo_channel() -> dict:
         return {"ok": False, "processed": 0, "message": "Official Bot Token or Promo Channel ID is not configured."}
 
     headers = {"Authorization": f"Bot {token}"}
-    params: dict[str, Any] = {"limit": 50}
-    if conf.get("last_message_id"):
-        params["after"] = conf["last_message_id"]
+    params: dict[str, Any] = {"limit": 35}
 
     try:
         resp = requests.get(f"{DISCORD_API}/channels/{channel_id}/messages", headers=headers, params=params, timeout=12)
@@ -492,6 +490,8 @@ def poll_official_promo_channel() -> dict:
     newest_id = conf.get("last_message_id") or ""
 
     for msg in msgs_sorted:
+        if msg.get("type") not in (None, 0, 19):
+            continue
         mid = str(msg.get("id") or "").strip()
         if mid:
             newest_id = mid

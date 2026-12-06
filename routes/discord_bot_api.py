@@ -394,6 +394,10 @@ def list_promo_claims_owner_route():
                     except Exception:
                         pass
                     enriched += 1
+    fwd_host = (request.headers.get("X-Forwarded-Host") or "").split(",")[0].strip()
+    host = fwd_host or request.host or "www.eliteauth.online"
+    base = f"http://{host}" if ("localhost" in host or "127.0.0.1" in host) else f"https://{host}"
+    cron_sync_url = f"{base.rstrip('/')}/api/discord/promo-sync?secret={off.get('worker_secret') or ''}"
     return jsonify({
         "success": True,
         "claims": claims,
@@ -401,6 +405,8 @@ def list_promo_claims_owner_route():
         "promo_role_id": off.get("promo_role_id") or "",
         "guild_id": off.get("guild_id") or "",
         "promo_channel_id": off.get("promo_channel_id") or "",
+        "has_bot_token": bool(bot_token),
+        "cron_sync_url": cron_sync_url,
     })
 
 

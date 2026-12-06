@@ -1863,7 +1863,7 @@ def _mask_secret_key(raw: str) -> str:
 def get_official_discord_settings() -> dict:
     """Return Official ELITE AUTH Discord Server + Bot settings."""
     _ensure_settings_cache()
-    client_id = (_SETTINGS_CACHE.get("official_discord_bot_client_id") or "").strip()
+    client_id = ((_SETTINGS_CACHE.get("official_discord_bot_client_id") or "") or "1578885162849140886").strip()
     inv_url = (_SETTINGS_CACHE.get("official_discord_bot_invite_url") or "").strip()
     if not inv_url and client_id:
         inv_url = f"https://discord.com/oauth2/authorize?client_id={client_id}&permissions=8&integration_type=0&scope=bot%20applications.commands"
@@ -1876,15 +1876,20 @@ def get_official_discord_settings() -> dict:
         promo_role_id = DEFAULT_PROMO_ROLE_ID
         set_setting("official_discord_promo_role_id", promo_role_id)
         set_setting("official_discord_promo_role_seeded", "1")
+    bot_token = (
+        (_SETTINGS_CACHE.get("official_discord_bot_token") or "").strip()
+        or (os.environ.get("DISCORD_BOT_TOKEN") or "").strip()
+        or (os.environ.get("ELITE_DISCORD_BOT_TOKEN") or "").strip()
+    )
     return {
         "server_invite": (_SETTINGS_CACHE.get("official_discord_server_invite") or "https://discord.gg/FaGsjCRHfZ").strip(),
-        "bot_token": (_SETTINGS_CACHE.get("official_discord_bot_token") or "").strip(),
+        "bot_token": bot_token,
         "bot_client_id": client_id,
         "bot_public_key": (_SETTINGS_CACHE.get("official_discord_bot_public_key") or "").strip(),
         "bot_name": (_SETTINGS_CACHE.get("official_discord_bot_name") or "ELITE AUTH Official").strip(),
         "bot_invite_url": inv_url,
-        "guild_id": (_SETTINGS_CACHE.get("official_discord_guild_id") or "").strip(),
-        "promo_channel_id": (_SETTINGS_CACHE.get("official_discord_promo_channel_id") or "").strip(),
+        "guild_id": ((_SETTINGS_CACHE.get("official_discord_guild_id") or "") or "1578812379578372209").strip(),
+        "promo_channel_id": ((_SETTINGS_CACHE.get("official_discord_promo_channel_id") or "") or "1578914696059289632").strip(),
         "promo_role_id": promo_role_id,
         "bot_enabled": (_SETTINGS_CACHE.get("official_discord_bot_enabled") or "1").strip() == "1",
         "last_message_id": (_SETTINGS_CACHE.get("official_discord_last_message_id") or "").strip(),
