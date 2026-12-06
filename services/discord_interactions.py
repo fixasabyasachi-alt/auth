@@ -376,91 +376,99 @@ def build_promo_reply_payload(
     days: Optional[int] = None,
     role_assigned: bool = False,
 ) -> dict:
-    """Build AuthLX-style rich instruction / result reply embed for Discord promo messages."""
+    """Build ELITE AUTH native crimson/emerald card embed reply for Discord promo claims."""
     p_name = str(plan_name or res.get("plan") or "Seller").strip()
     d_cnt = int(days if days is not None else (res.get("days") or 180))
     d_uid = str(discord_user_id or res.get("discord_user_id") or "").strip()
     mention = f"<@{d_uid}>" if d_uid else "User"
-    raw_disp = (raw_input or "(empty)").strip().replace("`", "'")[:350] or "(empty)"
+    raw_disp = (raw_input or "(empty)").strip().replace("`", "'")[:300] or "(empty)"
     now_iso = datetime.now(timezone.utc).isoformat()
+    icon_url = "https://www.eliteauth.online/static/img/favicon-v8.png"
 
     if res.get("ok"):
         gm = str(res.get("gmail") or raw_disp).strip()
         exp = str(res.get("expires_at") or "").strip()
-        role_note = "\n🏷️ **Discord Role**\nAssigned automatically in server." if role_assigned else ""
+        fields = [
+            {"name": "👤 Member", "value": mention, "inline": True},
+            {"name": "💎 Tier Unlocked", "value": f"**{p_name} Plan**", "inline": True},
+            {"name": "⏳ Validity", "value": f"`{d_cnt} Days` (Until `{exp}`)", "inline": True},
+            {"name": "✉️ Registered Gmail", "value": f"`{gm}`", "inline": False},
+        ]
+        if role_assigned:
+            fields.append({"name": "🛡️ Discord Role", "value": "Synced & assigned automatically", "inline": False})
         return {
-            "content": f"<a:Rocket:1579085600647151726> {mention} your **{p_name} Plan** ({d_cnt} Days) is now active!",
+            "content": f"<a:Rocket:1579085600647151726> {mention} **Plan Upgraded!**",
             "embeds": [{
-                "title": f"✅ Free {p_name} Plan Activated",
-                "description": (
-                    f"Activated **{p_name} Plan** for {mention}.\n\n"
-                    f"📥 **Input Submitted**\n`{gm}`\n\n"
-                    f"💎 **Plan & Duration**\n**{p_name} Plan** • `{d_cnt} Days` (Expires `{exp}`){role_note}"
-                ),
-                "color": 0x22C55E,
-                "footer": {"text": "ELITE AUTH Support • Visit www.eliteauth.online"},
+                "author": {"name": "ELITE AUTH • Instant Activation", "url": "https://www.eliteauth.online", "icon_url": icon_url},
+                "title": f"{p_name} Access Active ({d_cnt} Days)",
+                "description": "Your dashboard account has been upgraded in real time.",
+                "fields": fields,
+                "thumbnail": {"url": icon_url},
+                "color": 0x10B981,
+                "footer": {"text": "ELITE AUTH Cloud • www.eliteauth.online", "icon_url": icon_url},
                 "timestamp": now_iso,
             }],
         }
 
     code = str(res.get("code") or "error").strip()
-    err_msg = str(res.get("message") or "Could not verify your request.").strip()
-    detail_map = {
+    err_msg = str(res.get("message") or "Could not verify your submission.").strip()
+    guide_map = {
         "invalid_gmail": (
-            "🔍 Invalid Format:",
-            "No ELITE AUTH dashboard account could be matched from that message.\n"
-            "• Send **ONLY** your registered Gmail address (e.g. `yourname@gmail.com`)\n"
-            "• Do not send emojis, stickers, or random text\n"
-            "• Or register a free account at **https://www.eliteauth.online/register** first.",
+            "Bad Input Format",
+            "• Post **only** your registered `@gmail.com` email\n"
+            "• Emojis, stickers, or chat messages cannot be claimed\n"
+            "• Need an account? Create one free at [eliteauth.online/register](https://www.eliteauth.online/register)",
         ),
         "gmail_not_registered": (
-            "🔍 Account Not Found:",
-            "No ELITE AUTH dashboard account was found with that email or username.\n"
-            "• Check your spelling and try again\n"
-            "• Or register a free account at **https://www.eliteauth.online/register** first.",
+            "Email Not Registered",
+            "• No ELITE AUTH account uses that Gmail yet\n"
+            "• Verify spelling or register free at [eliteauth.online/register](https://www.eliteauth.online/register)\n"
+            "• After signing up, drop your exact Gmail here",
         ),
         "discord_already_claimed": (
-            "🔍 Claim Limit Reached:",
-            "This Discord account has already claimed its free plan.\n"
-            "• Limit is 1 free claim per Discord account\n"
-            "• Open a ticket at **https://www.eliteauth.online** if you need assistance.",
+            "Discord Limit Reached",
+            "• Each Discord user gets **1 free promo activation**\n"
+            "• Open a ticket on [eliteauth.online](https://www.eliteauth.online) for manual review",
         ),
         "gmail_already_claimed": (
-            "🔍 Gmail Already Used:",
-            "This ELITE AUTH account / Gmail has already claimed the free promotion.\n"
-            "• Try signing in at **https://www.eliteauth.online/login** to view your plan.",
+            "Account Already Claimed",
+            "• This Gmail already received its free plan upgrade\n"
+            "• Sign in at [eliteauth.online/login](https://www.eliteauth.online/login) to manage apps",
         ),
         "already_has_plan": (
-            "🔍 Active Plan Detected:",
-            "Your ELITE AUTH account already has an active paid plan.\n"
-            "• Free promo claims are only for Free Tier accounts.",
+            "Paid Subscription Active",
+            "• Promo claims apply only to **Free Tier** accounts\n"
+            "• Manage your active tier in [eliteauth.online/dashboard](https://www.eliteauth.online/dashboard)",
         ),
         "promo_paused": (
-            "🔍 Promotion Paused:",
-            "Free plan claims are currently paused by the Owner.\n"
-            "• Please wait for the next open claim window.",
+            "Claims Paused",
+            "• Owner has temporarily paused Discord promo grants\n"
+            "• Wait for the next announcement before retrying",
         ),
     }
-    heading, instructions = detail_map.get(
+    status_label, fix_steps = guide_map.get(
         code,
         (
-            "🔍 Next Steps:",
-            "• Check your Gmail spelling and try again\n"
-            "• Or register a free account at **https://www.eliteauth.online/register** first.",
+            "Verification Issue",
+            "• Check your Gmail address and try again\n"
+            "• Or register at [eliteauth.online/register](https://www.eliteauth.online/register)",
         ),
     )
     return {
-        "content": f"❌ {mention} please see the instructions below:",
+        "content": f"<a:ban:1579086092760784960> {mention} **Claim Rejected** — check the card below:",
         "embeds": [{
-            "title": f"❌ {p_name} Plan Claim Failed",
-            "description": (
-                f"Could not activate {p_name} Plan for {mention}.\n\n"
-                f"📥 **Input Submitted**\n`{raw_disp}`\n\n"
-                f"⚠️ **Error Message**\n*{err_msg}*\n\n"
-                f"**{heading}**\n{instructions}"
-            ),
-            "color": 0xEF4444,
-            "footer": {"text": "ELITE AUTH Support • Visit www.eliteauth.online"},
+            "author": {"name": "ELITE AUTH • Verification Guard", "url": "https://www.eliteauth.online", "icon_url": icon_url},
+            "title": f"{p_name} Promo • {status_label}",
+            "fields": [
+                {"name": "📝 You Sent", "value": f"```text\n{raw_disp}\n```", "inline": False},
+                {"name": "🔒 Target Plan", "value": f"`{p_name} ({d_cnt}d)`", "inline": True},
+                {"name": "📡 Status", "value": f"`{status_label}`", "inline": True},
+                {"name": "❗ Reason", "value": err_msg, "inline": False},
+                {"name": "⚡ How to Fix", "value": fix_steps, "inline": False},
+            ],
+            "thumbnail": {"url": icon_url},
+            "color": 0xE11D48,
+            "footer": {"text": "ELITE AUTH Cloud • www.eliteauth.online", "icon_url": icon_url},
             "timestamp": now_iso,
         }],
     }
