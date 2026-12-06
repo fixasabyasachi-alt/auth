@@ -184,16 +184,33 @@ def restore_if_missing() -> bool:
             client = _client(uri)
             try:
                 bucket = _bucket(client)
-                for gf in bucket.find({"filename": SNAPSHOT_NAME}).sort("uploadDate", -1).limit(5):
-                    raw = gf.read()
+                gf = bucket.find({"filename": SNAPSHOT_NAME}).sort("uploadDate", -1).limit(1)
+                latest_list = list(gf)
+                if not latest_list:
+                    continue
+                item = latest_list[0]
+                meta = item.metadata or {}
+                meta_st = meta.get("stats") if isinstance(meta.get("stats"), dict) else None
+                ud = item.upload_date or datetime.min.replace(tzinfo=timezone.utc)
+                if meta_st and int(meta_st.get("score") or 0) > 0:
+                    # Fast path: trust primary cluster #1 metadata and download ONLY 1 file (<0.4s cold start)
+                    raw = item.read()
+                    st = _inspect_sqlite_bytes(raw)
+                    if st["score"] > 0:
+                        best_latest = (ud, st, raw, idx)
+                        best_rich = (st["score"], ud, st, raw, idx)
+                        break
+                # Fallback scan if metadata missing
+                for gf2 in bucket.find({"filename": SNAPSHOT_NAME}).sort("uploadDate", -1).limit(3):
+                    raw = gf2.read()
                     st = _inspect_sqlite_bytes(raw)
                     if st["score"] <= 0:
                         continue
-                    ud = gf.upload_date or datetime.min.replace(tzinfo=timezone.utc)
-                    if best_latest is None or ud > best_latest[0]:
-                        best_latest = (ud, st, raw, idx)
-                    if best_rich is None or (st["score"], ud) > (best_rich[0], best_rich[1]):
-                        best_rich = (st["score"], ud, st, raw, idx)
+                    ud2 = gf2.upload_date or datetime.min.replace(tzinfo=timezone.utc)
+                    if best_latest is None or ud2 > best_latest[0]:
+                        best_latest = (ud2, st, raw, idx)
+                    if best_rich is None or (st["score"], ud2) > (best_rich[0], best_rich[1]):
+                        best_rich = (st["score"], ud2, st, raw, idx)
             finally:
                 client.close()
         except Exception as exc:  # noqa: BLE001
@@ -526,12 +543,12 @@ _RC_DOC_ID = "app_config"
 
 
 def get_runtime_config(force_refresh: bool = False) -> dict:
-    """Fetch live OAuth/SMTP runtime config from MongoDB (60s in-memory cache)."""
+    """Fetch live OAuth/SMTP/Maintenance runtime config from MongoDB (10s in-memory cache)."""
     import time as _time
     global _rc_cache, _rc_cache_ts
     now = _time.monotonic()
     with _rc_lock:
-        if not force_refresh and _rc_cache and (now - _rc_cache_ts) < 60.0:
+        if not force_refresh and _rc_cache and (now - _rc_cache_ts) < 10.0:
             return dict(_rc_cache)
 
     if not MONGODB_URIS:

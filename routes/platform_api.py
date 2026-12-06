@@ -366,7 +366,12 @@ def delete_platform_user(uid):
         db.delete_platform_user(uid)
     except ValueError as e:
         return jsonify({"success": False, "message": str(e)}), 400
-    return jsonify({"success": True})
+    try:
+        from services import mongo_persistence
+        mongo_persistence.sync_now(purge_orphans=True)
+    except Exception:
+        pass
+    return jsonify({"success": True, "message": "User and all linked apps/keys purged cleanly across DB & MongoDB."})
 
 
 # ── Applications ─────────────────────────────────────────────────────────────
@@ -417,13 +422,21 @@ def create_application():
             "success": False,
             "message": f"Plan limit reached: {sub['plan']} supports up to {sub['max_apps']} application(s). Upgrade your plan to create more."
         }), 403
+    if role != "superadmin" and int(sub.get("apps_used") or 0) >= 25:
+        return jsonify({
+            "success": False,
+            "message": "Maximum limit of 25 applications reached for this account. Delete unused applications or contact Owner."
+        }), 403
 
-    app_row = db.create_application(
-        owner_user_id=owner_id,
-        name=name,
-        description=(body.get("description") or "").strip(),
-        version=(body.get("version") or "1.0.0").strip(),
-    )
+    try:
+        app_row = db.create_application(
+            owner_user_id=owner_id,
+            name=name,
+            description=(body.get("description") or "").strip(),
+            version=(body.get("version") or "1.0.0").strip(),
+        )
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 409
 
     try:
         from services import mongo_persistence
@@ -476,7 +489,10 @@ def update_application_settings_endpoint(app_id):
     if not kwargs:
         return jsonify({"success": False, "message": "No fields to update"}), 400
 
-    ok = db.update_application_settings(app_id, owner_id, role, **kwargs)
+    try:
+        ok = db.update_application_settings(app_id, owner_id, role, **kwargs)
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 409
     if ok:
         try:
             from services import mongo_persistence
@@ -2095,7 +2111,12 @@ def save_owner_maintenance_api():
     db.set_setting("maintenance_eta", eta)
     try:
         from services import mongo_persistence
-        mongo_persistence.trigger_sync_async()
+        mongo_persistence.set_runtime_config({
+            "maintenance_mode": mode,
+            "maintenance_reason": reason,
+            "maintenance_eta": eta,
+        })
+        mongo_persistence.sync_now()
     except Exception:
         pass
     label = {

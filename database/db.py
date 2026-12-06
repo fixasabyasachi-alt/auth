@@ -592,15 +592,33 @@ def set_setting(key: str, value: str) -> None:
 
 
 def get_owner_control_state() -> dict:
-    """Return global Owner-only maintenance, SDK policy, and crack notice settings (cached 4s)."""
+    """Return global Owner-only maintenance, SDK policy, and crack notice settings."""
     _ensure_settings_cache()
     mode = (_SETTINGS_CACHE.get("maintenance_mode") or "off").strip().lower()
+    reason = _SETTINGS_CACHE.get("maintenance_reason") or "Scheduled platform security & SDK upgrade in progress."
+    eta = _SETTINGS_CACHE.get("maintenance_eta") or ""
+
+    # On serverless cloud hosts (Vercel/Lambda/Render), runtime_config is authoritative so stale container snapshots cannot revert maintenance
+    if os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME") or os.environ.get("RENDER"):
+        try:
+            from services import mongo_persistence
+            rc = mongo_persistence.get_runtime_config()
+            rc_mode = (rc.get("maintenance_mode") or "").strip().lower()
+            if rc_mode in ("off", "website_only", "full_shutdown"):
+                mode = rc_mode
+            if rc.get("maintenance_reason") is not None and rc.get("maintenance_mode"):
+                reason = rc.get("maintenance_reason") or reason
+            if rc.get("maintenance_eta") is not None and rc.get("maintenance_mode"):
+                eta = rc.get("maintenance_eta") or ""
+        except Exception:
+            pass
+
     if mode not in ("off", "website_only", "full_shutdown"):
         mode = "off"
     return {
         "maintenance_mode": mode,
-        "maintenance_reason": _SETTINGS_CACHE.get("maintenance_reason") or "Scheduled platform security & SDK upgrade in progress.",
-        "maintenance_eta": _SETTINGS_CACHE.get("maintenance_eta") or "",
+        "maintenance_reason": reason,
+        "maintenance_eta": eta,
         "min_sdk_version": (_SETTINGS_CACHE.get("min_sdk_version") or "6.0.0").strip(),
         "latest_sdk_version": (_SETTINGS_CACHE.get("latest_sdk_version") or "6.0.0").strip(),
         "sdk_update_notice": _SETTINGS_CACHE.get("sdk_update_notice") or "Your application is running an outdated ELITE AUTH SDK. Please download the latest v6.0.0 SDK from Dashboard -> SDKs & Loaders or GitHub and rebuild.",
@@ -810,6 +828,20 @@ def delete_platform_user(uid: int) -> bool:
             return False
         if u["role"] == "superadmin" or u["username"] == "Dhruv":
             raise ValueError("Superadmin root account is protected and cannot be deleted.")
+        # Clean non-cascading tables + explicit app/cred/key wipe so zero traces remain
+        app_ids = [int(r[0]) for r in conn.execute("SELECT id FROM applications WHERE owner_user_id=?", (uid,)).fetchall()]
+        if app_ids:
+            placeholders = ",".join("?" for _ in app_ids)
+            conn.execute(f"DELETE FROM app_activity_logs WHERE owner_user_id=? OR application_id IN ({placeholders})", [uid] + app_ids)
+            conn.execute(f"DELETE FROM anti_crack_logs WHERE application_id IN ({placeholders})", app_ids)
+        else:
+            conn.execute("DELETE FROM app_activity_logs WHERE owner_user_id=?", (uid,))
+        conn.execute("DELETE FROM discord_managed_apps WHERE owner_user_id=? OR platform_user_id=?", (uid, uid))
+        conn.execute("DELETE FROM discord_promo_claims WHERE platform_user_id=?", (uid,))
+        conn.execute("DELETE FROM support_tickets WHERE user_id=?", (uid,))
+        conn.execute("DELETE FROM auth_credentials WHERE owner_user_id=?", (uid,))
+        conn.execute("DELETE FROM license_keys WHERE owner_user_id=?", (uid,))
+        conn.execute("DELETE FROM applications WHERE owner_user_id=?", (uid,))
         conn.execute("DELETE FROM platform_users WHERE id=?", (uid,))
     notify_db_write()
     return True
@@ -926,12 +958,21 @@ def get_app_live_counts(application_id: int) -> dict:
 
 
 def create_application(*, owner_user_id: int, name: str, description: str = "", version: str = "1.0.0") -> dict:
-    app_id = gen_app_id()
-    secret = gen_app_secret()
+    clean_name = (name or "").strip()
+    if not clean_name:
+        raise ValueError("Application name is required.")
     with get_conn() as conn:
+        dup = conn.execute(
+            "SELECT id FROM applications WHERE owner_user_id=? AND lower(trim(name))=lower(?) LIMIT 1",
+            (int(owner_user_id), clean_name),
+        ).fetchone()
+        if dup:
+            raise ValueError(f"Application named '{clean_name}' already exists in your account.")
+        app_id = gen_app_id()
+        secret = gen_app_secret()
         cur = conn.execute(
             "INSERT INTO applications(owner_user_id,app_id,name,description,version,secret,created_at) VALUES(?,?,?,?,?,?,?)",
-            (owner_user_id, app_id, name, description, version, secret, ts_display()),
+            (owner_user_id, app_id, clean_name, description, version, secret, ts_display()),
         )
         rid = int(cur.lastrowid)
         row = conn.execute("SELECT * FROM applications WHERE id=?", (rid,)).fetchone()
@@ -966,19 +1007,31 @@ def delete_application(app_pk: int, owner_user_id: int, role: str) -> bool:
 
 
 def update_application_settings(app_pk: int, owner_user_id: int, role: str, **kwargs: Any) -> bool:
-    if role != "superadmin":
-        with get_conn() as conn:
-            if not conn.execute("SELECT id FROM applications WHERE id=? AND owner_user_id=?", (app_pk, owner_user_id)).fetchone():
-                return False
-    allowed = {"version", "description", "name", "download_link", "paused"}
-    sets, vals = [], []
-    for k, v in kwargs.items():
-        if k in allowed:
-            sets.append(f"{k}=?"); vals.append(v)
-    if not sets:
-        return True
-    vals.append(app_pk)
     with get_conn() as conn:
+        app_row = conn.execute("SELECT id, owner_user_id FROM applications WHERE id=?", (app_pk,)).fetchone()
+        if not app_row:
+            return False
+        if role != "superadmin" and int(app_row["owner_user_id"]) != int(owner_user_id):
+            return False
+        if "name" in kwargs:
+            new_name = (kwargs.get("name") or "").strip()
+            if not new_name:
+                return False
+            dup = conn.execute(
+                "SELECT id FROM applications WHERE owner_user_id=? AND lower(trim(name))=lower(?) AND id!=? LIMIT 1",
+                (int(app_row["owner_user_id"]), new_name, int(app_pk)),
+            ).fetchone()
+            if dup:
+                raise ValueError(f"Application named '{new_name}' already exists in this account.")
+            kwargs["name"] = new_name
+        allowed = {"version", "description", "name", "download_link", "paused"}
+        sets, vals = [], []
+        for k, v in kwargs.items():
+            if k in allowed:
+                sets.append(f"{k}=?"); vals.append(v)
+        if not sets:
+            return True
+        vals.append(app_pk)
         conn.execute(f"UPDATE applications SET {','.join(sets)} WHERE id=?", vals)
     notify_db_write()
     return True

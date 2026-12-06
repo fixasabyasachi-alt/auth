@@ -37,6 +37,7 @@ RATE_RULES = {
 }
 POST_ONLY_RATE_RULES = {
     "/api/auth-platform/tickets": (3, 3600, 3600),
+    "/api/auth-platform/applications": (5, 300, 900),
 }
 KEYAUTH_RULE = (90, 60, 120)
 GLOBAL_L7_BURST_RULE = (120, 30, 120)   # max 120 dynamic requests / 30s per IP

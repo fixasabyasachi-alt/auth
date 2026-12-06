@@ -66,6 +66,13 @@ OPT_CHANNEL = 7
 
 SLASH_COMMANDS: list[dict[str, Any]] = [
     {
+        "name": "get_seller_plan",
+        "description": "Verify your registered ELITE AUTH Gmail & unlock 6-Month Free Seller Plan instantly",
+        "options": [
+            {"name": "gmail", "description": "Your registered @gmail.com address on www.eliteauth.online", "type": OPT_STRING, "required": True},
+        ],
+    },
+    {
         "name": "help",
         "description": "Show ELITE AUTH Official Discord Bot setup & commands",
     },
@@ -590,6 +597,46 @@ def handle_official_interaction(payload: dict) -> dict:
     data = payload.get("data") or {}
     cmd = str(data.get("name") or "").strip().lower()
     opts = {str(o.get("name") or ""): o.get("value") for o in (data.get("options") or [])}
+
+    # Instant 6-Month Free Seller Plan claim slash command (open to any member inside promo channel, zero ELITE AUTH role required)
+    if cmd == "get_seller_plan":
+        promo_ch = (conf.get("promo_channel_id") or "").strip()
+        official_g = (conf.get("guild_id") or "").strip()
+        if official_g and g_id and g_id != official_g:
+            return _reply(_embed("Official Server Only", "Free 6-Month Seller Plan can only be claimed in the Official ELITE AUTH Discord Server.", 0xEF4444), ephemeral=True)
+        if promo_ch and c_id and c_id != promo_ch:
+            return _reply(_embed("Wrong Channel", f"Please run `/get_seller_plan` inside <#{promo_ch}>.", 0xF59E0B), ephemeral=True)
+        user_obj = (payload.get("member") or {}).get("user") or payload.get("user") or {}
+        d_uname = str(user_obj.get("global_name") or user_obj.get("username") or d_name or "").strip()
+        d_avatar = build_discord_avatar_url(d_uid, user_obj.get("avatar") or "", user_obj.get("discriminator") or "0")
+        raw_gmail = str(opts.get("gmail") or "").strip()
+        candidate = extract_email_candidate(raw_gmail) or raw_gmail
+        res = db.claim_discord_free_seller_plan(
+            discord_user_id=d_uid,
+            gmail=candidate,
+            discord_username=d_uname,
+            discord_avatar=d_avatar,
+            guild_id=g_id,
+            channel_id=c_id,
+            message_id=str(payload.get("id") or ""),
+            days=180,
+        )
+        if res.get("ok"):
+            token = (conf.get("bot_token") or "").strip()
+            promo_role_id = (conf.get("promo_role_id") or "").strip()
+            role_assigned = assign_promo_seller_role(token, g_id or official_g, d_uid, promo_role_id) if (token and promo_role_id) else False
+            add_owner_log(1, "success", f"Slash Promo ✅: {res.get('gmail')} (Discord {d_uname or d_uid}){' + Seller Role' if role_assigned else ''}", actor=d_uname or d_uid)
+            return _reply(_embed(
+                "6-Month Free Seller Plan Activated!",
+                f"{res['message']}\n{'Assigned your Seller Discord Role!' if role_assigned else ''}",
+                0x22C55E,
+                fields=[
+                    {"name": "Website Gmail", "value": f"`{res.get('gmail')}`", "inline": True},
+                    {"name": "Plan", "value": "**Seller (180 Days)**", "inline": True},
+                ],
+            ))
+        add_owner_log(1, "warning", f"Slash Promo ❌ ({res.get('code')}): {res.get('gmail') or raw_gmail[:40]}", actor=d_uname or d_uid)
+        return _reply(_embed("Verification Failed", res.get("message") or "Could not verify Gmail.", 0xEF4444), ephemeral=True)
 
     # Strict ELITE_AUTH Role + Guild Channel Security Gate
     sec_err = _check_guild_role_and_channel(payload, conf, cmd)
