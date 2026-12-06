@@ -410,6 +410,27 @@ def init_db() -> None:
     _ensure_app_secrets()
     _ensure_owner_ids()
     _migrate_api_keys()
+    _ensure_official_promo_defaults()
+
+
+DEFAULT_PROMO_WHITELIST_ID = "1561247459164823621"
+DEFAULT_PROMO_ROLE_ID = "1579082814652031017"
+
+
+def _ensure_official_promo_defaults() -> None:
+    """Seed Owner's default Discord testing whitelist ID & auto-assign Seller Role ID once."""
+    _ensure_settings_cache()
+    if (_SETTINGS_CACHE.get("official_discord_promo_whitelist_seeded") or "") != "1":
+        raw = (_SETTINGS_CACHE.get("official_discord_promo_whitelist") or "").strip()
+        ids = [x.strip() for x in raw.replace("\n", ",").split(",") if x.strip().isdigit()]
+        if DEFAULT_PROMO_WHITELIST_ID not in ids:
+            ids.append(DEFAULT_PROMO_WHITELIST_ID)
+        set_setting("official_discord_promo_whitelist", ",".join(ids))
+        set_setting("official_discord_promo_whitelist_seeded", "1")
+    if (_SETTINGS_CACHE.get("official_discord_promo_role_seeded") or "") != "1":
+        if not (_SETTINGS_CACHE.get("official_discord_promo_role_id") or "").strip():
+            set_setting("official_discord_promo_role_id", DEFAULT_PROMO_ROLE_ID)
+        set_setting("official_discord_promo_role_seeded", "1")
 
 
 def _ensure_superadmin() -> None:
@@ -1850,6 +1871,11 @@ def get_official_discord_settings() -> dict:
     if not worker_secret:
         worker_secret = secrets.token_urlsafe(32)
         set_setting("official_discord_worker_secret", worker_secret)
+    promo_role_id = (_SETTINGS_CACHE.get("official_discord_promo_role_id") or "").strip()
+    if not promo_role_id and (_SETTINGS_CACHE.get("official_discord_promo_role_seeded") or "") != "1":
+        promo_role_id = DEFAULT_PROMO_ROLE_ID
+        set_setting("official_discord_promo_role_id", promo_role_id)
+        set_setting("official_discord_promo_role_seeded", "1")
     return {
         "server_invite": (_SETTINGS_CACHE.get("official_discord_server_invite") or "https://discord.gg/FaGsjCRHfZ").strip(),
         "bot_token": (_SETTINGS_CACHE.get("official_discord_bot_token") or "").strip(),
@@ -1859,7 +1885,7 @@ def get_official_discord_settings() -> dict:
         "bot_invite_url": inv_url,
         "guild_id": (_SETTINGS_CACHE.get("official_discord_guild_id") or "").strip(),
         "promo_channel_id": (_SETTINGS_CACHE.get("official_discord_promo_channel_id") or "").strip(),
-        "promo_role_id": (_SETTINGS_CACHE.get("official_discord_promo_role_id") or "").strip(),
+        "promo_role_id": promo_role_id,
         "bot_enabled": (_SETTINGS_CACHE.get("official_discord_bot_enabled") or "1").strip() == "1",
         "last_message_id": (_SETTINGS_CACHE.get("official_discord_last_message_id") or "").strip(),
         "worker_secret": worker_secret,
@@ -1889,6 +1915,7 @@ def save_official_discord_settings(data: dict) -> dict:
         set_setting("official_discord_promo_channel_id", (data.get("promo_channel_id") or "").strip())
     if "promo_role_id" in data:
         set_setting("official_discord_promo_role_id", (data.get("promo_role_id") or "").strip())
+        set_setting("official_discord_promo_role_seeded", "1")
     if "bot_enabled" in data:
         set_setting("official_discord_bot_enabled", "1" if data.get("bot_enabled") else "0")
     if "last_message_id" in data:
@@ -1902,6 +1929,9 @@ def save_official_discord_settings(data: dict) -> dict:
 
 def get_promo_whitelist_ids() -> list[str]:
     """Return list of Discord User IDs whitelisted by Owner for unlimited promo testing claims."""
+    _ensure_settings_cache()
+    if (_SETTINGS_CACHE.get("official_discord_promo_whitelist_seeded") or "") != "1":
+        _ensure_official_promo_defaults()
     raw = (get_setting("official_discord_promo_whitelist", "") or "").strip()
     if not raw:
         return []
@@ -1923,6 +1953,7 @@ def add_promo_whitelist_id(discord_user_id: str) -> list[str]:
     if did not in curr:
         curr.append(did)
         set_setting("official_discord_promo_whitelist", ",".join(curr))
+    set_setting("official_discord_promo_whitelist_seeded", "1")
     return curr
 
 
@@ -1930,6 +1961,7 @@ def remove_promo_whitelist_id(discord_user_id: str) -> list[str]:
     did = (discord_user_id or "").strip()
     curr = [x for x in get_promo_whitelist_ids() if x != did]
     set_setting("official_discord_promo_whitelist", ",".join(curr))
+    set_setting("official_discord_promo_whitelist_seeded", "1")
     return curr
 
 
