@@ -107,7 +107,7 @@ def _build_overview_payload(user: dict) -> dict:
                 pass
 
     bot_configured = bool(off.get("bot_token") and off.get("bot_client_id"))
-    default_invite = "https://discord.com/oauth2/authorize?client_id=1578885162849140886&permissions=8&scope=bot%20applications.commands"
+    default_invite = "https://discord.com/oauth2/authorize?client_id=1578885162849140886&permissions=8&integration_type=0&scope=bot%20applications.commands"
     payload = {
         "success": True,
         "is_owner": is_owner,

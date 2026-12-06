@@ -8340,7 +8340,7 @@ async function apDiscordBotPage() {
   const ownerConf = data.is_owner ? (data.owner_config || {}) : null;
   const logs = data.logs || [];
   const canUseBot = Boolean(data.is_owner || sub.seller_api_active);
-  const inviteUrl = bot.invite_url || 'https://discord.com/oauth2/authorize?client_id=1578885162849140886&permissions=8&scope=bot%20applications.commands';
+  const inviteUrl = bot.invite_url || 'https://discord.com/oauth2/authorize?client_id=1578885162849140886&permissions=8&integration_type=0&scope=bot%20applications.commands';
   const serverInvite = bot.server_invite || 'https://discord.gg/eliteauth';
 
   // Free / Non-Seller User View: Join Discord Server + Buy Seller Plan + Free 6-Month Seller Plan Requirements

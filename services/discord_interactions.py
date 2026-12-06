@@ -321,7 +321,7 @@ def sync_official_slash_commands() -> tuple[bool, str, dict]:
             "bot_client_id": app_id,
             "bot_public_key": verify_key or conf.get("bot_public_key") or "",
             "bot_name": bot_name,
-            "bot_invite_url": f"https://discord.com/oauth2/authorize?client_id={app_id}&permissions=8&scope=bot%20applications.commands",
+            "bot_invite_url": f"https://discord.com/oauth2/authorize?client_id={app_id}&permissions=8&integration_type=0&scope=bot%20applications.commands",
             "bot_enabled": True,
         })
 

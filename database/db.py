@@ -1807,7 +1807,7 @@ def get_official_discord_settings() -> dict:
     client_id = (_SETTINGS_CACHE.get("official_discord_bot_client_id") or "").strip()
     inv_url = (_SETTINGS_CACHE.get("official_discord_bot_invite_url") or "").strip()
     if not inv_url and client_id:
-        inv_url = f"https://discord.com/oauth2/authorize?client_id={client_id}&permissions=8&scope=bot%20applications.commands"
+        inv_url = f"https://discord.com/oauth2/authorize?client_id={client_id}&permissions=8&integration_type=0&scope=bot%20applications.commands"
     worker_secret = (_SETTINGS_CACHE.get("official_discord_worker_secret") or "").strip()
     if not worker_secret:
         worker_secret = secrets.token_urlsafe(32)
