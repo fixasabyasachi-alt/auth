@@ -419,6 +419,12 @@ def public_cron_promo_sync():
 
 # ── Public Discord HTTP Interactions Endpoint (Ed25519 Signed) ──────────────
 
+_DEFAULT_OFFICIAL_PUBLIC_KEY = (
+    os.environ.get("DISCORD_PUBLIC_KEY")
+    or "c2aef012d6f3ee9b18927905063fb9f34bd1fb8fe6c6e8130f1fdd6ab569f567"
+).strip()
+
+
 @discord_interactions_bp.route("/api/discord/interactions", methods=["POST"])
 @discord_interactions_bp.route("/api/discord/interactions/<int:owner_id>", methods=["POST"])
 def discord_interactions_endpoint(owner_id=None):
@@ -427,19 +433,40 @@ def discord_interactions_endpoint(owner_id=None):
     ts = request.headers.get("X-Signature-Timestamp", "")
     payload = request.get_json(silent=True) or {}
 
-    off = db.get_official_discord_settings()
-    pub_key = (off.get("bot_public_key") or "").strip()
+    try:
+        pub_key = (db.get_setting("official_discord_bot_public_key", "") or "").strip()
+    except Exception:
+        pub_key = ""
 
     # Fallback to legacy per-owner config if Official Bot public key isn't set yet
     if not pub_key and owner_id is not None:
-        legacy = db.get_discord_bot_config(int(owner_id))
-        pub_key = (legacy.get("public_key") or "").strip()
+        try:
+            legacy = db.get_discord_bot_config(int(owner_id))
+            pub_key = (legacy.get("public_key") or "").strip()
+        except Exception:
+            pass
+
+    if not pub_key:
+        pub_key = _DEFAULT_OFFICIAL_PUBLIC_KEY
 
     if not pub_key:
         return jsonify({"error": "Official Discord bot public key not configured"}), 401
 
     if not discord_interactions.verify_signature(pub_key, sig, ts, raw_body):
         return jsonify({"error": "Invalid request signature"}), 401
+
+    # Fast-path PING (type=1) immediately so Discord's 3-second verifier never times out
+    if int(payload.get("type") or 0) == discord_interactions.INTERACTION_PING:
+        return jsonify({"type": discord_interactions.CALLBACK_PONG}), 200
+
+    # For slash commands on Vercel, refresh DB from MongoDB if stale so guild configs & Seller keys are fresh
+    if os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+        try:
+            from services import mongo_persistence
+            if mongo_persistence.refresh_from_mongo_if_newer(15.0):
+                db.invalidate_settings_cache()
+        except Exception:
+            pass
 
     result = discord_interactions.handle_official_interaction(payload)
     _sync_db_async()

@@ -72,7 +72,7 @@ def create_app():
 
     @app.before_request
     def _vercel_sync_pull():
-        if _is_vercel and not request.path.startswith("/static/") and request.path != "/health":
+        if _is_vercel and not request.path.startswith("/static/") and request.path != "/health" and not request.path.startswith("/api/discord/"):
             try:
                 from services import mongo_persistence
                 p = request.path or "/"
@@ -191,6 +191,9 @@ def create_app():
     def security_guard():
         if request.method == "OPTIONS":
             return ("", 204)
+
+        if (request.path or "").startswith("/api/discord/"):
+            return None
 
         from services import security
 
