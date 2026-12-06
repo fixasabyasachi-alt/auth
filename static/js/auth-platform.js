@@ -23,6 +23,9 @@ try {
     const _openCnt = window.INITIAL_TICKETS.filter(t => (t.status || 'open').toLowerCase() !== 'closed').length;
     _apGetCache.set('/tickets', { ts: _nowTs, data: { success: true, data: window.INITIAL_TICKETS, open_count: _openCnt } });
   }
+  if (window.INITIAL_OWNER_POLICY && typeof window.INITIAL_OWNER_POLICY === 'object') {
+    _apGetCache.set('/owner-controls', { ts: _nowTs, data: { success: true, policy: window.INITIAL_OWNER_POLICY } });
+  }
 } catch (_) {}
 
 function apGetServerUrl() {
@@ -64,10 +67,15 @@ async function apFetch(path, method = 'GET', body = null) {
     } else if (reqMethod !== 'GET') {
       _apGetCache.clear();
     }
-    if (!opts.signal && typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
-      opts.signal = AbortSignal.timeout(12000);
+    let timeoutId = null;
+    if (!opts.signal && typeof AbortController !== 'undefined') {
+      const ctrl = new AbortController();
+      opts.signal = ctrl.signal;
+      timeoutId = setTimeout(() => ctrl.abort(), 8500);
     }
-    const r = await fetch(AP + path, opts);
+    const r = await fetch(AP + path, opts).finally(() => {
+      if (timeoutId) clearTimeout(timeoutId);
+    });
     if (r.status === 401) { window.location.href = '/login'; return { success: false }; }
     const parsed = await r.json().catch(() => ({ success: false, message: 'Parse error' }));
     if (isCacheableGet && parsed && parsed.success) {
@@ -315,14 +323,14 @@ async function apRenderPage(page) {
   const c = document.getElementById('ap-content');
   if (!c) return;
   const myToken = ++_apRenderToken;
-  const instantPages = new Set(['applications', 'plans', 'tickets', 'ticket-history', 'examples', 'ap-integration', 'settings']);
+  const instantPages = new Set(['applications', 'plans', 'tickets', 'ticket-history', 'examples', 'ap-integration', 'settings', 'owner-controls']);
   let spinnerTimer = null;
   if (!instantPages.has(page)) {
     spinnerTimer = setTimeout(() => {
       if (myToken === _apRenderToken && c.dataset.renderedPage !== page) {
         c.innerHTML = `<div class="ap-loading"><div class="ap-spinner"></div></div>`;
       }
-    }, 380);
+    }, 480);
   }
   c.dataset.renderedPage = '';
   try {

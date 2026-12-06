@@ -1384,8 +1384,17 @@
   window.apVariablesPage = async function () {
     const c = document.getElementById('ap-content');
     if (!c) return;
-    const [vr, ar] = await Promise.all([apFetch('/variables'), apFetch('/applications')]);
-    if (vr && vr.variables_locked) {
+    let vr = null, ar = null;
+    try {
+      [vr, ar] = await Promise.all([apFetch('/variables'), apFetch('/applications')]);
+    } catch (e) {
+      vr = { success: false, message: (e && e.message) || 'Network timeout loading Variables.' };
+    }
+    if (!vr || vr.success === false) {
+      c.innerHTML = `<div class="ap-card" style="padding:24px;text-align:center;max-width:540px;margin:24px auto;"><div class="ap-card-title" style="color:var(--ap-red);margin-bottom:6px;">Variables Unavailable</div><div class="ap-card-sub" style="margin-bottom:14px;">${apEsc((vr && vr.message) || 'Failed to load variables.')}</div><button type="button" class="ap-btn ap-btn-primary" onclick="apClearApiCache(); apVariablesPage()">Retry</button></div>`;
+      return;
+    }
+    if (vr.variables_locked) {
       c.innerHTML = renderLockedCard('Variables Management Locked', vr.message, 'Developer');
       return;
     }
@@ -1473,8 +1482,17 @@
   window.apSecurityRulesPage = async function () {
     const c = document.getElementById('ap-content');
     if (!c) return;
-    const [rr, ar] = await Promise.all([apFetch('/security-rules'), apFetch('/applications')]);
-    if (rr && rr.rules_locked) {
+    let rr = null, ar = null;
+    try {
+      [rr, ar] = await Promise.all([apFetch('/security-rules'), apFetch('/applications')]);
+    } catch (e) {
+      rr = { success: false, message: (e && e.message) || 'Network timeout loading Security Rules.' };
+    }
+    if (!rr || rr.success === false) {
+      c.innerHTML = `<div class="ap-card" style="padding:24px;text-align:center;max-width:540px;margin:24px auto;"><div class="ap-card-title" style="color:var(--ap-red);margin-bottom:6px;">Security Rules Unavailable</div><div class="ap-card-sub" style="margin-bottom:14px;">${apEsc((rr && rr.message) || 'Failed to load security rules.')}</div><button type="button" class="ap-btn ap-btn-primary" onclick="apClearApiCache(); apSecurityRulesPage()">Retry</button></div>`;
+      return;
+    }
+    if (rr.rules_locked) {
       c.innerHTML = renderLockedCard('Blacklists & Whitelists Locked', rr.message, 'Developer');
       return;
     }
@@ -1682,9 +1700,19 @@
       apNav('applications', document.querySelector('.ap-nav-item[data-page="applications"]'));
       return;
     }
-    const res = await apFetch('/anti-crack');
+    let res = null;
+    try {
+      res = await apFetch('/anti-crack');
+    } catch (e) {
+      res = { success: false, message: (e && e.message) || 'Network timeout loading Anti-Crack Shield.' };
+    }
     if (!res || !res.success) {
-      c.innerHTML = `<div class="ap-card" style="padding:24px;color:#fca5a5;">${apEsc((res && res.message) || 'Failed to load Anti-Crack Shield.')}</div>`;
+      c.innerHTML = `
+        <div class="ap-card" style="padding:24px;text-align:center;max-width:540px;margin:24px auto;">
+          <div class="ap-card-title" style="color:var(--ap-red);margin-bottom:6px;">Anti-Crack Shield Unavailable</div>
+          <div class="ap-card-sub" style="margin-bottom:14px;">${apEsc((res && res.message) || 'Failed to load Anti-Crack Shield.')}</div>
+          <button type="button" class="ap-btn ap-btn-primary" onclick="apClearApiCache(); apAntiCrackPage()">Retry</button>
+        </div>`;
       return;
     }
 
@@ -1996,10 +2024,19 @@
       apNav('applications', document.querySelector('.ap-nav-item[data-page="applications"]'));
       return;
     }
-    c.innerHTML = `<div class="ap-card" style="padding:22px; color:#94a3b8;">Loading Owner Controls...</div>`;
-    const res = await apFetch('/owner-controls');
+    let res = null;
+    try {
+      res = await apFetch('/owner-controls');
+    } catch (e) {
+      res = { success: false, message: (e && e.message) || 'Network timeout loading Owner Controls.' };
+    }
     if (!res || !res.success || !res.policy) {
-      c.innerHTML = `<div class="ap-card" style="padding:24px;color:#fca5a5;">${apEsc((res && res.message) || 'Forbidden: Owner only.')}</div>`;
+      c.innerHTML = `
+        <div class="ap-card" style="padding:24px;text-align:center;max-width:540px;margin:24px auto;">
+          <div class="ap-card-title" style="color:var(--ap-red);margin-bottom:6px;">Owner Controls Unavailable</div>
+          <div class="ap-card-sub" style="margin-bottom:14px;">${apEsc((res && res.message) || 'Could not load Owner Controls.')}</div>
+          <button type="button" class="ap-btn ap-btn-primary" onclick="apClearApiCache(); apOwnerControlsPage()">Retry</button>
+        </div>`;
       return;
     }
     const p = res.policy;

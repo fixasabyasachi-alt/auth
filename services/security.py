@@ -161,8 +161,10 @@ def is_cors_allowed(origin: str) -> bool:
             hostname.endswith(".vercel.app")
             or hostname.endswith(".onrender.com")
             or hostname.endswith(".hf.space")
-            or hostname.endswith("elitereselling.online")
-            or hostname.endswith("eliteauth.online")
+            or hostname == "elitereselling.online"
+            or hostname.endswith(".elitereselling.online")
+            or hostname == "eliteauth.online"
+            or hostname.endswith(".eliteauth.online")
             or hostname in ("localhost", "127.0.0.1")
         ):
             return True
@@ -245,15 +247,18 @@ def is_scraper_blocked() -> bool:
         or path.startswith("/files/download/")
         or path.startswith("/auth/oauth/")
         or path.startswith("/cdn-cgi/")
-        or path in ("/health", "/status", "/security", "/robots.txt", "/sitemap.xml", "/favicon.ico")
+        or path in ("/health", "/status", "/security", "/robots.txt", "/sitemap.xml", "/llms.txt", "/llms-full.txt", "/favicon.ico")
     ):
         return False
 
     ua = (request.headers.get("User-Agent") or "").strip().lower()
 
-    # Allow Werkzeug test client locally and Cloudflare internal edge/healthcheck probes
+    # Allow Werkzeug test client locally, Cloudflare edge probes, and public SEO / AI search crawlers on public doc pages
     if "werkzeug" in ua or "cloudflare" in ua:
         return False
+    if path in ("/", "/docs", "/integrate", "/status", "/security"):
+        if any(b in ua for b in ("googlebot", "bingbot", "oai-searchbot", "chatgpt-user", "gptbot", "claudebot", "perplexitybot", "google-extended", "googleother", "duckduckbot", "applebot")):
+            return False
 
     # Block empty User-Agent on HTML/static frontend routes
     if not ua:

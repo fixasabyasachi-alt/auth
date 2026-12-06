@@ -386,7 +386,7 @@ void main() {
     const frame = now => {
       raf = 0;
       if (document.hidden) return;
-      if (last && (now - last) < 50) {
+      if (last && (now - last) < 95) {
         raf = requestAnimationFrame(frame);
         return;
       }
@@ -458,7 +458,8 @@ void main() {
     const resize = () => {
       const width = Math.max(1, container.clientWidth);
       const height = Math.max(1, container.clientHeight);
-      const ratio = 0.45;
+      const area = Math.max(1, width * height);
+      const ratio = Math.min(0.32, Math.sqrt(38000 / area));
       view.width = width;
       view.height = height;
       view.ratio = ratio;

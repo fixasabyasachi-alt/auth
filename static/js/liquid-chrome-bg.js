@@ -1,10 +1,10 @@
 /* React Bits <LiquidChrome /> WebGL2 Component (Vanilla JS Port — Full Interactive Red Chrome) */
 (function () {
   if (window.__ELITE_LOW_BW) return;
-  const PIXEL_BUDGET = 0.06e6;
-  const SIM_CELL = 10;
-  const SIM_STEP = 1 / 20;
-  const FRAME_MIN_MS = 55; // Gentle ~18fps ambient chrome so Edge/CPU/GPU usage stays minimal
+  const PIXEL_BUDGET = 16000;
+  const SIM_CELL = 16;
+  const SIM_STEP = 1 / 12;
+  const FRAME_MIN_MS = 100; // Ultra-light ~10fps chrome background to keep Edge GPU near zero
 
   const VERTEX = `#version 300 es
 const vec2 corners[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));

@@ -52,6 +52,7 @@
   window.INITIAL_APPS = {{ apps | tojson | safe if apps else '[]' }};
   window.INITIAL_PLANS = {{ initial_plans | tojson | safe if initial_plans else '[]' }};
   window.INITIAL_TICKETS = {{ initial_tickets | tojson | safe if initial_tickets else '[]' }};
+  window.INITIAL_OWNER_POLICY = {{ initial_owner_policy | tojson | safe if initial_owner_policy else 'null' }};
   // Force obsidian glass + crimson red theme permanently
   (function() {
     localStorage.setItem('ap-theme', 'crimson');
@@ -407,11 +408,11 @@
 
 <div id="ap-toasts"></div>
 
-<script src="{{ url_for('static', filename='js/auth-platform-v77.js') }}" defer></script>
-<script src="{{ url_for('static', filename='js/plans-tickets-v15.js') }}" defer></script>
-<script src="{{ url_for('static', filename='js/liquid-chrome-bg.js') }}?v=4.0" data-color="#b91c34" data-speed="0.06" data-amplitude="0.22" data-detail="1" data-thickness="1" defer></script>
-<script src="{{ url_for('static', filename='js/shiny-text.js') }}" defer></script>
-<script src="{{ url_for('static', filename='js/star-border.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/auth-platform-v78.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/plans-tickets-v16.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/liquid-chrome-bg.js') }}?v=5.0" data-color="#b91c34" data-speed="0.05" data-amplitude="0.2" data-detail="1" data-thickness="1" defer></script>
+<script src="{{ url_for('static', filename='js/shiny-text.js') }}?v=2.0" defer></script>
+<script src="{{ url_for('static', filename='js/star-border.js') }}?v=2.0" defer></script>
 <script>
   // Close topbar dropdown menus if clicking outside
   document.addEventListener('click', function(e) {

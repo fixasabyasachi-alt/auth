@@ -371,6 +371,10 @@
         applyMeasure();
       }
       if (!root.isConnected) return;
+      if (last && (now - last) < 50) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
       state.time += dt;
@@ -423,7 +427,9 @@
 
       draw(s, shape);
 
-      if (state.visible) raf = requestAnimationFrame(frame);
+      const keepAnimating = state.visible && (state.hovered || state.focused || state.lap >= 0 || pulses.length > 0 || dust.length > 0);
+      if (keepAnimating) raf = requestAnimationFrame(frame);
+      else last = 0;
     };
 
     const onEnter = event => {
@@ -465,9 +471,9 @@
   function applyStarBorders(scope) {
     const root = scope || document;
     const targets = [
-      { selector: '.btn-hero-primary, .btn-admin-login, .btn-submit, .ap-btn-primary, .btn:not(.ghost)', color: '#ffffff', trailColor: '#ff4d6d', radius: 12, glow: 0.65, sparkle: true },
-      { selector: '.btn-hero-outline, .btn-client-login, .ap-btn-ghost, .btn.ghost', color: '#ff6b81', trailColor: '#ffffff', radius: 12, glow: 0.55, sparkle: false },
-      { selector: '.ap-btn-danger', color: '#ff4d6d', trailColor: '#ef4444', radius: 10, glow: 0.5, sparkle: false }
+      { selector: '.btn-hero-primary, .btn-admin-login, .btn-submit, .ap-btn-primary, .btn:not(.ghost)', color: '#ffffff', trailColor: '#ff4d6d', radius: 12, glow: 0.25, sparkle: false, hover: 'reveal' },
+      { selector: '.btn-hero-outline, .btn-client-login, .ap-btn-ghost, .btn.ghost', color: '#ff6b81', trailColor: '#ffffff', radius: 12, glow: 0.2, sparkle: false, hover: 'reveal' },
+      { selector: '.ap-btn-danger', color: '#ff4d6d', trailColor: '#ef4444', radius: 10, glow: 0.2, sparkle: false, hover: 'reveal' }
     ];
     targets.forEach(cfg => {
       root.querySelectorAll(cfg.selector).forEach(el => {

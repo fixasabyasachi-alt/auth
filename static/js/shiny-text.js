@@ -66,7 +66,7 @@
       glow: 0,
       direction: 'left',
       easing: 'smooth',
-      trigger: 'loop',
+      trigger: 'hover',
       yoyo: false,
       followPointer: false,
       pauseOnHover: false,
@@ -191,6 +191,10 @@
     const tick = now => {
       raf = 0;
       if (!root.isConnected) return;
+      if (last && (now - last) < 75) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
       last = now;
       if (settings.disabled) {
@@ -271,16 +275,16 @@
 
   // Auto-apply ShinyText across headings, brands, titles, and text elements
   const RULES = [
-    { selector: '.brand-highlight, .wm-brand', color: '#ef233c', shineColor: '#ffffff', speed: 2.0, delay: 0.3, glow: 0.25 },
-    { selector: '.wm-prefix', color: '#94a3b8', shineColor: '#ffffff', speed: 2.3, delay: 0.4 },
-    { selector: '.ah-feat-label', color: '#ef233c', shineColor: '#ffd6de', speed: 2.2, delay: 0.5 },
-    { selector: '.tag', color: '#e2e8f0', shineColor: '#ffffff', speed: 2.2, delay: 0.5 },
-    { selector: '.ah-title-main, .ah-feat-title, .ah-cta-title, .ah-dev-name, .docs-header h1, .wrap h1, .brand-title, .ap-page-title, .ap-sb-logo-name, .ap-section-hdr h2', color: '#e2e8f0', shineColor: '#ffffff', speed: 2.4, delay: 0.4 },
-    { selector: '.ah-feat-name, .ap-card h3, .card h2, .ap-card strong', color: '#cbd5e1', shineColor: '#ffffff', speed: 2.6, delay: 0.6 },
-    { selector: '.ah-sub, .sub, .login-heading, .ah-feat-desc, .ah-cta-sub, .ap-section-hdr p, .ap-stat-lbl', color: '#94a3b8', shineColor: '#f8fafc', speed: 3.0, delay: 0.8 },
-    { selector: '.nav-brand, .footer-brand, .brand span', color: '#d4d4d8', shineColor: '#ffffff', speed: 2.4, delay: 0.5 },
-    { selector: '.nav-links a, .ap-nav-item span', color: '#cbd5e1', shineColor: '#ffffff', speed: 2.8, delay: 0.7 },
-    { selector: '.stat-num, .ap-stat-val', color: '#e2e8f0', shineColor: '#ffffff', speed: 2.2, delay: 0.6 }
+    { selector: '.brand-highlight, .wm-brand', color: '#ef233c', shineColor: '#ffffff', speed: 3.2, delay: 2.2, glow: 0, trigger: 'loop' },
+    { selector: '.wm-prefix', color: '#94a3b8', shineColor: '#ffffff', speed: 2.8, delay: 1.5, trigger: 'hover' },
+    { selector: '.ah-feat-label', color: '#ef233c', shineColor: '#ffd6de', speed: 2.4, delay: 0.8, trigger: 'hover' },
+    { selector: '.tag', color: '#e2e8f0', shineColor: '#ffffff', speed: 2.4, delay: 0.8, trigger: 'hover' },
+    { selector: '.ah-title-main, .ah-feat-title, .ah-cta-title, .ah-dev-name, .docs-header h1, .wrap h1, .brand-title, .ap-page-title, .ap-sb-logo-name, .ap-section-hdr h2', color: '#e2e8f0', shineColor: '#ffffff', speed: 2.6, delay: 0.8, trigger: 'hover' },
+    { selector: '.ah-feat-name, .ap-card h3, .card h2, .ap-card strong', color: '#cbd5e1', shineColor: '#ffffff', speed: 2.8, delay: 1.0, trigger: 'hover' },
+    { selector: '.ah-sub, .sub, .login-heading, .ah-feat-desc, .ah-cta-sub, .ap-section-hdr p, .ap-stat-lbl', color: '#94a3b8', shineColor: '#f8fafc', speed: 3.2, delay: 1.2, trigger: 'hover' },
+    { selector: '.nav-brand, .footer-brand, .brand span', color: '#d4d4d8', shineColor: '#ffffff', speed: 2.6, delay: 1.0, trigger: 'hover' },
+    { selector: '.nav-links a, .ap-nav-item span', color: '#cbd5e1', shineColor: '#ffffff', speed: 2.8, delay: 1.0, trigger: 'hover' },
+    { selector: '.stat-num, .ap-stat-val', color: '#e2e8f0', shineColor: '#ffffff', speed: 2.4, delay: 0.8, trigger: 'hover' }
   ];
 
   function applyShinyText(scope) {

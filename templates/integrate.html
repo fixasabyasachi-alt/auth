@@ -138,10 +138,9 @@ const keyRes = await fetch(`${AUTH}/api/v1/keys/generate`, {
     <a href="/docs" class="btn ghost">API & SDK Docs</a>
   </div>
 </div>
-<script src="{{ url_for('static', filename='js/silk-bg.js') }}" data-color="#a81028" data-sheen="#ff8fa3" data-speed="3.6" data-rotation="-0.785398"></script>
-<script src="{{ url_for('static', filename='js/light-rays-bg.js') }}" data-origin="top-center" data-color="#e11d38" data-opacity="0.25" data-glow="0.28" data-atmosphere="0.08" data-intensity="0.72"></script>
-<script src="{{ url_for('static', filename='js/shiny-text.js') }}"></script>
-<script src="{{ url_for('static', filename='js/star-border.js') }}"></script>
+<script src="{{ url_for('static', filename='js/silk-bg.js') }}?v=3.0" data-color="#a81028" data-sheen="#ff8fa3" data-speed="0.8" data-rotation="-0.785398" defer></script>
+<script src="{{ url_for('static', filename='js/shiny-text.js') }}?v=2.0" defer></script>
+<script src="{{ url_for('static', filename='js/star-border.js') }}?v=2.0" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
 <script src="{{ url_for('static', filename='js/animated-content.js') }}"></script>

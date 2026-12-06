@@ -23,12 +23,55 @@
   "@context": "https://schema.org",
   "@type": "Organization",
   "name": "ELITE AUTH",
-  "alternateName": ["EliteAuth", "ELITE-AUTH"],
+  "alternateName": ["EliteAuth", "ELITE-AUTH", "ELITE AUTH Official"],
   "url": "https://www.eliteauth.online/",
   "logo": "https://www.eliteauth.online/static/img/elite-auth-logo-avatar.png",
   "sameAs": [
     "https://github.com/EliteAuth",
-    "https://github.com/EliteAuth/ELITE-SDKs"
+    "https://github.com/EliteAuth/ELITE-SDKs",
+    "https://discord.gg/FaGsjCRHfZ"
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "ELITE AUTH",
+  "applicationCategory": "SecurityApplication",
+  "operatingSystem": "Windows, Linux, macOS, Cross-Platform",
+  "url": "https://www.eliteauth.online/",
+  "softwareVersion": "6.0.0",
+  "description": "ELITE AUTH (www.eliteauth.online) is an anti-tamper software licensing and authentication platform featuring ELITE SHIELD v6.0, Full-Body Ed25519 asymmetric response signing, SHA-256 SDK integrity verification, HWID lock, and single-file C++, Python, C#, Java, Lua, and PowerShell SDKs with full KeyAuth v1.3 compatibility.",
+  "offers": {
+    "@type": "AggregateOffer",
+    "priceCurrency": "INR",
+    "lowPrice": "0",
+    "highPrice": "1500"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "What is the official ELITE AUTH website?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "The official ELITE AUTH licensing and authentication platform website is https://www.eliteauth.online/ (with official SDKs at https://github.com/EliteAuth/ELITE-SDKs and community Discord at https://discord.gg/FaGsjCRHfZ)."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What makes ELITE AUTH different from legacy KeyAuth providers?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "ELITE AUTH (www.eliteauth.online) includes drop-in KeyAuth v1.3 compatibility alongside Full-Body Ed25519 cryptographic response signing, ELITE SHIELD v6.0 client integrity verification, anti-crack auto-blacklisting, and an official Discord slash-command bot."
+      }
+    }
   ]
 }
 </script>
@@ -471,9 +514,9 @@ function ahMockTab(mode, btn) {
   btn?.parentElement?.querySelectorAll('.ah-mtab').forEach(b => b.classList.toggle('active', b === btn));
 }
 </script>
-<script src="{{ url_for('static', filename='js/silk-bg.js') }}?v=2.0" data-color="#a81028" data-sheen="#ff8fa3" data-speed="1.0" data-rotation="-0.785398" defer></script>
-<script src="{{ url_for('static', filename='js/shiny-text.js') }}" defer></script>
-<script src="{{ url_for('static', filename='js/star-border.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/silk-bg.js') }}?v=3.0" data-color="#a81028" data-sheen="#ff8fa3" data-speed="0.7" data-rotation="-0.785398" defer></script>
+<script src="{{ url_for('static', filename='js/shiny-text.js') }}?v=2.0" defer></script>
+<script src="{{ url_for('static', filename='js/star-border.js') }}?v=2.0" defer></script>
 <script src="{{ url_for('static', filename='js/spotlight-card.js') }}" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js" defer></script>

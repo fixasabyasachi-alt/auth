@@ -100,12 +100,36 @@ def dashboard_page(subpath=""):
     else:
         apps = db.list_applications(user["id"], user["role"])
         initial_tickets = db.list_tickets(user["id"], user["role"])
+    initial_owner_policy = None
+    if not is_team and (user.get("role") or "").lower() == "superadmin":
+        try:
+            pol = db.get_owner_control_state()
+            raw_wh = pol.get("global_crack_webhook_url") or ""
+            masked_wh = (raw_wh[:34] + "••••••") if len(raw_wh) > 36 else ("••••••" if raw_wh else "")
+            initial_owner_policy = {
+                "maintenance_mode": pol["maintenance_mode"],
+                "maintenance_reason": pol["maintenance_reason"],
+                "maintenance_eta": pol["maintenance_eta"],
+                "min_sdk_version": pol["min_sdk_version"],
+                "latest_sdk_version": pol["latest_sdk_version"],
+                "sdk_update_notice": pol["sdk_update_notice"],
+                "sdk_strict_integrity": pol["sdk_strict_integrity"],
+                "sdk_github_url": pol["sdk_github_url"],
+                "global_crack_alert_title": pol["global_crack_alert_title"],
+                "global_crack_client_notice": pol["global_crack_client_notice"],
+                "has_global_webhook": bool(raw_wh),
+                "global_crack_webhook_masked": masked_wh,
+                "google_redirect_uri": pol.get("google_redirect_uri") or "",
+            }
+        except Exception:
+            initial_owner_policy = None
     return render_template(
         "dashboard.html",
         user=user_dict,
         apps=apps,
         initial_plans=list(db.PLAN_CATALOG.values()),
         initial_tickets=initial_tickets,
+        initial_owner_policy=initial_owner_policy,
         server_base_url=_server_base_url(),
         tab_nonce=tab_nonce,
         is_fresh_login=is_fresh_login,
