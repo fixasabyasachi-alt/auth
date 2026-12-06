@@ -5470,7 +5470,14 @@ function apEnsurePUModal() {
         </div>
         <p class="ap-hint" style="margin-top:5px; font-size:11px; color:var(--ap-muted2);">Select each application this user should be allowed to view and manage.</p>
       </div>
-      <input type="hidden" id="ap-pu-role" value="free_user"/>
+      <div class="ap-field" style="margin-bottom:12px;">
+        <label>Account Role</label>
+        <select id="ap-pu-role" class="ap-select" onchange="if(this.value==='superadmin'){const s=document.getElementById('ap-pu-seller-api'); if(s) s.checked=true; const p=document.getElementById('ap-pu-plan'); if(p) p.value='Seller'; const pd=document.getElementById('ap-pu-plan-days'); if(pd) pd.value=0;}">
+          <option value="free_user">Free User</option>
+          <option value="admin">Admin / Plan User</option>
+          <option value="superadmin">Super Admin (Full Owner Access)</option>
+        </select>
+      </div>
       <button class="ap-btn ap-btn-primary" style="width:100%; justify-content:center; margin-top:8px; background:linear-gradient(135deg, #ef233c, #c8102e); border:none;" onclick="apSubmitPU()">
         Save &amp; Create Account
       </button>

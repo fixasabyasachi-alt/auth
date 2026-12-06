@@ -152,8 +152,14 @@ def create_platform_user():
             seller_api_expires_at = ""
 
         role_val = (body.get("role") or ("free_user" if db._plan_key(plan) == "free" else "admin")).strip().lower()
+        if role_val not in ("superadmin", "admin", "reseller", "free_user"):
+            role_val = "free_user"
         if role_val == "superadmin":
-            role_val = "admin"
+            plan = "Enterprise Owner"
+            plan_expires_at = ""
+            seller_api_enabled = 1
+            seller_api_expires_at = ""
+            assigned_app_ids = "all"
         user = db.create_platform_user(
             username=username,
             email=(body.get("email") or None),
@@ -227,6 +233,13 @@ def update_platform_user(uid):
         kwargs["username"] = "Dhruv"
         kwargs["role"] = "superadmin"
         kwargs["plan"] = "Enterprise Owner"
+    elif kwargs.get("role") == "superadmin":
+        kwargs["plan"] = "Enterprise Owner"
+        kwargs["plan_expires_at"] = ""
+        kwargs["seller_api_enabled"] = 1
+        kwargs["seller_api_expires_at"] = ""
+        kwargs["assigned_app_ids"] = "all"
+        kwargs["credits"] = 999999
 
     db.update_platform_user(uid, **kwargs)
     # If plan was renewed/extended to non-expired state, auto-unpause owned apps
