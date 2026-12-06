@@ -398,14 +398,24 @@ def sync_now(*, keep_versions: int = KEEP_VERSIONS, vacuum_copy: bool = False, p
     return dict(_state)
 
 
-def purge_and_compact_all_clusters() -> dict:
-    """Reclaim SQLite free pages via VACUUM and purge ALL old bloated GridFS snapshots across every MongoDB cluster."""
+def purge_and_compact_all_clusters(*, force: bool = False) -> dict:
+    """Reclaim SQLite free pages via VACUUM and purge ALL old GridFS snapshots/backups across every MongoDB cluster."""
+    import time as _time
+    global _pending_sync, _last_local_epoch
+    _pending_sync = False
     try:
         from database import db as _local_db
         _local_db.vacuum_database()
     except Exception:
         pass
-    return sync_now(keep_versions=1, vacuum_copy=True, purge_orphans=True)
+    res = sync_now(keep_versions=1, vacuum_copy=True, purge_orphans=True, force=force)
+    _last_local_epoch = _time.time()
+    if res.get("ok") and MONGODB_URIS and (force or _IS_PRODUCTION_HOST):
+        try:
+            set_runtime_config({"min_db_epoch": str(_last_local_epoch)})
+        except Exception:
+            pass
+    return res
 
 
 _pending_sync = False
@@ -413,6 +423,7 @@ _sync_thread_lock = threading.Lock()
 _IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
 _last_remote_upload_date = None
 _last_fresh_check_ts = 0.0
+_last_local_epoch = 0.0
 
 
 def is_dirty() -> bool:
@@ -432,13 +443,22 @@ def flush_if_dirty() -> None:
 
 
 def refresh_from_mongo_if_newer(min_interval_sec: float = 12.0) -> bool:
-    """On Vercel warm containers, pull a newer snapshot if another lambda wrote to MongoDB."""
+    """On Vercel warm containers, pull a newer snapshot if another lambda wrote or purged MongoDB."""
     import time as _time
-    global _last_remote_upload_date, _last_fresh_check_ts
+    global _last_remote_upload_date, _last_fresh_check_ts, _last_local_epoch
     if not _IS_VERCEL or not MONGODB_URIS or _pending_sync:
         return False
     now = _time.monotonic()
-    if (now - _last_fresh_check_ts) < min_interval_sec:
+    # Respect purge/delete invalidations immediately across containers via runtime_config
+    force_pull = False
+    try:
+        rc = get_runtime_config()
+        min_ep = float(rc.get("min_db_epoch") or 0)
+        if min_ep > _last_local_epoch:
+            force_pull = True
+    except Exception:
+        pass
+    if not force_pull and (now - _last_fresh_check_ts) < min_interval_sec:
         return False
     _last_fresh_check_ts = now
     try:
@@ -449,7 +469,7 @@ def refresh_from_mongo_if_newer(min_interval_sec: float = 12.0) -> bool:
             if not found:
                 return False
             latest = found[0]
-            if _last_remote_upload_date is not None and latest.upload_date <= _last_remote_upload_date:
+            if not force_pull and _last_remote_upload_date is not None and latest.upload_date <= _last_remote_upload_date:
                 return False
             path = _db_path()
             tmp_dir = os.path.dirname(path)
@@ -469,6 +489,7 @@ def refresh_from_mongo_if_newer(min_interval_sec: float = 12.0) -> bool:
                         except OSError:
                             pass
             _last_remote_upload_date = latest.upload_date
+            _last_local_epoch = _time.time()
             return True
         finally:
             client.close()

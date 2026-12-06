@@ -822,27 +822,63 @@ def update_platform_user(uid: int, *, username: Optional[str] = None, email: Opt
 
 
 def delete_platform_user(uid: int) -> bool:
+    disk_files: list[str] = []
     with get_conn() as conn:
         u = conn.execute("SELECT username, role FROM platform_users WHERE id=?", (uid,)).fetchone()
         if not u:
             return False
         if u["role"] == "superadmin" or u["username"] == "Dhruv":
             raise ValueError("Superadmin root account is protected and cannot be deleted.")
-        # Clean non-cascading tables + explicit app/cred/key wipe so zero traces remain
         app_ids = [int(r[0]) for r in conn.execute("SELECT id FROM applications WHERE owner_user_id=?", (uid,)).fetchall()]
+        ticket_ids = [int(r[0]) for r in conn.execute("SELECT id FROM support_tickets WHERE user_id=?", (uid,)).fetchall()]
+        try:
+            frows = conn.execute("SELECT stored_name FROM app_files WHERE owner_user_id=?", (uid,)).fetchall()
+            disk_files = [str(r[0]) for r in frows if r[0]]
+        except Exception:
+            pass
+
         if app_ids:
-            placeholders = ",".join("?" for _ in app_ids)
-            conn.execute(f"DELETE FROM app_activity_logs WHERE owner_user_id=? OR application_id IN ({placeholders})", [uid] + app_ids)
-            conn.execute(f"DELETE FROM anti_crack_logs WHERE application_id IN ({placeholders})", app_ids)
+            ph = ",".join("?" for _ in app_ids)
+            conn.execute(f"DELETE FROM app_activity_logs WHERE owner_user_id=? OR application_id IN ({ph})", [uid] + app_ids)
+            conn.execute(f"DELETE FROM anti_crack_logs WHERE owner_user_id=? OR application_id IN ({ph})", [uid] + app_ids)
+            conn.execute(f"DELETE FROM webhooks WHERE owner_user_id=? OR application_id IN ({ph})", [uid] + app_ids)
+            conn.execute(f"DELETE FROM app_team_members WHERE owner_user_id=? OR application_id IN ({ph})", [uid] + app_ids)
+            conn.execute(f"DELETE FROM app_files WHERE owner_user_id=? OR application_id IN ({ph})", [uid] + app_ids)
+            conn.execute(f"DELETE FROM app_variables WHERE owner_user_id=? OR application_id IN ({ph})", [uid] + app_ids)
+            conn.execute(f"DELETE FROM app_access_rules WHERE owner_user_id=? OR application_id IN ({ph})", [uid] + app_ids)
+            conn.execute(f"DELETE FROM user_variables WHERE application_id IN ({ph})", app_ids)
+            conn.execute(f"DELETE FROM discord_managed_apps WHERE owner_user_id=? OR platform_user_id=? OR application_id IN ({ph})", [uid, uid] + app_ids)
         else:
-            conn.execute("DELETE FROM app_activity_logs WHERE owner_user_id=?", (uid,))
-        conn.execute("DELETE FROM discord_managed_apps WHERE owner_user_id=? OR platform_user_id=?", (uid, uid))
-        conn.execute("DELETE FROM discord_promo_claims WHERE platform_user_id=?", (uid,))
+            for tbl in ("app_activity_logs", "anti_crack_logs", "webhooks", "app_team_members", "app_files", "app_variables", "app_access_rules"):
+                conn.execute(f"DELETE FROM {tbl} WHERE owner_user_id=?", (uid,))
+            conn.execute("DELETE FROM discord_managed_apps WHERE owner_user_id=? OR platform_user_id=?", (uid, uid))
+
+        if ticket_ids:
+            tph = ",".join("?" for _ in ticket_ids)
+            conn.execute(f"DELETE FROM ticket_messages WHERE ticket_id IN ({tph})", ticket_ids)
         conn.execute("DELETE FROM support_tickets WHERE user_id=?", (uid,))
+        conn.execute("DELETE FROM api_keys WHERE owner_user_id=?", (uid,))
+        conn.execute("DELETE FROM discord_bot_config WHERE owner_user_id=?", (uid,))
+        conn.execute("DELETE FROM telegram_bot_config WHERE owner_user_id=?", (uid,))
+        conn.execute("DELETE FROM discord_promo_claims WHERE platform_user_id=?", (uid,))
         conn.execute("DELETE FROM auth_credentials WHERE owner_user_id=?", (uid,))
         conn.execute("DELETE FROM license_keys WHERE owner_user_id=?", (uid,))
         conn.execute("DELETE FROM applications WHERE owner_user_id=?", (uid,))
         conn.execute("DELETE FROM platform_users WHERE id=?", (uid,))
+
+    # Remove uploaded files on disk
+    try:
+        from config import UPLOAD_FOLDER
+        for fname in disk_files:
+            fpath = os.path.join(UPLOAD_FOLDER, fname)
+            if os.path.isfile(fpath):
+                os.unlink(fpath)
+    except Exception:
+        pass
+    try:
+        vacuum_database()
+    except Exception:
+        pass
     notify_db_write()
     return True
 

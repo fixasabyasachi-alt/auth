@@ -368,10 +368,11 @@ def delete_platform_user(uid):
         return jsonify({"success": False, "message": str(e)}), 400
     try:
         from services import mongo_persistence
-        mongo_persistence.sync_now(purge_orphans=True)
+        # Purge ALL historical GridFS backups + chunks across every MongoDB cluster so deleted user leaves zero backup trace
+        mongo_persistence.purge_and_compact_all_clusters()
     except Exception:
         pass
-    return jsonify({"success": True, "message": "User and all linked apps/keys purged cleanly across DB & MongoDB."})
+    return jsonify({"success": True, "message": "User and all linked apps/keys/backups purged cleanly across DB & MongoDB."})
 
 
 # ── Applications ─────────────────────────────────────────────────────────────

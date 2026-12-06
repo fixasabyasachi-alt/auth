@@ -1597,16 +1597,11 @@ def create_app():
                 print(f"[Warning] Keepalive loop failed to start: {e}")
 
             try:
-                # Auto-start Discord bot if enabled
-                from services import discord_bot_service
-                with db.get_conn() as conn:
-                    superadmin = conn.execute("SELECT id FROM platform_users WHERE role='superadmin' LIMIT 1").fetchone()
-                    if superadmin:
-                        conf = db.get_discord_bot_config(superadmin["id"])
-                        if conf.get("is_enabled") and conf.get("bot_token"):
-                            discord_bot_service.start_bot(superadmin["id"])
+                # Auto-start zero-dependency Official ELITE AUTH Discord Gateway listener (real-time promo verification)
+                from services import discord_gateway
+                discord_gateway.start_official_gateway()
             except Exception as e:
-                print(f"[Warning] Discord bot auto-start: {e}")
+                print(f"[Warning] Official Discord Gateway auto-start: {e}")
 
     return app
 
