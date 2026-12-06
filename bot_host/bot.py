@@ -156,11 +156,20 @@ async def on_message(message: discord.Message):
     if target_ch and str(message.channel.id) != str(target_ch):
         return
 
+    raw_content = (message.content or "").strip()
+    if not raw_content:
+        if getattr(message, "stickers", None):
+            raw_content = f"[Sticker: {message.stickers[0].name}]"
+        elif message.attachments:
+            raw_content = f"[Attachment: {message.attachments[0].filename}]"
+        else:
+            raw_content = "(empty message)"
+
     payload = {
         "discord_user_id": str(message.author.id),
         "discord_username": getattr(message.author, "display_name", None) or str(message.author),
         "discord_avatar": str(message.author.display_avatar.url) if getattr(message.author, "display_avatar", None) else "",
-        "content": (message.content or "").strip(),
+        "content": raw_content,
         "guild_id": str(message.guild.id) if message.guild else "",
         "channel_id": str(message.channel.id),
         "message_id": str(message.id),
@@ -172,24 +181,38 @@ async def on_message(message: discord.Message):
             f"{API_BASE}/api/discord-bot/promo-claim",
             headers={"X-Bot-Secret": BOT_SECRET, "Content-Type": "application/json"},
             json=payload,
-            timeout=12,
+            timeout=15,
         )
         data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
-        reaction = data.get("reaction") or ("<a:Rocket:1579085600647151726>" if data.get("ok") else "<a:ban:1579086092760784960>")
+        reaction = data.get("reaction") or ("<a:Rocket:1579085600647151726>" if data.get("ok") else "❌")
         try:
             await message.add_reaction(reaction)
         except Exception:
-            await message.add_reaction("✅" if data.get("ok") else "❌")
+            try:
+                await message.add_reaction("✅" if data.get("ok") else "❌")
+            except Exception:
+                pass
+
+        rp = data.get("reply_payload") or {}
+        embeds_list = rp.get("embeds") or []
+        discord_embed = discord.Embed.from_dict(embeds_list[0]) if embeds_list else None
+        reply_content = (rp.get("content") or "").strip()
+        if discord_embed or reply_content:
+            try:
+                await message.reply(
+                    content=reply_content or None,
+                    embed=discord_embed,
+                    mention_author=True,
+                )
+            except Exception as rep_exc:
+                print(f"[Promo Reply Error] {rep_exc}")
         print(f"[Promo] {message.author} -> {reaction} ({data.get('code')}: {data.get('message')})")
     except Exception as exc:
         print(f"[Promo Error] {exc}")
         try:
-            await message.add_reaction("<a:ban:1579086092760784960>")
+            await message.add_reaction("❌")
         except Exception:
-            try:
-                await message.add_reaction("❌")
-            except Exception:
-                pass
+            pass
 
 
 def main():

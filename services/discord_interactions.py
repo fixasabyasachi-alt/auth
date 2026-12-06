@@ -368,6 +368,131 @@ def extract_email_candidate(text: str) -> str:
     return m.group(0).strip().lower() if m else ""
 
 
+def build_promo_reply_payload(
+    res: dict,
+    raw_input: str,
+    discord_user_id: str,
+    plan_name: Optional[str] = None,
+    days: Optional[int] = None,
+    role_assigned: bool = False,
+) -> dict:
+    """Build AuthLX-style rich instruction / result reply embed for Discord promo messages."""
+    p_name = str(plan_name or res.get("plan") or "Seller").strip()
+    d_cnt = int(days if days is not None else (res.get("days") or 180))
+    d_uid = str(discord_user_id or res.get("discord_user_id") or "").strip()
+    mention = f"<@{d_uid}>" if d_uid else "User"
+    raw_disp = (raw_input or "(empty)").strip().replace("`", "'")[:350] or "(empty)"
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    if res.get("ok"):
+        gm = str(res.get("gmail") or raw_disp).strip()
+        exp = str(res.get("expires_at") or "").strip()
+        role_note = "\n🏷️ **Discord Role**\nAssigned automatically in server." if role_assigned else ""
+        return {
+            "content": f"<a:Rocket:1579085600647151726> {mention} your **{p_name} Plan** ({d_cnt} Days) is now active!",
+            "embeds": [{
+                "title": f"✅ Free {p_name} Plan Activated",
+                "description": (
+                    f"Activated **{p_name} Plan** for {mention}.\n\n"
+                    f"📥 **Input Submitted**\n`{gm}`\n\n"
+                    f"💎 **Plan & Duration**\n**{p_name} Plan** • `{d_cnt} Days` (Expires `{exp}`){role_note}"
+                ),
+                "color": 0x22C55E,
+                "footer": {"text": "ELITE AUTH Support • Visit www.eliteauth.online"},
+                "timestamp": now_iso,
+            }],
+        }
+
+    code = str(res.get("code") or "error").strip()
+    err_msg = str(res.get("message") or "Could not verify your request.").strip()
+    detail_map = {
+        "invalid_gmail": (
+            "🔍 Invalid Format:",
+            "No ELITE AUTH dashboard account could be matched from that message.\n"
+            "• Send **ONLY** your registered Gmail address (e.g. `yourname@gmail.com`)\n"
+            "• Do not send emojis, stickers, or random text\n"
+            "• Or register a free account at **https://www.eliteauth.online/register** first.",
+        ),
+        "gmail_not_registered": (
+            "🔍 Account Not Found:",
+            "No ELITE AUTH dashboard account was found with that email or username.\n"
+            "• Check your spelling and try again\n"
+            "• Or register a free account at **https://www.eliteauth.online/register** first.",
+        ),
+        "discord_already_claimed": (
+            "🔍 Claim Limit Reached:",
+            "This Discord account has already claimed its free plan.\n"
+            "• Limit is 1 free claim per Discord account\n"
+            "• Open a ticket at **https://www.eliteauth.online** if you need assistance.",
+        ),
+        "gmail_already_claimed": (
+            "🔍 Gmail Already Used:",
+            "This ELITE AUTH account / Gmail has already claimed the free promotion.\n"
+            "• Try signing in at **https://www.eliteauth.online/login** to view your plan.",
+        ),
+        "already_has_plan": (
+            "🔍 Active Plan Detected:",
+            "Your ELITE AUTH account already has an active paid plan.\n"
+            "• Free promo claims are only for Free Tier accounts.",
+        ),
+        "promo_paused": (
+            "🔍 Promotion Paused:",
+            "Free plan claims are currently paused by the Owner.\n"
+            "• Please wait for the next open claim window.",
+        ),
+    }
+    heading, instructions = detail_map.get(
+        code,
+        (
+            "🔍 Next Steps:",
+            "• Check your Gmail spelling and try again\n"
+            "• Or register a free account at **https://www.eliteauth.online/register** first.",
+        ),
+    )
+    return {
+        "content": f"❌ {mention} please see the instructions below:",
+        "embeds": [{
+            "title": f"❌ {p_name} Plan Claim Failed",
+            "description": (
+                f"Could not activate {p_name} Plan for {mention}.\n\n"
+                f"📥 **Input Submitted**\n`{raw_disp}`\n\n"
+                f"⚠️ **Error Message**\n*{err_msg}*\n\n"
+                f"**{heading}**\n{instructions}"
+            ),
+            "color": 0xEF4444,
+            "footer": {"text": "ELITE AUTH Support • Visit www.eliteauth.online"},
+            "timestamp": now_iso,
+        }],
+    }
+
+
+def post_discord_channel_reply(
+    bot_token: str,
+    channel_id: str,
+    reply_to_message_id: str,
+    reply_payload: dict,
+) -> bool:
+    if not (bot_token and channel_id and reply_payload):
+        return False
+    body: dict[str, Any] = {
+        "content": reply_payload.get("content") or "",
+        "embeds": reply_payload.get("embeds") or [],
+        "allowed_mentions": {"parse": ["users"]},
+    }
+    if reply_to_message_id:
+        body["message_reference"] = {"message_id": str(reply_to_message_id), "fail_if_not_exists": False}
+    try:
+        r = requests.post(
+            f"{DISCORD_API}/channels/{channel_id}/messages",
+            headers={"Authorization": f"Bot {bot_token}", "Content-Type": "application/json"},
+            json=body,
+            timeout=8,
+        )
+        return r.status_code in (200, 201)
+    except Exception:
+        return False
+
+
 def add_discord_reaction(bot_token: str, channel_id: str, message_id: str, emoji: str) -> bool:
     if not (bot_token and channel_id and message_id and emoji):
         return False
@@ -524,23 +649,31 @@ def poll_official_promo_channel() -> dict:
             guild_id=guild_id,
             channel_id=channel_id,
             message_id=mid,
-            days=180,
         )
         add_discord_reaction(token, channel_id, mid, res["reaction"])
+        role_assigned = False
         if res.get("ok"):
             granted += 1
-            role_assigned = False
             if promo_role_id and guild_id:
                 role_assigned = assign_promo_seller_role(token, guild_id, d_uid, promo_role_id)
             add_owner_log(
                 1,
                 "success",
-                f"Promo 6m Seller granted to {res.get('gmail')} (Discord {d_uname or d_uid}){' + Seller Role assigned' if role_assigned else ''}",
+                f"Promo {res.get('days')}d {res.get('plan')} granted to {res.get('gmail')} (Discord {d_uname or d_uid}){' + Role assigned' if role_assigned else ''}",
                 actor=d_uname or d_uid,
             )
         else:
             rejected += 1
             add_owner_log(1, "warning", f"Promo rejected ({res.get('code')}): {res.get('gmail') or content[:40]}", actor=d_uname or d_uid)
+        reply_payload = build_promo_reply_payload(
+            res,
+            content or "(empty)",
+            d_uid,
+            plan_name=res.get("plan") or conf.get("promo_plan"),
+            days=res.get("days") or conf.get("promo_days"),
+            role_assigned=role_assigned,
+        )
+        post_discord_channel_reply(token, channel_id, mid, reply_payload)
 
     if newest_id and newest_id != conf.get("last_message_id"):
         db.save_official_discord_settings({"last_message_id": newest_id})

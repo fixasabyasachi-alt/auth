@@ -1,10 +1,11 @@
 /* React Bits <LiquidChrome /> WebGL2 Component (Vanilla JS Port — Full Interactive Red Chrome) */
 (function () {
   if (window.__ELITE_LOW_BW) return;
-  const PIXEL_BUDGET = 22000;
-  const SIM_CELL = 14;
-  const SIM_STEP = 1 / 24;
-  const FRAME_MIN_MS = 30; // Silky ~33fps ambient liquid chrome with tiny buffer & idle wave bypass
+  const IS_MOBILE_VIEW = (typeof window !== 'undefined' && window.innerWidth <= 820) || (typeof navigator !== 'undefined' && (navigator.hardwareConcurrency || 8) <= 4);
+  const PIXEL_BUDGET = IS_MOBILE_VIEW ? 10500 : 18000;
+  const SIM_CELL = IS_MOBILE_VIEW ? 18 : 14;
+  const SIM_STEP = 1 / 20;
+  const FRAME_MIN_MS = IS_MOBILE_VIEW ? 50 : 34; // Ultra-low GPU ~29fps desktop / ~20fps mobile ambient liquid chrome
 
   const VERTEX = `#version 300 es
 const vec2 corners[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));

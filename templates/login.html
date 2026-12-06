@@ -118,15 +118,14 @@
 
     /* Main Glass Card */
     .login-card {
-      background: var(--card-bg);
-      backdrop-filter: blur(24px);
-      -webkit-backdrop-filter: blur(24px);
+      background: rgba(14, 12, 18, 0.90);
       border: 1px solid var(--card-border);
       border-radius: 20px;
       padding: 38px 32px 30px;
       box-shadow: 0 16px 45px rgba(0, 0, 0, 0.65), 0 0 40px rgba(239, 35, 60, 0.12);
       position: relative;
     }
+    @media (max-width: 480px) { .login-card { padding: 26px 18px 22px; border-radius: 16px; } }
 
     .login-card::before {
       content: '';
@@ -447,9 +446,7 @@
       position: fixed;
       inset: 0;
       z-index: 50;
-      background: rgba(3, 3, 8, 0.78);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
+      background: rgba(3, 3, 8, 0.86);
       display: none;
       align-items: center;
       justify-content: center;
@@ -1040,7 +1037,7 @@
       });
     })();
   </script>
-  <script src="{{ url_for('static', filename='js/silk-bg.js') }}?v=3.0" data-color="#a81028" data-sheen="#ff8fa3" data-speed="0.8" data-rotation="-0.785398" defer></script>
+  <script src="{{ url_for('static', filename='js/silk-bg.js') }}?v=5.0" data-color="#a81028" data-sheen="#ff8fa3" data-speed="0.8" data-rotation="-0.785398" defer></script>
   <script src="{{ url_for('static', filename='js/shiny-text.js') }}?v=2.0" defer></script>
   <script src="{{ url_for('static', filename='js/star-border.js') }}?v=2.0" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js" defer></script>

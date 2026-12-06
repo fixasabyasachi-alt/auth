@@ -11,7 +11,7 @@
 <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon-v8.png') }}"/>
 <script src="{{ url_for('static', filename='js/fast-nav-v3.js') }}"></script>
 <script src="{{ url_for('static', filename='js/site-guard-v3.js') }}" defer></script>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/auth-platform.css') }}?v=56.0"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/auth-platform.css') }}?v=57.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/lighting.css') }}?v=1.0"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/liquid-chrome.css') }}"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/light-rays.css') }}"/>
@@ -259,6 +259,7 @@
     </div>
 
   </aside>
+  <div id="ap-sb-backdrop" class="ap-sb-backdrop" onclick="apCloseMobileMenu()"></div>
 
   <!-- MAIN -->
   <div class="ap-main">
@@ -275,7 +276,7 @@
     {% endif %}
     <header class="ap-topbar">
       <div class="ap-topbar-left">
-        <button class="ap-menu-btn" onclick="document.getElementById('ap-sb').classList.toggle('open')">
+        <button class="ap-menu-btn" onclick="apToggleMobileMenu()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
         </button>
         <div>
@@ -409,9 +410,9 @@
 
 <div id="ap-toasts"></div>
 
-<script src="{{ url_for('static', filename='js/auth-platform-v81.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/auth-platform-v82.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/plans-tickets-v16.js') }}" defer></script>
-<script src="{{ url_for('static', filename='js/liquid-chrome-bg.js') }}?v=6.0" data-color="#b91c34" data-speed="0.10" data-amplitude="0.22" data-detail="1" data-thickness="1" defer></script>
+<script src="{{ url_for('static', filename='js/liquid-chrome-bg.js') }}?v=7.0" data-color="#b91c34" data-speed="0.10" data-amplitude="0.22" data-detail="1" data-thickness="1" defer></script>
 <script src="{{ url_for('static', filename='js/shiny-text.js') }}?v=2.0" defer></script>
 <script src="{{ url_for('static', filename='js/star-border.js') }}?v=2.0" defer></script>
 <script>

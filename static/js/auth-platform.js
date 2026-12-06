@@ -298,7 +298,29 @@ const AP_PAGES = {
 };
 let apCurrentPage = 'dashboard';
 
+function apCloseMobileMenu() {
+  const sb = document.getElementById('ap-sb');
+  const bd = document.getElementById('ap-sb-backdrop');
+  if (sb) sb.classList.remove('open');
+  if (bd) bd.classList.remove('open');
+  document.body.classList.remove('ap-mobile-nav-open');
+}
+window.apCloseMobileMenu = apCloseMobileMenu;
+
+function apToggleMobileMenu() {
+  const sb = document.getElementById('ap-sb');
+  const bd = document.getElementById('ap-sb-backdrop');
+  if (!sb) return;
+  sb.classList.remove('collapsed');
+  const next = !sb.classList.contains('open');
+  sb.classList.toggle('open', next);
+  if (bd) bd.classList.toggle('open', next);
+  document.body.classList.toggle('ap-mobile-nav-open', next);
+}
+window.apToggleMobileMenu = apToggleMobileMenu;
+
 function apNav(page, el) {
+  apCloseMobileMenu();
   if (el) {
     document.querySelectorAll('.ap-nav-item').forEach(i => i.classList.remove('active'));
     el.classList.add('active');
@@ -971,6 +993,7 @@ async function apApps() {
 
 // ── Open Dedicated Application Workspace ──────────────────────────────────────
 async function apOpenApp(appId, tab = 'overview') {
+  apCloseMobileMenu();
   apActiveAppId = String(appId);
   apActiveAppTab = tab;
   localStorage.setItem('ap-active-app-id', apActiveAppId);
@@ -1133,6 +1156,7 @@ function apCloseApp() {
 }
 
 function apSwitchAppTab(tab, el = null) {
+  apCloseMobileMenu();
   if (!apActiveApp) return;
   apActiveAppTab = tab;
   sessionStorage.setItem('ap-active-app-tab', tab);
@@ -8615,7 +8639,7 @@ function apRenderOwnerDiscordConfigCard(ownerConf, logs) {
         </div>
       </div>
 
-      <form onsubmit="apSaveOwnerDiscordConfig(event)" style="display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:18px;">
+      <form onsubmit="apSaveOwnerDiscordConfig(event)" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:14px; margin-bottom:18px;">
         <div>
           <label style="display:block; font-size:12px; font-weight:700; color:#f1f5f9; margin-bottom:5px;">
             Official Bot Token ${ownerConf.has_token ? '<span class="ap-badge ap-badge-green" style="font-size:10px;">Saved</span>' : ''}
@@ -8638,34 +8662,34 @@ function apRenderOwnerDiscordConfigCard(ownerConf, logs) {
           <label style="display:block; font-size:12px; font-weight:700; color:#f1f5f9; margin-bottom:5px;">Bot Invite URL (Auto-generated from Client ID if empty)</label>
           <input type="text" id="owner-bot-invite" class="ap-input" value="${apAttr(ownerConf.bot_invite_url || '')}" placeholder="https://discord.com/oauth2/authorize?client_id=..."/>
         </div>
-        <div style="display:flex; align-items:flex-end; gap:12px;">
+        <div style="display:flex; align-items:flex-end; gap:12px; flex-wrap:wrap;">
           <label style="display:flex; align-items:center; gap:8px; font-size:13px; color:#f8fafc; padding-bottom:10px; cursor:pointer;">
             <input type="checkbox" id="owner-bot-enabled" ${ownerConf.bot_enabled ? 'checked' : ''} style="accent-color:#22c55e; width:16px; height:16px;"/>
             Official Bot Enabled
           </label>
-          <button type="submit" id="owner-bot-save-btn" class="ap-btn ap-btn-primary" style="flex:1; font-weight:800;">Save Official Bot Setup</button>
+          <button type="submit" id="owner-bot-save-btn" class="ap-btn ap-btn-primary" style="flex:1; min-width:170px; font-weight:800;">Save Official Bot Setup</button>
         </div>
       </form>
 
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px; padding:12px 14px; border-radius:10px; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.08);">
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:12px; margin-bottom:16px; padding:12px 14px; border-radius:10px; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.08);">
         <div>
           <div style="font-size:11px; color:#94a3b8; font-weight:700;">Interactions Endpoint URL (Developer Portal -> General Info)</div>
-          <div style="display:flex; gap:6px; align-items:center; margin-top:4px;">
+          <div style="display:flex; gap:6px; align-items:center; margin-top:4px; flex-wrap:wrap;">
             <code style="font-size:11.5px; color:#a5b4fc; word-break:break-all;">${apEsc(ownerConf.interactions_url || '')}</code>
             <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apCopy('${apAttr(ownerConf.interactions_url || '')}')">Copy</button>
           </div>
         </div>
         <div>
-          <div style="font-size:11px; color:#94a3b8; font-weight:700;">Velatrix Bot Host Secret &amp; Ready Config (bot_host/config.json)</div>
-          <div style="display:flex; gap:6px; align-items:center; margin-top:4px; flex-wrap:wrap;">
-            <code style="font-size:11.5px; color:#86efac; word-break:break-all;">${apEsc((ownerConf.worker_secret || '').slice(0, 12))}••••••••</code>
+          <div style="font-size:11px; color:#94a3b8; font-weight:700;">Ready-to-Host Python Bot Package (Pre-filled config.json)</div>
+          <div style="display:flex; gap:6px; align-items:center; margin-top:6px; flex-wrap:wrap;">
+            <a class="ap-btn ap-btn-primary ap-btn-sm" href="/api/auth-platform/discord-bot/download-bot-zip" download="eliteauth-bot-host.zip" style="text-decoration:none; background:#16a34a; border-color:rgba(74,222,128,0.45);">⬇ Download Ready Bot ZIP</a>
             <button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" onclick="apCopy('${apAttr(ownerConf.worker_secret || '')}')">Copy Secret</button>
-            <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apCopy(decodeURIComponent('${encodeURIComponent(velatrixCfg)}')); apToast('Velatrix config.json copied!', 'success')">Copy Velatrix config.json</button>
+            <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" onclick="apCopy(decodeURIComponent('${encodeURIComponent(velatrixCfg)}')); apToast('Velatrix config.json copied!', 'success')">Copy config.json</button>
           </div>
         </div>
       </div>
 
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:16px;">
         <div>
           <div style="font-size:12px; font-weight:800; color:#cbd5e1; margin-bottom:8px;">Recent 6-Month Promo Claims (${claims.length})</div>
           <div style="background:#09090d; border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:10px 12px; height:160px; overflow-y:auto; font-size:11.5px; font-family:var(--ap-mono);">
@@ -8835,9 +8859,16 @@ window.apPromoClaimsPage = async function () {
     claims: res.claims || [],
     whitelist: res.whitelist || [],
     promo_role_id: res.promo_role_id || '',
+    promo_enabled: res.promo_enabled !== undefined ? Boolean(res.promo_enabled) : true,
+    promo_plan: res.promo_plan || 'Seller',
+    promo_days: Number(res.promo_days || 180),
     guild_id: res.guild_id || '',
     promo_channel_id: res.promo_channel_id || '',
   };
+
+  const pEnabled = _apPromoClaimsData.promo_enabled;
+  const pPlan = _apPromoClaimsData.promo_plan;
+  const pDays = _apPromoClaimsData.promo_days;
 
   const wlHtml = (_apPromoClaimsData.whitelist || []).length
     ? _apPromoClaimsData.whitelist.map(did => `
@@ -8850,6 +8881,44 @@ window.apPromoClaimsPage = async function () {
 
   c.innerHTML = `
     <div style="display:flex;flex-direction:column;gap:18px;max-width:1180px;">
+      <div class="ap-card" style="border:1px solid rgba(34,197,94,0.35);">
+        <div class="ap-card-hd" style="flex-wrap:wrap;gap:12px;">
+          <div>
+            <div class="ap-card-title" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              Discord Free Plan Promotion Controls
+              <span class="ap-badge ${pEnabled ? 'ap-badge-green' : 'ap-badge-red'}">${pEnabled ? 'ACTIVE' : 'PAUSED'} · ${apEsc(pPlan)} (${pDays} Days)</span>
+            </div>
+            <div class="ap-card-sub">Switch anytime between <strong>Seller Plan</strong> or <strong>Developer Plan</strong>, set exact days, or pause/resume promo claims instantly.</div>
+          </div>
+        </div>
+        <form onsubmit="apSavePromoSettings(event)" class="ap-card-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;align-items:end;">
+          <div>
+            <label style="display:block;font-size:12px;font-weight:700;color:#e2e8f0;margin-bottom:6px;">Promotion Status</label>
+            <label style="display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid var(--ap-border);cursor:pointer;font-size:13px;font-weight:700;color:${pEnabled ? '#4ade80' : '#fca5a5'};">
+              <input type="checkbox" id="ap-promo-enabled" ${pEnabled ? 'checked' : ''} style="accent-color:#22c55e;width:16px;height:16px;"/>
+              <span id="ap-promo-enabled-lbl">${pEnabled ? 'Promo Active (ON)' : 'Promo Paused (OFF)'}</span>
+            </label>
+          </div>
+          <div>
+            <label style="display:block;font-size:12px;font-weight:700;color:#e2e8f0;margin-bottom:6px;">Plan Granted by Bot</label>
+            <select id="ap-promo-plan" class="ap-select">
+              <option value="Seller" ${pPlan === 'Seller' ? 'selected' : ''}>Seller Plan (Full Seller API + Bots)</option>
+              <option value="Developer" ${pPlan === 'Developer' ? 'selected' : ''}>Developer Plan (5 Apps + Variables)</option>
+            </select>
+          </div>
+          <div>
+            <label style="display:block;font-size:12px;font-weight:700;color:#e2e8f0;margin-bottom:6px;">Validity Duration (Days)</label>
+            <input id="ap-promo-days" type="number" min="1" max="3650" value="${pDays}" class="ap-input" style="font-family:var(--ap-mono);font-weight:700;" required/>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;">
+              ${[7, 30, 90, 180, 365].map(d => `<button type="button" class="ap-btn ap-btn-ghost ap-btn-sm" style="padding:3px 8px;font-size:11px;" onclick="document.getElementById('ap-promo-days').value=${d}">${d}d</button>`).join('')}
+            </div>
+          </div>
+          <div>
+            <button type="submit" class="ap-btn ap-btn-primary" style="width:100%;justify-content:center;font-weight:800;">Save Promo Plan Config</button>
+          </div>
+        </form>
+      </div>
+
       <div class="ap-card" style="border:1px solid rgba(56,189,248,0.28);">
         <div class="ap-card-hd" style="flex-wrap:wrap;gap:12px;">
           <div>
@@ -8857,7 +8926,7 @@ window.apPromoClaimsPage = async function () {
             <div class="ap-card-sub">
               Channel ID: <code>${apEsc(res.promo_channel_id || '1578914696059289632')}</code> &middot;
               ${res.has_bot_token
-                ? 'Click <strong>Sync Channel Messages Now</strong> to process pending Discord Gmails immediately, OR paste the 24/7 Cron URL below in <code>cron-job.org</code> (1 min) / run <code>discord_bot_runner.py</code>.'
+                ? 'Click <strong>Sync Channel Messages Now</strong> to process pending Discord Gmails immediately, OR run the updated <code>bot.py</code> on Velatrix / free Python host.'
                 : 'Go to <strong>Discord Bot &rarr; Owner Setup</strong> and save your Official Bot Token first!'}
             </div>
           </div>
@@ -8866,12 +8935,12 @@ window.apPromoClaimsPage = async function () {
         ${res.cron_sync_url ? `
           <div class="ap-card-body" style="padding-top:4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <span style="font-size:12px;color:#94a3b8;font-weight:700;">24/7 Auto-Poll URL (cron-job.org):</span>
-            <input class="ap-input" value="${apEsc(res.cron_sync_url)}" readonly onclick="this.select()" style="flex:1;min-width:260px;font-family:monospace;font-size:11.5px;"/>
+            <input class="ap-input" value="${apEsc(res.cron_sync_url)}" readonly onclick="this.select()" style="flex:1;min-width:200px;font-family:monospace;font-size:11.5px;"/>
             <button type="button" class="ap-btn ap-btn-outline ap-btn-sm" onclick="navigator.clipboard?.writeText('${apEsc(res.cron_sync_url)}'); apToast('Cron Sync URL copied!', 'success')">Copy URL</button>
           </div>` : ''}
       </div>
 
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;">
         <div class="ap-card">
           <div class="ap-card-hd">
             <div>
@@ -8880,8 +8949,8 @@ window.apPromoClaimsPage = async function () {
             </div>
           </div>
           <form onsubmit="apAddPromoWhitelist(event)" class="ap-card-body" style="display:flex;flex-direction:column;gap:12px;">
-            <div style="display:flex;gap:8px;">
-              <input id="ap-wl-discord-id" class="ap-input" placeholder="Paste Discord User ID (e.g. 123456789012345678)" style="flex:1;" autocomplete="off"/>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <input id="ap-wl-discord-id" class="ap-input" placeholder="Paste Discord User ID (e.g. 123456789012345678)" style="flex:1;min-width:160px;" autocomplete="off"/>
               <button type="submit" class="ap-btn ap-btn-primary">Whitelist</button>
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:8px;">${wlHtml}</div>
@@ -8891,13 +8960,13 @@ window.apPromoClaimsPage = async function () {
         <div class="ap-card">
           <div class="ap-card-hd">
             <div>
-              <div class="ap-card-title">Auto-Assign Seller Discord Role</div>
-              <div class="ap-card-sub">Bot automatically gives this Discord Role ID whenever it grants ✅ Free 6-Month Seller Plan.</div>
+              <div class="ap-card-title">Auto-Assign Promo Discord Role</div>
+              <div class="ap-card-sub">Bot automatically gives this Discord Role ID whenever it grants ✅ Free ${apEsc(pPlan)} Plan (${pDays}d).</div>
             </div>
           </div>
           <form onsubmit="apSavePromoRole(event)" class="ap-card-body" style="display:flex;flex-direction:column;gap:12px;">
-            <div style="display:flex;gap:8px;">
-              <input id="ap-promo-role-id" class="ap-input" placeholder="Enter Discord Role ID (digits)" value="${apEsc(_apPromoClaimsData.promo_role_id || '')}" style="flex:1;" autocomplete="off"/>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <input id="ap-promo-role-id" class="ap-input" placeholder="Enter Discord Role ID (digits)" value="${apEsc(_apPromoClaimsData.promo_role_id || '')}" style="flex:1;min-width:160px;" autocomplete="off"/>
               <button type="submit" class="ap-btn ap-btn-primary">Save Role</button>
             </div>
             <div style="font-size:12px;color:#94a3b8;">
@@ -8910,11 +8979,11 @@ window.apPromoClaimsPage = async function () {
       <div class="ap-card">
         <div class="ap-card-hd" style="flex-wrap:wrap;gap:12px;">
           <div>
-            <div class="ap-card-title">6-Month Free Seller Plan Claims (${_apPromoClaimsData.claims.length})</div>
-            <div class="ap-card-sub">All users who claimed the free Seller Plan via Gmail verification in Discord. Click <strong>Reset Limit</strong> to allow re-testing.</div>
+            <div class="ap-card-title">Free ${apEsc(pPlan)} Plan Claims (${_apPromoClaimsData.claims.length})</div>
+            <div class="ap-card-sub">All users who claimed a free plan via Gmail verification in Discord. Click <strong>Reset Limit</strong> to allow re-testing.</div>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <input id="ap-promo-claims-search" class="ap-input" oninput="_apRenderPromoClaimsRows(this.value)" placeholder="Search Gmail, Discord name or ID..." style="width:240px;"/>
+            <input id="ap-promo-claims-search" class="ap-input" oninput="_apRenderPromoClaimsRows(this.value)" placeholder="Search Gmail, Discord name or ID..." style="width:220px;max-width:100%;"/>
             <button class="ap-btn ap-btn-outline ap-btn-sm" onclick="apPromoClaimsPage()">Refresh</button>
           </div>
         </div>
@@ -8998,6 +9067,28 @@ window.apSavePromoRole = async function (e) {
     _apPromoClaimsData.promo_role_id = res.promo_role_id || '';
   } else {
     apToast(res?.message || 'Failed to save Seller Role', 'error');
+  }
+};
+
+window.apSavePromoSettings = async function (e) {
+  e.preventDefault();
+  const promo_enabled = Boolean(document.getElementById('ap-promo-enabled')?.checked);
+  const promo_plan = document.getElementById('ap-promo-plan')?.value || 'Seller';
+  const promo_days = parseInt(document.getElementById('ap-promo-days')?.value || '180', 10);
+  if (isNaN(promo_days) || promo_days < 1 || promo_days > 3650) {
+    apToast('Days must be between 1 and 3650.', 'error');
+    return;
+  }
+  const res = await apFetch('/discord-bot/promo-settings', 'POST', {
+    promo_enabled,
+    promo_plan,
+    promo_days,
+  });
+  if (res && res.success) {
+    apToast(res.message || 'Promo config saved!', 'success');
+    await window.apPromoClaimsPage();
+  } else {
+    apToast(res?.message || 'Failed to save promo config', 'error');
   }
 };
 

@@ -6,9 +6,12 @@ Replaces per-user Bot Token hosting with one Official ELITE AUTH Discord Bot.
 from __future__ import annotations
 
 import hmac
+import io
+import json
 import os
 import time
-from flask import Blueprint, jsonify, request
+import zipfile
+from flask import Blueprint, jsonify, request, send_file
 from database import db
 from routes.platform_api import _platform_user, api_login_required
 from services import discord_interactions
@@ -151,6 +154,9 @@ def _build_overview_payload(user: dict) -> dict:
             "invite_url": off.get("bot_invite_url") or default_invite,
             "server_invite": off.get("server_invite") or "https://discord.gg/FaGsjCRHfZ",
             "promo_channel_name": "#request-to-get-6month-seller-plan",
+            "promo_enabled": bool(off.get("promo_enabled", True)),
+            "promo_plan": off.get("promo_plan") or "Seller",
+            "promo_days": int(off.get("promo_days") or 180),
             "required_role": discord_interactions.REQUIRED_ROLE_NAME,
         },
         "linked_discord_id": d_uid,
@@ -177,6 +183,9 @@ def _build_overview_payload(user: dict) -> dict:
             "guild_id": off.get("guild_id") or "",
             "promo_channel_id": off.get("promo_channel_id") or "",
             "promo_role_id": off.get("promo_role_id") or "",
+            "promo_enabled": bool(off.get("promo_enabled", True)),
+            "promo_plan": off.get("promo_plan") or "Seller",
+            "promo_days": int(off.get("promo_days") or 180),
             "promo_whitelist": db.get_promo_whitelist_ids(),
             "bot_enabled": bool(off.get("bot_enabled")),
             "interactions_url": _interactions_url(),
@@ -441,6 +450,9 @@ def list_promo_claims_owner_route():
         "claims": claims,
         "whitelist": db.get_promo_whitelist_ids(),
         "promo_role_id": off.get("promo_role_id") or "",
+        "promo_enabled": bool(off.get("promo_enabled", True)),
+        "promo_plan": off.get("promo_plan") or "Seller",
+        "promo_days": int(off.get("promo_days") or 180),
         "guild_id": off.get("guild_id") or "",
         "promo_channel_id": off.get("promo_channel_id") or "",
         "has_bot_token": bool(bot_token),
@@ -502,6 +514,83 @@ def save_promo_role_route():
     _sync_db_async()
     msg = f"Auto-assign Seller Role saved ({role_id})!" if role_id else "Auto-assign Seller Role cleared."
     return jsonify({"success": True, "message": msg, "promo_role_id": saved.get("promo_role_id") or ""})
+
+
+@discord_bp.route("/promo-settings", methods=["POST"])
+@api_login_required
+def save_promo_settings_route():
+    user = _platform_user()
+    if not user or (user.get("role") or "").lower() != "superadmin":
+        return jsonify({"success": False, "message": "Access denied: Main Owner only."}), 403
+    body = request.get_json(silent=True) or {}
+    updates: dict = {}
+    if "promo_enabled" in body:
+        updates["promo_enabled"] = bool(body.get("promo_enabled"))
+    if "promo_plan" in body:
+        raw_p = str(body.get("promo_plan") or "Seller").strip().lower()
+        updates["promo_plan"] = "Developer" if raw_p == "developer" else "Seller"
+    if "promo_days" in body:
+        try:
+            days_val = int(body.get("promo_days"))
+        except Exception:
+            return jsonify({"success": False, "message": "Days must be a number between 1 and 3650."}), 400
+        if days_val < 1 or days_val > 3650:
+            return jsonify({"success": False, "message": "Days must be between 1 and 3650."}), 400
+        updates["promo_days"] = days_val
+    saved = db.save_official_discord_settings(updates)
+    discord_interactions.add_owner_log(
+        1,
+        "info",
+        f"Promo config updated: {'ACTIVE' if saved.get('promo_enabled') else 'PAUSED'} · {saved.get('promo_plan')} ({saved.get('promo_days')}d)",
+        actor=user.get("username") or "Owner",
+    )
+    _sync_db_async()
+    return jsonify({
+        "success": True,
+        "message": f"Discord Promo updated: {'ACTIVE' if saved.get('promo_enabled') else 'PAUSED'} — {saved.get('promo_plan')} Plan ({saved.get('promo_days')} Days)",
+        "promo_enabled": bool(saved.get("promo_enabled", True)),
+        "promo_plan": saved.get("promo_plan") or "Seller",
+        "promo_days": int(saved.get("promo_days") or 180),
+    })
+
+
+@discord_bp.route("/download-bot-zip", methods=["GET"])
+@api_login_required
+def download_hosted_bot_zip_route():
+    user = _platform_user()
+    if not user or (user.get("role") or "").lower() != "superadmin":
+        return jsonify({"success": False, "message": "Access denied: Main Owner only."}), 403
+
+    off = db.get_official_discord_settings()
+    fwd_host = (request.headers.get("X-Forwarded-Host") or "").split(",")[0].strip()
+    host = fwd_host or request.host or "www.eliteauth.online"
+    api_base = f"http://{host}" if ("localhost" in host or "127.0.0.1" in host) else f"https://{host}"
+    cfg_json = json.dumps(
+        {
+            "api_base": api_base.rstrip("/"),
+            "bot_secret": off.get("worker_secret") or "",
+            "host_label": "Free Python Host",
+        },
+        indent=2,
+    )
+
+    root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    bot_dir = os.path.join(root_dir, "bot_host")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for fname in ("bot.py", "main.py", "requirements.txt"):
+            fpath = os.path.join(bot_dir, fname)
+            if os.path.isfile(fpath):
+                with open(fpath, "rb") as f:
+                    zf.writestr(fname, f.read())
+        zf.writestr("config.json", cfg_json.encode("utf-8"))
+    buf.seek(0)
+    return send_file(
+        buf,
+        mimetype="application/zip",
+        as_attachment=True,
+        download_name="eliteauth-bot-host.zip",
+    )
 
 
 # ── Gateway Bot Runner -> Live Backend Bridge (Secret-Authenticated) ──────────
@@ -592,10 +681,9 @@ def bot_runner_promo_claim():
         guild_id=guild_id,
         channel_id=channel_id,
         message_id=message_id,
-        days=180,
     )
+    role_assigned = False
     if res.get("ok"):
-        role_assigned = False
         target_guild = guild_id or (off.get("guild_id") or "").strip()
         promo_role_id = (off.get("promo_role_id") or "").strip()
         if bot_token and target_guild and promo_role_id:
@@ -603,13 +691,21 @@ def bot_runner_promo_claim():
         discord_interactions.add_owner_log(
             1,
             "success",
-            f"Gateway Promo ✅: {res.get('gmail')} (Discord {d_uname or d_uid}){' + Seller Role assigned' if role_assigned else ''}",
+            f"Gateway Promo ✅: {res.get('gmail')} -> {res.get('plan')} ({res.get('days')}d) (Discord {d_uname or d_uid}){' + Role assigned' if role_assigned else ''}",
             actor="GatewayBot",
         )
     else:
         discord_interactions.add_owner_log(1, "warning", f"Gateway Promo ❌ ({res.get('code')}): {res.get('gmail') or content[:40]}", actor="GatewayBot")
+    reply_payload = discord_interactions.build_promo_reply_payload(
+        res,
+        content or "(empty)",
+        d_uid,
+        plan_name=res.get("plan") or off.get("promo_plan"),
+        days=res.get("days") or off.get("promo_days"),
+        role_assigned=role_assigned,
+    )
     _sync_db_async()
-    return jsonify({"success": True, **res}), 200
+    return jsonify({"success": True, **res, "role_assigned": role_assigned, "reply_payload": reply_payload}), 200
 
 
 @discord_interactions_bp.route("/api/discord-bot/interactions-bridge", methods=["POST"])

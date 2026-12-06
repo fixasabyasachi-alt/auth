@@ -80,17 +80,16 @@ def _process_promo_message(msg: dict, conf: dict) -> None:
         guild_id=guild_id,
         channel_id=channel_id,
         message_id=mid,
-        days=180,
     )
     discord_interactions.add_discord_reaction(token, channel_id, mid, res["reaction"])
+    role_assigned = False
     if res.get("ok"):
-        role_assigned = False
         if promo_role_id and guild_id:
             role_assigned = discord_interactions.assign_promo_seller_role(token, guild_id, d_uid, promo_role_id)
         discord_interactions.add_owner_log(
             1,
             "success",
-            f"Live Promo ✅: {res.get('gmail')} (Discord {d_uname or d_uid}){' + Seller Role' if role_assigned else ''}",
+            f"Live Promo ✅: {res.get('gmail')} -> {res.get('plan')} ({res.get('days')}d) (Discord {d_uname or d_uid}){' + Role' if role_assigned else ''}",
             actor=d_uname or d_uid,
         )
     else:
@@ -100,6 +99,15 @@ def _process_promo_message(msg: dict, conf: dict) -> None:
             f"Live Promo ❌ ({res.get('code')}): {res.get('gmail') or content[:40]}",
             actor=d_uname or d_uid,
         )
+    reply_payload = discord_interactions.build_promo_reply_payload(
+        res,
+        content or "(empty)",
+        d_uid,
+        plan_name=res.get("plan") or conf.get("promo_plan"),
+        days=res.get("days") or conf.get("promo_days"),
+        role_assigned=role_assigned,
+    )
+    discord_interactions.post_discord_channel_reply(token, channel_id, mid, reply_payload)
     try:
         from services import mongo_persistence
         mongo_persistence.trigger_sync_async()

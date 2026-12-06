@@ -1980,6 +1980,9 @@ def get_official_discord_settings() -> dict:
         "guild_id": ((_SETTINGS_CACHE.get("official_discord_guild_id") or "") or "1578812379578372209").strip(),
         "promo_channel_id": ((_SETTINGS_CACHE.get("official_discord_promo_channel_id") or "") or "1578914696059289632").strip(),
         "promo_role_id": promo_role_id,
+        "promo_enabled": (_SETTINGS_CACHE.get("official_discord_promo_enabled") or "1").strip().lower() in ("1", "true", "yes", "on"),
+        "promo_plan": "Developer" if (_SETTINGS_CACHE.get("official_discord_promo_plan") or "Seller").strip().lower() == "developer" else "Seller",
+        "promo_days": max(1, min(3650, int((_SETTINGS_CACHE.get("official_discord_promo_days") or "180").strip() or "180"))),
         "bot_enabled": (_SETTINGS_CACHE.get("official_discord_bot_enabled") or "1").strip() == "1",
         "last_message_id": (_SETTINGS_CACHE.get("official_discord_last_message_id") or "").strip(),
         "worker_secret": worker_secret,
@@ -2010,6 +2013,17 @@ def save_official_discord_settings(data: dict) -> dict:
     if "promo_role_id" in data:
         set_setting("official_discord_promo_role_id", (data.get("promo_role_id") or "").strip())
         set_setting("official_discord_promo_role_seeded", "1")
+    if "promo_enabled" in data:
+        set_setting("official_discord_promo_enabled", "1" if data.get("promo_enabled") else "0")
+    if "promo_plan" in data:
+        pl = "Developer" if str(data.get("promo_plan") or "").strip().lower() == "developer" else "Seller"
+        set_setting("official_discord_promo_plan", pl)
+    if "promo_days" in data:
+        try:
+            pd = max(1, min(3650, int(data.get("promo_days") or 180)))
+        except Exception:
+            pd = 180
+        set_setting("official_discord_promo_days", str(pd))
     if "bot_enabled" in data:
         set_setting("official_discord_bot_enabled", "1" if data.get("bot_enabled") else "0")
     if "last_message_id" in data:
@@ -2392,25 +2406,58 @@ def claim_discord_free_seller_plan(
     guild_id: str = "",
     channel_id: str = "",
     message_id: str = "",
-    days: int = 180,
+    days: Optional[int] = None,
+    plan_name: Optional[str] = None,
 ) -> dict:
     """
-    Atomically verify Gmail registration and grant 6-month (180d) Free Seller Plan.
+    Atomically verify Gmail registration and grant the configured Free Discord Promo Plan
+    (Seller or Developer, custom duration in days, toggleable by Main Owner).
     Enforces strict limit: 1 Discord Account = 1 Claim (unless whitelisted by Owner for testing)
     AND 1 Gmail/Website Account = 1 Claim.
     """
     import re
+    conf = get_official_discord_settings()
+    target_plan = "Developer" if (plan_name or conf.get("promo_plan") or "Seller").strip().lower() == "developer" else "Seller"
+    raw_days = days if days is not None else int(conf.get("promo_days") or 180)
+    grant_days = max(1, min(3650, int(raw_days or 180)))
+
     d_uid = (discord_user_id or "").strip()
     d_uname = (discord_username or "").strip()[:80]
     d_avatar = (discord_avatar or "").strip()[:300]
     em = (gmail or "").strip().lower()
+
+    if not conf.get("promo_enabled"):
+        return {
+            "ok": False,
+            "reaction": DISCORD_PROMO_FAIL_EMOJI,
+            "code": "promo_paused",
+            "message": f"Free {target_plan} Plan claims are currently paused by administrator.",
+            "gmail": em,
+            "plan": target_plan,
+            "days": grant_days,
+        }
     if not d_uid:
-        return {"ok": False, "reaction": DISCORD_PROMO_FAIL_EMOJI, "code": "missing_discord_user", "message": "Discord User ID missing.", "gmail": em}
+        return {
+            "ok": False,
+            "reaction": DISCORD_PROMO_FAIL_EMOJI,
+            "code": "missing_discord_user",
+            "message": "Discord User ID missing.",
+            "gmail": em,
+            "plan": target_plan,
+            "days": grant_days,
+        }
     if not re.fullmatch(r"[a-z0-9._%+\-]+@(gmail\.com|googlemail\.com)", em):
-        return {"ok": False, "reaction": DISCORD_PROMO_FAIL_EMOJI, "code": "invalid_gmail", "message": "Only valid @gmail.com addresses are eligible.", "gmail": em}
+        return {
+            "ok": False,
+            "reaction": DISCORD_PROMO_FAIL_EMOJI,
+            "code": "invalid_gmail",
+            "message": "ELITE AUTH account not found with that username or email.",
+            "gmail": em,
+            "plan": target_plan,
+            "days": grant_days,
+        }
 
     is_whitelisted = d_uid in set(get_promo_whitelist_ids())
-    grant_days = max(1, int(days or 180))
     now = ts_display()
     new_exp = add_days(grant_days)
 
@@ -2430,8 +2477,10 @@ def claim_discord_free_seller_plan(
                         "ok": False,
                         "reaction": DISCORD_PROMO_FAIL_EMOJI,
                         "code": "discord_already_claimed",
-                        "message": "This Discord account has already claimed the 6-month Seller Plan.",
+                        "message": f"This Discord account has already claimed the free {target_plan} Plan.",
                         "gmail": em,
+                        "plan": target_plan,
+                        "days": grant_days,
                     }
 
             # 2. Must be an existing registered account on the website with matching Gmail
@@ -2445,8 +2494,10 @@ def claim_discord_free_seller_plan(
                     "ok": False,
                     "reaction": DISCORD_PROMO_FAIL_EMOJI,
                     "code": "gmail_not_registered",
-                    "message": "Gmail is not registered on ELITE AUTH website.",
+                    "message": "ELITE AUTH account not found with that username or email.",
                     "gmail": em,
+                    "plan": target_plan,
+                    "days": grant_days,
                 }
             uid = int(u["id"])
 
@@ -2461,8 +2512,10 @@ def claim_discord_free_seller_plan(
                     "ok": False,
                     "reaction": DISCORD_PROMO_FAIL_EMOJI,
                     "code": "gmail_already_claimed",
-                    "message": "This Gmail / account has already claimed the 6-month Seller Plan.",
+                    "message": "This Gmail / account has already claimed the free plan promotion.",
                     "gmail": em,
+                    "plan": target_plan,
+                    "days": grant_days,
                 }
 
             # 4. Must be a new/Free user with no active paid plan
@@ -2481,20 +2534,24 @@ def claim_discord_free_seller_plan(
                     "code": "already_has_plan",
                     "message": f"Account already has an active {u['plan']} plan.",
                     "gmail": em,
+                    "plan": target_plan,
+                    "days": grant_days,
                 }
 
-            # 5. Atomic claim insert + upgrade user to Seller Plan (180 days) + unpause apps
+            # 5. Atomic claim insert + upgrade user to target Plan + unpause apps
             conn.execute(
                 """INSERT INTO discord_promo_claims
                    (discord_user_id, discord_username, discord_avatar, gmail, platform_user_id, guild_id, channel_id, message_id, plan_granted, days_granted, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Seller', ?, ?)""",
-                (d_uid, d_uname, d_avatar, em, uid, (guild_id or "").strip(), (channel_id or "").strip(), (message_id or "").strip(), grant_days, now),
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (d_uid, d_uname, d_avatar, em, uid, (guild_id or "").strip(), (channel_id or "").strip(), (message_id or "").strip(), target_plan, grant_days, now),
             )
+            seller_flag = 1 if target_plan == "Seller" else 0
+            seller_exp = new_exp if target_plan == "Seller" else ""
             conn.execute(
                 """UPDATE platform_users
-                   SET role='admin', plan='Seller', plan_expires_at=?, seller_api_enabled=1, seller_api_expires_at=?
+                   SET role='admin', plan=?, plan_expires_at=?, seller_api_enabled=?, seller_api_expires_at=?
                    WHERE id=?""",
-                (new_exp, new_exp, uid),
+                (target_plan, new_exp, seller_flag, seller_exp, uid),
             )
             conn.execute("UPDATE applications SET paused=0 WHERE owner_user_id=?", (uid,))
             conn.execute("COMMIT")
@@ -2509,6 +2566,8 @@ def claim_discord_free_seller_plan(
                 "code": "duplicate_claim",
                 "message": "This Discord account or Gmail has already claimed the promo.",
                 "gmail": em,
+                "plan": target_plan,
+                "days": grant_days,
             }
         except Exception as exc:
             try:
@@ -2521,19 +2580,22 @@ def claim_discord_free_seller_plan(
                 "code": "error",
                 "message": f"Claim failed: {exc}",
                 "gmail": em,
+                "plan": target_plan,
+                "days": grant_days,
             }
     notify_db_write()
     return {
         "ok": True,
         "reaction": DISCORD_PROMO_OK_EMOJI,
         "code": "granted",
-        "message": f"6-Month Free Seller Plan activated for {em} until {new_exp}.",
+        "message": f"{grant_days}-Day Free {target_plan} Plan activated for {em} until {new_exp}.",
         "gmail": em,
         "username": u["username"],
         "discord_user_id": d_uid,
         "discord_username": d_uname,
         "discord_avatar": d_avatar,
-        "plan": "Seller",
+        "plan": target_plan,
+        "days": grant_days,
         "expires_at": new_exp,
     }
 

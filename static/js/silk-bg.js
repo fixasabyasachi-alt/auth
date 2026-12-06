@@ -383,10 +383,12 @@ void main() {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
 
+    const IS_MOBILE_VIEW = (typeof window !== 'undefined' && window.innerWidth <= 820) || (typeof navigator !== 'undefined' && (navigator.hardwareConcurrency || 8) <= 4);
+    const MIN_FRAME_MS = IS_MOBILE_VIEW ? 48 : 34;
     const frame = now => {
       raf = 0;
       if (document.hidden) return;
-      if (last && (now - last) < 32) {
+      if (last && (now - last) < MIN_FRAME_MS) {
         raf = requestAnimationFrame(frame);
         return;
       }
@@ -459,7 +461,7 @@ void main() {
       const width = Math.max(1, container.clientWidth);
       const height = Math.max(1, container.clientHeight);
       const area = Math.max(1, width * height);
-      const ratio = Math.min(0.32, Math.sqrt(38000 / area));
+      const ratio = Math.min(IS_MOBILE_VIEW ? 0.24 : 0.30, Math.sqrt((IS_MOBILE_VIEW ? 20000 : 32000) / area));
       view.width = width;
       view.height = height;
       view.ratio = ratio;
