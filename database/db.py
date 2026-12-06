@@ -153,6 +153,8 @@ def init_db() -> None:
         _ensure_column(conn, "platform_users", "seller_api_enabled", "INTEGER DEFAULT 0")
         _ensure_column(conn, "platform_users", "seller_api_expires_at", "TEXT DEFAULT ''")
         _ensure_column(conn, "license_keys", "application_id", "INTEGER DEFAULT 0")
+        _ensure_column(conn, "license_keys", "paused", "INTEGER DEFAULT 0")
+        _ensure_column(conn, "license_keys", "hwid_lock", "INTEGER DEFAULT 1")
         _ensure_column(conn, "app_team_members", "assigned_app_ids", "TEXT DEFAULT ''")
         _ensure_column(conn, "discord_bot_config", "channel_id", "TEXT DEFAULT ''")
         _ensure_column(conn, "discord_bot_config", "public_key", "TEXT DEFAULT ''")
@@ -346,6 +348,13 @@ def init_db() -> None:
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 FOREIGN KEY(owner_user_id) REFERENCES platform_users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS discord_guild_settings (
+                guild_id TEXT PRIMARY KEY,
+                allowed_channel_id TEXT DEFAULT '',
+                active_managed_app_id INTEGER DEFAULT 0,
+                configured_by_discord_id TEXT DEFAULT '',
+                updated_at TEXT NOT NULL
             );
         """)
         _ensure_column(conn, "ticket_messages", "attachment_type", "TEXT DEFAULT ''")
@@ -1116,23 +1125,42 @@ def list_license_keys(owner_user_id: Optional[int] = None, role: str = "", appli
 def create_license_key(*, owner_user_id: int, application_id: int = 0, key_type: str = "standard",
                        assigned_to: str = "", days: int = 30, notes: str = "",
                        mask: str = "", uppercase: bool = True, lowercase: bool = False,
-                       numbers: bool = True) -> dict:
+                       numbers: bool = True, hwid_lock: int = 1) -> dict:
     kv = gen_license_key(mask=mask, uppercase=uppercase, lowercase=lowercase, numbers=numbers)
     expires_at = add_days(days)
+    hl_flag = 1 if int(hwid_lock or 0) else 0
     with get_conn() as conn:
         # Ensure unique key
         while conn.execute("SELECT 1 FROM license_keys WHERE key_value=?", (kv,)).fetchone():
             kv = gen_license_key(mask=mask, uppercase=uppercase, lowercase=lowercase, numbers=numbers)
         cur = conn.execute(
-            """INSERT INTO license_keys(owner_user_id,application_id,key_value,key_type,assigned_to,days,notes,used,created_at,expires_at)
-               VALUES(?,?,?,?,?,?,?,0,?,?)""",
-            (owner_user_id, application_id, kv, key_type, assigned_to, days, notes, ts_display(), expires_at),
+            """INSERT INTO license_keys(owner_user_id,application_id,key_value,key_type,assigned_to,days,notes,used,paused,hwid_lock,created_at,expires_at)
+               VALUES(?,?,?,?,?,?,?,0,0,?,?,?)""",
+            (owner_user_id, application_id, kv, key_type, assigned_to, days, notes, hl_flag, ts_display(), expires_at),
         )
         rid = int(cur.lastrowid)
         row = conn.execute("SELECT * FROM license_keys WHERE id=?", (rid,)).fetchone()
         res = dict(row)
     notify_db_write()
     return res
+
+
+def set_license_key_paused(key_id: int, paused: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("UPDATE license_keys SET paused=? WHERE id=?", (1 if int(paused) else 0, int(key_id)))
+        ok = cur.rowcount > 0
+    if ok:
+        notify_db_write()
+    return ok
+
+
+def set_auth_credential_active(cred_id: int, active: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("UPDATE auth_credentials SET active=? WHERE id=?", (1 if int(active) else 0, int(cred_id)))
+        ok = cur.rowcount > 0
+    if ok:
+        notify_db_write()
+    return ok
 
 
 def delete_license_key(key_id: int) -> None:
@@ -1889,7 +1917,12 @@ def add_discord_managed_app(
     now = ts_display()
 
     with get_conn() as conn:
-        if p_uid > 0:
+        if g_id:
+            existing = conn.execute(
+                "SELECT id FROM discord_managed_apps WHERE guild_id=? AND lower(custom_name)=lower(?)",
+                (g_id, cname),
+            ).fetchone()
+        elif p_uid > 0:
             existing = conn.execute(
                 "SELECT id FROM discord_managed_apps WHERE platform_user_id=? AND lower(custom_name)=lower(?)",
                 (p_uid, cname),
@@ -1905,9 +1938,9 @@ def add_discord_managed_app(
         if existing:
             conn.execute(
                 """UPDATE discord_managed_apps
-                   SET custom_name=?, seller_api_key=?, application_id=?, owner_user_id=?, guild_id=?, updated_at=?
+                   SET custom_name=?, seller_api_key=?, application_id=?, owner_user_id=?, guild_id=?, discord_user_id=?, updated_at=?
                    WHERE id=?""",
-                (cname, resolved["seller_api_key"], resolved["application_id"], resolved["owner_user_id"], g_id, now, int(existing["id"])),
+                (cname, resolved["seller_api_key"], resolved["application_id"], resolved["owner_user_id"], g_id, d_uid, now, int(existing["id"])),
             )
             entry_id = int(existing["id"])
         else:
@@ -1919,6 +1952,11 @@ def add_discord_managed_app(
             )
             entry_id = int(cur.lastrowid)
     notify_db_write()
+    if g_id:
+        # Auto-select first added application on this guild if none selected yet
+        gs = get_discord_guild_settings(g_id)
+        if not int(gs.get("active_managed_app_id") or 0):
+            set_discord_guild_active_app(g_id, entry_id, actor_discord_id=d_uid)
     items = list_discord_managed_apps(platform_user_id=p_uid, discord_user_id=d_uid, guild_id=g_id)
     created = next((x for x in items if int(x["id"]) == entry_id), None)
     return True, f"Application '{cname}' linked via Seller API ({resolved['app_name']}).", created
@@ -1933,30 +1971,84 @@ def _format_managed_app_row(row: Any, include_secret: bool = False) -> dict:
     return d
 
 
+def get_discord_guild_settings(guild_id: str) -> dict:
+    g_id = (guild_id or "").strip()
+    if not g_id:
+        return {"guild_id": "", "allowed_channel_id": "", "active_managed_app_id": 0, "configured_by_discord_id": ""}
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM discord_guild_settings WHERE guild_id=?", (g_id,)).fetchone()
+        if row:
+            return dict(row)
+    return {"guild_id": g_id, "allowed_channel_id": "", "active_managed_app_id": 0, "configured_by_discord_id": ""}
+
+
+def set_discord_guild_channel(guild_id: str, channel_id: str, actor_discord_id: str = "") -> dict:
+    g_id = (guild_id or "").strip()
+    c_id = (channel_id or "").strip()
+    now = ts_display()
+    with get_conn() as conn:
+        existing = conn.execute("SELECT * FROM discord_guild_settings WHERE guild_id=?", (g_id,)).fetchone()
+        if existing:
+            conn.execute(
+                "UPDATE discord_guild_settings SET allowed_channel_id=?, configured_by_discord_id=?, updated_at=? WHERE guild_id=?",
+                (c_id, actor_discord_id, now, g_id),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO discord_guild_settings (guild_id, allowed_channel_id, active_managed_app_id, configured_by_discord_id, updated_at)
+                   VALUES (?, ?, 0, ?, ?)""",
+                (g_id, c_id, actor_discord_id, now),
+            )
+    notify_db_write()
+    return get_discord_guild_settings(g_id)
+
+
+def set_discord_guild_active_app(guild_id: str, managed_app_id: int, actor_discord_id: str = "") -> dict:
+    g_id = (guild_id or "").strip()
+    mid = int(managed_app_id or 0)
+    now = ts_display()
+    with get_conn() as conn:
+        existing = conn.execute("SELECT * FROM discord_guild_settings WHERE guild_id=?", (g_id,)).fetchone()
+        if existing:
+            conn.execute(
+                "UPDATE discord_guild_settings SET active_managed_app_id=?, configured_by_discord_id=?, updated_at=? WHERE guild_id=?",
+                (mid, actor_discord_id, now, g_id),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO discord_guild_settings (guild_id, allowed_channel_id, active_managed_app_id, configured_by_discord_id, updated_at)
+                   VALUES (?, '', ?, ?, ?)""",
+                (g_id, mid, actor_discord_id, now),
+            )
+    notify_db_write()
+    return get_discord_guild_settings(g_id)
+
+
 def list_discord_managed_apps(
     *,
     platform_user_id: int = 0,
     discord_user_id: str = "",
     guild_id: str = "",
 ) -> list[dict]:
-    """List Seller API applications linked to a platform user and/or Discord user/guild."""
+    """List Seller API applications isolated strictly by guild_id inside Discord servers."""
     p_uid = int(platform_user_id or 0)
     d_uid = (discord_user_id or "").strip()
     g_id = (guild_id or "").strip()
-    clauses = []
-    params: list[Any] = []
-    if p_uid > 0:
-        clauses.append("m.platform_user_id = ?")
-        params.append(p_uid)
-    if d_uid:
-        clauses.append("m.discord_user_id = ?")
-        params.append(d_uid)
-    if g_id and not d_uid and p_uid <= 0:
-        clauses.append("m.guild_id = ?")
-        params.append(g_id)
-    if not clauses:
-        return []
-    where_sql = " OR ".join(clauses)
+    if g_id:
+        where_sql = "m.guild_id = ?"
+        params: list[Any] = [g_id]
+    else:
+        clauses = []
+        params = []
+        if p_uid > 0:
+            clauses.append("m.platform_user_id = ?")
+            params.append(p_uid)
+        if d_uid:
+            clauses.append("m.discord_user_id = ?")
+            params.append(d_uid)
+        if not clauses:
+            return []
+        where_sql = " OR ".join(clauses)
     with get_conn() as conn:
         rows = conn.execute(
             f"""SELECT m.*, COALESCE(a.name, '') AS app_name, COALESCE(a.paused, 0) AS app_paused
@@ -1976,36 +2068,44 @@ def resolve_discord_managed_app_for_exec(
     discord_user_id: str = "",
     guild_id: str = "",
 ) -> tuple[bool, str, Optional[dict]]:
-    """Find a user's linked Seller API app by ID or custom name and verify its Seller API is still active."""
+    """Find linked Seller API app (or guild's active /select_application) and verify its Seller API is active."""
     p_uid = int(platform_user_id or 0)
     d_uid = (discord_user_id or "").strip()
     g_id = (guild_id or "").strip()
-    clauses = []
-    params: list[Any] = []
-    if p_uid > 0:
-        clauses.append("platform_user_id = ?")
-        params.append(p_uid)
-    if d_uid:
-        clauses.append("discord_user_id = ?")
-        params.append(d_uid)
-    if g_id and p_uid <= 0:
-        clauses.append("guild_id = ?")
-        params.append(g_id)
-    if not clauses:
-        return False, "No Discord or platform account linked.", None
-    where_sql = " OR ".join(clauses)
+    if g_id:
+        where_sql = "guild_id = ?"
+        params: list[Any] = [g_id]
+    else:
+        clauses = []
+        params = []
+        if p_uid > 0:
+            clauses.append("platform_user_id = ?")
+            params.append(p_uid)
+        if d_uid:
+            clauses.append("discord_user_id = ?")
+            params.append(d_uid)
+        if not clauses:
+            return False, "No Discord or platform account linked.", None
+        where_sql = " OR ".join(clauses)
     with get_conn() as conn:
         rows = conn.execute(
             f"SELECT * FROM discord_managed_apps WHERE ({where_sql}) ORDER BY id DESC",
             params,
         ).fetchall()
     if not rows:
-        return False, "No applications added yet. Add an application with your Seller API key first.", None
+        return False, "No applications added in this server yet. Run `/add_application` first.", None
 
     q = (query or "").strip().lower()
     chosen = None
     if not q:
-        chosen = dict(rows[0]) if len(rows) == 1 else None
+        if g_id:
+            active_id = int(get_discord_guild_settings(g_id).get("active_managed_app_id") or 0)
+            if active_id:
+                chosen = next((dict(r) for r in rows if int(r["id"]) == active_id), None)
+        if not chosen and len(rows) == 1:
+            chosen = dict(rows[0])
+        if not chosen:
+            return False, "Multiple applications found. Run `/select_application` first or pass `app`.", None
     else:
         for r in rows:
             if str(r["id"]) == q or str(r["custom_name"]).strip().lower() == q or str(r["application_id"]) == q:
@@ -2017,7 +2117,7 @@ def resolve_discord_managed_app_for_exec(
                     chosen = dict(r)
                     break
     if not chosen:
-        return False, f"Application '{query}' not found in your Manage Application list.", None
+        return False, f"Application '{query}' not found in this server. Run `/applications`.", None
 
     ok, msg, resolved = resolve_seller_api_app(chosen["seller_api_key"])
     if not ok or not resolved:
@@ -2032,37 +2132,45 @@ def delete_discord_managed_app(
     *,
     platform_user_id: int = 0,
     discord_user_id: str = "",
+    guild_id: str = "",
     is_superadmin: bool = False,
 ) -> bool:
-    """Delete a managed application entry owned by platform user or Discord user."""
+    """Delete a managed application entry scoped strictly to the guild or owner."""
     p_uid = int(platform_user_id or 0)
     d_uid = (discord_user_id or "").strip()
+    g_id = (guild_id or "").strip()
     q = str(entry_id_or_name or "").strip()
     if not q:
         return False
     with get_conn() as conn:
         if q.isdigit():
             row = conn.execute("SELECT * FROM discord_managed_apps WHERE id=?", (int(q),)).fetchone()
+        elif g_id:
+            row = conn.execute(
+                "SELECT * FROM discord_managed_apps WHERE guild_id=? AND lower(custom_name)=lower(?)",
+                (g_id, q),
+            ).fetchone()
         else:
-            row = None
-        if not row:
             clauses, params = [], []
             if p_uid > 0:
                 clauses.append("platform_user_id=?"); params.append(p_uid)
             if d_uid:
                 clauses.append("discord_user_id=?"); params.append(d_uid)
-            if clauses:
-                row = conn.execute(
-                    f"SELECT * FROM discord_managed_apps WHERE ({' OR '.join(clauses)}) AND lower(custom_name)=lower(?)",
-                    params + [q],
-                ).fetchone()
+            row = conn.execute(
+                f"SELECT * FROM discord_managed_apps WHERE ({' OR '.join(clauses)}) AND lower(custom_name)=lower(?)",
+                params + [q],
+            ).fetchone() if clauses else None
         if not row:
             return False
         if not is_superadmin:
-            owns_p = p_uid > 0 and int(row["platform_user_id"] or 0) == p_uid
-            owns_d = bool(d_uid) and str(row["discord_user_id"] or "") == d_uid
-            if not (owns_p or owns_d):
-                return False
+            if g_id:
+                if str(row["guild_id"] or "") != g_id:
+                    return False
+            else:
+                owns_p = p_uid > 0 and int(row["platform_user_id"] or 0) == p_uid
+                owns_d = bool(d_uid) and str(row["discord_user_id"] or "") == d_uid
+                if not (owns_p or owns_d):
+                    return False
         conn.execute("DELETE FROM discord_managed_apps WHERE id=?", (int(row["id"]),))
     notify_db_write()
     return True
@@ -2391,14 +2499,18 @@ def evaluate_user_subscription(user_or_uid: Any, *, auto_pause: bool = True) -> 
     if not is_sa and plan_exp and plan_exp.lower() != "lifetime":
         plan_expired = is_expired(plan_exp)
 
-    # Auto-pause all owned applications when paid subscription expires
+    # Auto-pause all owned applications AND license keys when paid subscription expires (never delete)
     if auto_pause and plan_expired and not is_sa:
         with get_conn() as conn:
-            cur = conn.execute(
+            cur1 = conn.execute(
                 "UPDATE applications SET paused=1 WHERE owner_user_id=? AND COALESCE(paused,0)=0",
                 (uid,),
             )
-            changed = cur.rowcount > 0
+            cur2 = conn.execute(
+                "UPDATE license_keys SET paused=1 WHERE owner_user_id=? AND COALESCE(paused,0)=0",
+                (uid,),
+            )
+            changed = (cur1.rowcount > 0) or (cur2.rowcount > 0)
         if changed:
             notify_db_write()
 
@@ -2953,9 +3065,10 @@ def activate_user_plan(
         seller_api_enabled=s_enabled,
         seller_api_expires_at=s_exp,
     )
-    # Auto-unpause all owned applications upon plan activation/renewal
+    # Auto-unpause all owned applications & license keys upon plan activation/renewal
     with get_conn() as conn:
         conn.execute("UPDATE applications SET paused=0 WHERE owner_user_id=?", (uid,))
+        conn.execute("UPDATE license_keys SET paused=0 WHERE owner_user_id=?", (uid,))
     notify_db_write()
     return evaluate_user_subscription(uid, auto_pause=False)
 

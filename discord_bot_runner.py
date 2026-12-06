@@ -27,7 +27,8 @@ except ImportError:
 
 API_BASE = (os.environ.get("ELITE_API_BASE") or "https://www.eliteauth.online").rstrip("/")
 BOT_TOKEN = (os.environ.get("ELITE_DISCORD_BOT_TOKEN") or "").strip()
-PROMO_CHANNEL_ID = (os.environ.get("ELITE_PROMO_CHANNEL_ID") or "").strip()
+PROMO_CHANNEL_ID = (os.environ.get("ELITE_PROMO_CHANNEL_ID") or "1578914696059289632").strip()
+OFFICIAL_GUILD_ID = (os.environ.get("ELITE_OFFICIAL_GUILD_ID") or "1578812379578372209").strip()
 BOT_SECRET = (os.environ.get("ELITE_BOT_SECRET") or "").strip()
 
 if not BOT_TOKEN:

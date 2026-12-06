@@ -1056,10 +1056,14 @@ def create_app():
                 return resp(False, message="Invalid license key")
             if str(key.get("assigned_to") or "").startswith("BLACKLISTED:"):
                 return resp(False, message="License key permanently blacklisted due to cracking attempt")
+            if int(key.get("paused") or 0):
+                return resp(False, message="License key is paused")
             if int(key.get("used") or 0):
                 return resp(False, message="License key already used")
             if db.is_expired(key.get("expires_at")):
                 return resp(False, message="License key expired")
+
+            effective_hwid = "unlocked" if int(key.get("hwid_lock", 1) or 0) == 0 else hwid
 
             owner = db.get_platform_user_by_id(app_row["owner_user_id"])
             if owner and owner["role"] != "superadmin":
@@ -1073,7 +1077,7 @@ def create_app():
                 username=username,
                 password=password,
                 days=days,
-                hwid=hwid,
+                hwid=effective_hwid,
                 notes="Registered with license key",
             )
             db.mark_key_used(key["id"], username)
@@ -1112,6 +1116,8 @@ def create_app():
                 return resp(False, message="Invalid license key")
             if str(key.get("assigned_to") or "").startswith("BLACKLISTED:"):
                 return resp(False, message="License key permanently blacklisted due to cracking attempt")
+            if int(key.get("paused") or 0):
+                return resp(False, message="License key is paused")
             if db.is_expired(key.get("expires_at")):
                 return resp(False, message="License key expired")
 
@@ -1123,13 +1129,14 @@ def create_app():
                     return resp(False, message="Application developer has insufficient credits")
 
                 days = int(key.get("days") or 30)
+                initial_hw = "unlocked" if int(key.get("hwid_lock", 1) or 0) == 0 else (hwid or "none")
                 cred_id = db.create_auth_credential(
                     owner_user_id=app_row["owner_user_id"],
                     application_id=app_row["id"],
                     username=key_value,
                     password=key_value,
                     days=days,
-                    hwid=hwid or "none",
+                    hwid=initial_hw,
                     notes="Activated by License Key",
                 )
                 db.mark_key_used(key["id"], key_value)
@@ -1223,10 +1230,13 @@ def create_app():
                 return resp(False, message="Invalid license key")
             if str(key.get("assigned_to") or "").startswith("BLACKLISTED:"):
                 return resp(False, message="License key permanently blacklisted")
+            if int(key.get("paused") or 0):
+                return resp(False, message="License key is paused")
             if int(key.get("used") or 0):
                 return resp(False, message="License key already used")
             if db.is_expired(key.get("expires_at")):
                 return resp(False, message="License key expired")
+
             new_exp = db.extend_credential_expiry(int(cred["id"]), int(key.get("days") or 30))
             db.mark_key_used(key["id"], username)
             return resp(True, message=f"Account upgraded successfully! New expiry: {new_exp}", info={"username": username, "expiry": new_exp})

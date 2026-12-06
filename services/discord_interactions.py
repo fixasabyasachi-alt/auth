@@ -1,11 +1,18 @@
 """
-ELITE AUTH — Official Discord Bot HTTP Interactions, Multi-App Seller API & 6-Month Promo Verifier
-Runs 24/7 natively on Vercel Serverless (HTTP Interactions + REST Promo Channel Sync).
+ELITE AUTH — Official Multi-Server Discord Bot (HTTP Interactions + 6-Month Promo Verifier)
+Supports thousands of independent Discord servers on one Official Bot, strictly isolated per Server ID:
+  - Requires exact uppercase `ELITE_AUTH` role on invoking Discord member
+  - Per-server locked admin command channel via `/set_channel`
+  - Multi-app Seller API support via `/add_application` + `/select_application`
+  - Full key & user lifecycle: `/genkey` (named/un-named + HWID on/off + days), `/delkey`, `/pausekey`,
+    `/extendkey`, `/resethwid`, `/banuser`, `/userinfo`
 """
 
 from __future__ import annotations
 
 import re
+import secrets
+import time
 from datetime import datetime, timezone
 from typing import Any, Optional
 from urllib.parse import quote
@@ -15,9 +22,13 @@ import requests
 from database import db
 
 DISCORD_API = "https://discord.com/api/v10"
+REQUIRED_ROLE_NAME = "ELITE_AUTH"
 
 _OWNER_BOT_LOGS: dict[int, list[dict[str, str]]] = {}
 _MAX_OWNER_LOGS = 60
+
+# Cache: guild_id -> (expires_epoch, { role_id_str: role_name_str })
+_GUILD_ROLES_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
 
 EMAIL_EXTRACT_RE = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}")
 
@@ -39,7 +50,7 @@ def get_owner_logs(owner_user_id: int) -> list[dict[str, str]]:
     return list(_OWNER_BOT_LOGS.get(int(owner_user_id), []))
 
 
-# Discord Interaction Types & Callbacks
+# Discord Interaction & Option Types
 INTERACTION_PING = 1
 INTERACTION_APPLICATION_COMMAND = 2
 INTERACTION_AUTOCOMPLETE = 4
@@ -50,109 +61,133 @@ CALLBACK_AUTOCOMPLETE_RESULT = 8
 
 OPT_STRING = 3
 OPT_INTEGER = 4
+OPT_BOOLEAN = 5
+OPT_CHANNEL = 7
 
 SLASH_COMMANDS: list[dict[str, Any]] = [
     {
         "name": "help",
-        "description": "Show all ELITE AUTH Official Discord Bot commands",
+        "description": "Show ELITE AUTH Official Discord Bot setup & commands",
     },
     {
-        "name": "manage-app",
-        "description": "Add, list, or remove your Seller API applications",
+        "name": "set_channel",
+        "description": "Lock bot commands in this server to a specific admin channel",
         "options": [
-            {
-                "name": "action",
-                "description": "Action to perform (add / list / remove)",
-                "type": OPT_STRING,
-                "required": True,
-                "choices": [
-                    {"name": "Add Application (Seller API)", "value": "add"},
-                    {"name": "List My Applications", "value": "list"},
-                    {"name": "Remove Application", "value": "remove"},
-                ],
-            },
-            {"name": "name", "description": "Custom application name", "type": OPT_STRING, "required": False},
-            {"name": "seller_key", "description": "Your ELITE AUTH Seller API key (only for add)", "type": OPT_STRING, "required": False},
+            {"name": "channel", "description": "Channel to allow commands in (defaults to current channel)", "type": OPT_CHANNEL, "required": False},
         ],
     },
     {
-        "name": "apps",
-        "description": "List all Seller API applications you linked to ELITE AUTH Bot",
+        "name": "add_application",
+        "description": "Add an application to this server using its Seller API Key",
+        "options": [
+            {"name": "name", "description": "Custom display name for this application", "type": OPT_STRING, "required": True},
+            {"name": "seller_key", "description": "Your ELITE AUTH Seller API key", "type": OPT_STRING, "required": True},
+        ],
+    },
+    {
+        "name": "remove_application",
+        "description": "Remove an added application from this server",
+        "options": [
+            {"name": "app", "description": "Select application to remove", "type": OPT_STRING, "required": True, "autocomplete": True},
+        ],
+    },
+    {
+        "name": "applications",
+        "description": "List all Seller API applications registered in this server",
+    },
+    {
+        "name": "select_application",
+        "description": "Select the active application for key generation & user commands",
+        "options": [
+            {"name": "app", "description": "Application to activate", "type": OPT_STRING, "required": True, "autocomplete": True},
+        ],
     },
     {
         "name": "genkey",
-        "description": "Generate license keys for a selected application",
+        "description": "Generate license key(s) or named user account with HWID On/Off & days",
         "options": [
-            {"name": "app", "description": "Select your registered application", "type": OPT_STRING, "required": True, "autocomplete": True},
-            {"name": "days", "description": "Duration in days (default 30)", "type": OPT_INTEGER, "required": False, "min_value": 1, "max_value": 3650},
-            {"name": "count", "description": "Number of keys to generate (1-25)", "type": OPT_INTEGER, "required": False, "min_value": 1, "max_value": 25},
-        ],
-    },
-    {
-        "name": "extendkey",
-        "description": "Extend duration of an existing license key",
-        "options": [
-            {"name": "app", "description": "Select your registered application", "type": OPT_STRING, "required": True, "autocomplete": True},
-            {"name": "key", "description": "License key value", "type": OPT_STRING, "required": True},
-            {"name": "days", "description": "Extra days to add", "type": OPT_INTEGER, "required": True, "min_value": 1, "max_value": 3650},
+            {"name": "days", "description": "Validity duration in days (e.g. 30, 180)", "type": OPT_INTEGER, "required": True, "min_value": 1, "max_value": 3650},
+            {"name": "count", "description": "How many keys to generate (1-25, when not creating a named user)", "type": OPT_INTEGER, "required": False, "min_value": 1, "max_value": 25},
+            {"name": "username", "description": "Optional: create named user directly instead of raw key", "type": OPT_STRING, "required": False},
+            {"name": "password", "description": "Optional password for named user (auto-generated if blank)", "type": OPT_STRING, "required": False},
+            {"name": "hwid_lock", "description": "Enable HWID Lock (True = ON, False = OFF/Multi-PC)", "type": OPT_BOOLEAN, "required": False},
+            {"name": "app", "description": "Optional app override (defaults to /select_application)", "type": OPT_STRING, "required": False, "autocomplete": True},
         ],
     },
     {
         "name": "delkey",
-        "description": "Permanently delete a license key",
+        "description": "Permanently delete a license key or user account",
         "options": [
-            {"name": "app", "description": "Select your registered application", "type": OPT_STRING, "required": True, "autocomplete": True},
-            {"name": "key", "description": "License key value to delete", "type": OPT_STRING, "required": True},
+            {"name": "target", "description": "License key or username to delete", "type": OPT_STRING, "required": True},
+            {"name": "app", "description": "Optional app override", "type": OPT_STRING, "required": False, "autocomplete": True},
         ],
     },
     {
-        "name": "createuser",
-        "description": "Create a new user account in a selected application",
+        "name": "pausekey",
+        "description": "Pause or unpause a license key or user account",
         "options": [
-            {"name": "app", "description": "Select your registered application", "type": OPT_STRING, "required": True, "autocomplete": True},
-            {"name": "username", "description": "User account username", "type": OPT_STRING, "required": True},
-            {"name": "password", "description": "User account password", "type": OPT_STRING, "required": True},
-            {"name": "days", "description": "Subscription duration in days (default 30)", "type": OPT_INTEGER, "required": False, "min_value": 1, "max_value": 3650},
+            {"name": "target", "description": "License key or username", "type": OPT_STRING, "required": True},
+            {
+                "name": "action",
+                "description": "Pause or Unpause",
+                "type": OPT_STRING,
+                "required": True,
+                "choices": [
+                    {"name": "Pause", "value": "pause"},
+                    {"name": "Unpause / Resume", "value": "unpause"},
+                ],
+            },
+            {"name": "app", "description": "Optional app override", "type": OPT_STRING, "required": False, "autocomplete": True},
+        ],
+    },
+    {
+        "name": "extendkey",
+        "description": "Extend days on a license key or user account",
+        "options": [
+            {"name": "target", "description": "License key or username", "type": OPT_STRING, "required": True},
+            {"name": "days", "description": "Extra days to add", "type": OPT_INTEGER, "required": True, "min_value": 1, "max_value": 3650},
+            {"name": "app", "description": "Optional app override", "type": OPT_STRING, "required": False, "autocomplete": True},
         ],
     },
     {
         "name": "resethwid",
-        "description": "Reset and unlock HWID for a user account",
+        "description": "Reset & unlock HWID for a user account",
         "options": [
-            {"name": "app", "description": "Select your registered application", "type": OPT_STRING, "required": True, "autocomplete": True},
             {"name": "username", "description": "Username to reset HWID for", "type": OPT_STRING, "required": True},
+            {"name": "app", "description": "Optional app override", "type": OPT_STRING, "required": False, "autocomplete": True},
         ],
     },
     {
-        "name": "extenduser",
-        "description": "Extend user subscription time in days",
+        "name": "banuser",
+        "description": "Ban or unban a user account in your selected application",
         "options": [
-            {"name": "app", "description": "Select your registered application", "type": OPT_STRING, "required": True, "autocomplete": True},
-            {"name": "username", "description": "Username to extend", "type": OPT_STRING, "required": True},
-            {"name": "days", "description": "Extra days to add", "type": OPT_INTEGER, "required": True, "min_value": 1, "max_value": 3650},
+            {"name": "username", "description": "Username to ban/unban", "type": OPT_STRING, "required": True},
+            {
+                "name": "action",
+                "description": "Ban or Unban",
+                "type": OPT_STRING,
+                "required": True,
+                "choices": [
+                    {"name": "Ban User", "value": "ban"},
+                    {"name": "Unban User", "value": "unban"},
+                ],
+            },
+            {"name": "reason", "description": "Optional ban reason", "type": OPT_STRING, "required": False},
+            {"name": "app", "description": "Optional app override", "type": OPT_STRING, "required": False, "autocomplete": True},
         ],
     },
     {
         "name": "userinfo",
-        "description": "View user account details, expiry, and HWID status",
+        "description": "View user account details, expiry, ban/pause, and HWID status",
         "options": [
-            {"name": "app", "description": "Select your registered application", "type": OPT_STRING, "required": True, "autocomplete": True},
             {"name": "username", "description": "Username to inspect", "type": OPT_STRING, "required": True},
-        ],
-    },
-    {
-        "name": "deluser",
-        "description": "Permanently delete a user account",
-        "options": [
-            {"name": "app", "description": "Select your registered application", "type": OPT_STRING, "required": True, "autocomplete": True},
-            {"name": "username", "description": "Username to delete", "type": OPT_STRING, "required": True},
+            {"name": "app", "description": "Optional app override", "type": OPT_STRING, "required": False, "autocomplete": True},
         ],
     },
 ]
 
 
 def verify_signature(public_key_hex: str, signature_hex: str, timestamp: str, raw_body: bytes) -> bool:
-    """Verify Discord Ed25519 cryptographic signature headers."""
     pk = (public_key_hex or "").strip()
     sig = (signature_hex or "").strip()
     ts = (timestamp or "").strip()
@@ -173,7 +208,7 @@ def _embed(title: str, description: str = "", color: int = 0xEF233C, fields: Opt
         "description": description,
         "color": color,
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "footer": {"text": "ELITE AUTH • Official Discord Bot"},
+        "footer": {"text": "ELITE AUTH • Official Multi-Server Bot"},
     }
     if fields:
         emb["fields"] = fields
@@ -187,29 +222,75 @@ def _reply(embed: dict, ephemeral: bool = False) -> dict:
     return {"type": CALLBACK_CHANNEL_MESSAGE, "data": data}
 
 
-def _extract_discord_actor(payload: dict) -> tuple[str, str, str]:
-    """Return (discord_user_id, discord_username, guild_id) from interaction payload."""
-    user_obj = (payload.get("member") or {}).get("user") or payload.get("user") or {}
+def _extract_discord_actor(payload: dict) -> tuple[str, str, str, str]:
+    member = payload.get("member") or {}
+    user_obj = member.get("user") or payload.get("user") or {}
     d_uid = str(user_obj.get("id") or "").strip()
     d_name = str(user_obj.get("username") or "DiscordUser").strip()
     g_id = str(payload.get("guild_id") or "").strip()
-    return d_uid, d_name, g_id
+    c_id = str(payload.get("channel_id") or "").strip()
+    return d_uid, d_name, g_id, c_id
 
 
-def _linked_platform_user_id(discord_user_id: str) -> int:
-    if not discord_user_id:
-        return 0
+def _get_guild_roles_map(guild_id: str, bot_token: str, force_refresh: bool = False) -> dict[str, str]:
+    now = time.time()
+    cached = _GUILD_ROLES_CACHE.get(guild_id)
+    if cached and not force_refresh and now < cached[0]:
+        return cached[1]
+    if not bot_token or not guild_id:
+        return cached[1] if cached else {}
     try:
-        u = db.get_platform_user_by_oauth("discord", discord_user_id)
-        if u:
-            return int(u["id"])
+        resp = requests.get(
+            f"{DISCORD_API}/guilds/{guild_id}/roles",
+            headers={"Authorization": f"Bot {bot_token}"},
+            timeout=6,
+        )
+        if resp.status_code == 200 and isinstance(resp.json(), list):
+            rmap = {str(r["id"]): str(r.get("name") or "") for r in resp.json() if r.get("id")}
+            _GUILD_ROLES_CACHE[guild_id] = (now + 60.0, rmap)
+            return rmap
     except Exception:
         pass
-    return 0
+    return cached[1] if cached else {}
+
+
+def _check_guild_role_and_channel(payload: dict, conf: dict, cmd: str) -> Optional[str]:
+    guild_id = str(payload.get("guild_id") or "").strip()
+    channel_id = str(payload.get("channel_id") or "").strip()
+    if not guild_id:
+        return "ELITE AUTH Bot commands only work inside a Discord Server (not in DMs)."
+
+    member = payload.get("member") or {}
+    member_roles = [str(r) for r in (member.get("roles") or [])]
+
+    # Check if caller explicitly holds the exact uppercase `ELITE_AUTH` role
+    token = (conf.get("bot_token") or "").strip()
+    roles_map = _get_guild_roles_map(guild_id, token)
+    has_role = any(roles_map.get(rid) == REQUIRED_ROLE_NAME for rid in member_roles)
+    if not has_role and token:
+        # Refresh once in case the role was just created
+        roles_map = _get_guild_roles_map(guild_id, token, force_refresh=True)
+        has_role = any(roles_map.get(rid) == REQUIRED_ROLE_NAME for rid in member_roles)
+
+    if not has_role:
+        return (
+            f"Access Denied: You must have the exact uppercase role **`{REQUIRED_ROLE_NAME}`** "
+            f"in this Discord server to run ELITE AUTH Bot commands."
+        )
+
+    # Check per-server command channel lock (/set_channel)
+    if cmd not in ("set_channel", "help"):
+        gsettings = db.get_discord_guild_settings(guild_id)
+        allowed_ch = (gsettings.get("allowed_channel_id") or "").strip()
+        if not allowed_ch:
+            return "Channel Setup Required: First run `/set_channel` inside your dedicated admin commands channel."
+        if channel_id and channel_id != allowed_ch:
+            return f"Channel Locked: ELITE AUTH Bot commands can only be used in <#{allowed_ch}>."
+
+    return None
 
 
 def sync_official_slash_commands() -> tuple[bool, str, dict]:
-    """Verify Official Bot Token, resolve Client ID + Public Key, and sync all slash commands."""
     conf = db.get_official_discord_settings()
     token = (conf.get("bot_token") or "").strip()
     if not token:
@@ -240,7 +321,7 @@ def sync_official_slash_commands() -> tuple[bool, str, dict]:
             "bot_client_id": app_id,
             "bot_public_key": verify_key or conf.get("bot_public_key") or "",
             "bot_name": bot_name,
-            "bot_invite_url": conf.get("bot_invite_url") or f"https://discord.com/oauth2/authorize?client_id={app_id}&permissions=8&scope=bot%20applications.commands",
+            "bot_invite_url": f"https://discord.com/oauth2/authorize?client_id={app_id}&permissions=8&scope=bot%20applications.commands",
             "bot_enabled": True,
         })
 
@@ -276,9 +357,7 @@ def sync_official_slash_commands() -> tuple[bool, str, dict]:
 
 
 def sync_slash_commands(owner_user_id: int) -> tuple[bool, str, dict]:
-    """Legacy wrapper — delegates to Official Bot command sync for Owner."""
-    ok, msg, updated = sync_official_slash_commands()
-    return ok, msg, updated
+    return sync_official_slash_commands()
 
 
 def extract_email_candidate(text: str) -> str:
@@ -302,11 +381,6 @@ def add_discord_reaction(bot_token: str, channel_id: str, message_id: str, emoji
 
 
 def poll_official_promo_channel() -> dict:
-    """
-    Fetch recent messages in the configured #request-to-get-6month-seller-plan channel,
-    verify registered Gmail + lifetime uniqueness per Discord user / Gmail, grant 180d Seller Plan,
-    and react ✅ or ❌ directly via Discord REST API.
-    """
     conf = db.get_official_discord_settings()
     token = (conf.get("bot_token") or "").strip()
     channel_id = (conf.get("promo_channel_id") or "").strip()
@@ -330,7 +404,6 @@ def poll_official_promo_channel() -> dict:
     if not isinstance(msgs, list) or not msgs:
         return {"ok": True, "processed": 0, "granted": 0, "rejected": 0, "message": "No new promo messages."}
 
-    # Process oldest -> newest
     msgs_sorted = sorted(msgs, key=lambda m: int(m.get("id") or 0))
     granted = 0
     rejected = 0
@@ -344,7 +417,6 @@ def poll_official_promo_channel() -> dict:
         if author.get("bot"):
             continue
 
-        # Skip if bot already reacted ✅ or ❌
         reactions = msg.get("reactions") or []
         already_reacted = any(r.get("me") and (r.get("emoji") or {}).get("name") in ("✅", "❌") for r in reactions)
         if already_reacted:
@@ -383,7 +455,6 @@ def poll_official_promo_channel() -> dict:
 
 
 def handle_official_interaction(payload: dict) -> dict:
-    """Process Official ELITE AUTH Discord Bot slash commands & autocomplete using Seller API apps."""
     itype = int(payload.get("type") or 0)
     if itype == INTERACTION_PING:
         return {"type": CALLBACK_PONG}
@@ -392,9 +463,9 @@ def handle_official_interaction(payload: dict) -> dict:
     if not conf.get("bot_enabled"):
         return _reply(_embed("Bot Paused", "Official ELITE AUTH Discord Bot is currently paused by administrator.", 0xEF4444), ephemeral=True)
 
-    d_uid, d_name, g_id = _extract_discord_actor(payload)
-    p_uid = _linked_platform_user_id(d_uid)
+    d_uid, d_name, g_id, c_id = _extract_discord_actor(payload)
 
+    # Live autocomplete for `app` strictly scoped to this Discord server (`guild_id`)
     if itype == INTERACTION_AUTOCOMPLETE:
         data = payload.get("data") or {}
         focused_val = ""
@@ -402,7 +473,7 @@ def handle_official_interaction(payload: dict) -> dict:
             if opt.get("focused"):
                 focused_val = str(opt.get("value") or "").strip().lower()
                 break
-        apps = db.list_discord_managed_apps(platform_user_id=p_uid, discord_user_id=d_uid, guild_id=g_id)
+        apps = db.list_discord_managed_apps(guild_id=g_id) if g_id else []
         choices = []
         for a in apps:
             label = f"{a['custom_name']} ({a.get('app_name') or 'App'})"
@@ -419,89 +490,105 @@ def handle_official_interaction(payload: dict) -> dict:
     data = payload.get("data") or {}
     cmd = str(data.get("name") or "").strip().lower()
     opts = {str(o.get("name") or ""): o.get("value") for o in (data.get("options") or [])}
-    add_owner_log(1, "info", f"Discord /{cmd} invoked", actor=f"{d_name} ({d_uid})")
+
+    # Strict ELITE_AUTH Role + Guild Channel Security Gate
+    sec_err = _check_guild_role_and_channel(payload, conf, cmd)
+    if sec_err:
+        return _reply(_embed("Access Restricted", sec_err, 0xEF4444), ephemeral=True)
+
+    add_owner_log(1, "info", f"Guild {g_id}: /{cmd}", actor=f"{d_name} ({d_uid})")
 
     # ── /help ──
     if cmd == "help":
         return _reply(_embed(
-            "ELITE AUTH — Official Discord Bot",
-            "Add your Seller API applications, select any application, and generate keys or manage users in Discord.",
+            "ELITE AUTH — Official Multi-Server Bot",
+            f"Only members holding the exact uppercase role **`{REQUIRED_ROLE_NAME}`** can use these commands.",
             0xEF233C,
             fields=[
-                {"name": "1. Manage Applications (Seller API)", "value": "`/manage-app action:add name:<Name> seller_key:<Key>`\n`/manage-app action:list` · `/manage-app action:remove name:<Name>`\n`/apps` — View your linked applications", "inline": False},
-                {"name": "2. Keys & Users (Select Application)", "value": "`/genkey app:<App> days:<30> count:<1>`\n`/extendkey` · `/delkey`\n`/createuser` · `/resethwid` · `/extenduser` · `/userinfo` · `/deluser`", "inline": False},
+                {"name": "1. Server Setup", "value": "`/set_channel` — Lock bot commands to your private admin channel\n`/add_application name:<Name> seller_key:<Key>` — Link Seller API app\n`/select_application app:<Name>` — Set active app\n`/applications` · `/remove_application`", "inline": False},
+                {"name": "2. Keys & Users", "value": "`/genkey days:<Days> [count] [username] [password] [hwid_lock]`\n`/delkey target:<Key/User>` · `/pausekey target:<Key/User> action:<pause/unpause>`\n`/extendkey target:<Key/User> days:<Extra>`\n`/resethwid username:<User>` · `/banuser` · `/userinfo`", "inline": False},
             ],
         ), ephemeral=True)
 
-    # ── /manage-app ──
-    if cmd == "manage-app":
-        action = str(opts.get("action") or "list").strip().lower()
+    # ── /set_channel ──
+    if cmd == "set_channel":
+        target_ch = str(opts.get("channel") or c_id or "").strip()
+        if not target_ch:
+            return _reply(_embed("Invalid Channel", "Could not detect channel ID.", 0xEF4444), ephemeral=True)
+        db.set_discord_guild_channel(g_id, target_ch, actor_discord_id=d_uid)
+        return _reply(_embed(
+            "Command Channel Locked",
+            f"All ELITE AUTH commands in this server are now locked to <#{target_ch}> for members with **`{REQUIRED_ROLE_NAME}`** role.",
+            0x22C55E,
+        ))
+
+    # ── /add_application ──
+    if cmd == "add_application":
         name = str(opts.get("name") or "").strip()
         seller_key = str(opts.get("seller_key") or "").strip()
+        if not name or not seller_key:
+            return _reply(_embed("Missing Details", "Provide both `name` and `seller_key`.", 0xEF4444), ephemeral=True)
+        ok, msg, created = db.add_discord_managed_app(
+            custom_name=name,
+            seller_api_key=seller_key,
+            discord_user_id=d_uid,
+            guild_id=g_id,
+        )
+        if not ok or not created:
+            return _reply(_embed("Failed to Add Application", msg, 0xEF4444), ephemeral=True)
+        return _reply(_embed(
+            "Application Added to This Server",
+            f"`{created['custom_name']}` is now linked via Seller API.",
+            0x22C55E,
+            fields=[
+                {"name": "Display Name", "value": f"`{created['custom_name']}`", "inline": True},
+                {"name": "Platform App", "value": f"`{created.get('app_name') or 'App'}`", "inline": True},
+                {"name": "Seller API", "value": f"`{created['seller_api_key_masked']}`", "inline": True},
+            ],
+        ), ephemeral=True)
 
-        if action == "add":
-            if not name or not seller_key:
-                return _reply(_embed("Missing Details", "Provide both `name` and `seller_key` when adding an application.", 0xEF4444), ephemeral=True)
-            ok, msg, created = db.add_discord_managed_app(
-                custom_name=name,
-                seller_api_key=seller_key,
-                platform_user_id=p_uid,
-                discord_user_id=d_uid,
-                guild_id=g_id,
-            )
-            if not ok or not created:
-                return _reply(_embed("Failed to Add Application", msg, 0xEF4444), ephemeral=True)
-            return _reply(_embed(
-                "Application Added (Seller API Linked)",
-                f"`{created['custom_name']}` is now ready for `/genkey` and user management.",
-                0x22C55E,
-                fields=[
-                    {"name": "Display Name", "value": f"`{created['custom_name']}`", "inline": True},
-                    {"name": "Linked App", "value": f"`{created.get('app_name') or 'App'}`", "inline": True},
-                    {"name": "Seller API", "value": f"`{created['seller_api_key_masked']}`", "inline": True},
-                ],
-            ), ephemeral=True)
+    # ── /remove_application ──
+    if cmd == "remove_application":
+        target_app = str(opts.get("app") or "").strip()
+        ok = db.delete_discord_managed_app(target_app, discord_user_id=d_uid, guild_id=g_id)
+        if not ok:
+            return _reply(_embed("Not Found", f"No application named `{target_app}` in this server.", 0xEF4444), ephemeral=True)
+        return _reply(_embed("Application Removed", f"Removed `{target_app}` from this server.", 0xEF233C), ephemeral=True)
 
-        if action == "remove":
-            if not name:
-                return _reply(_embed("Missing Name", "Provide the application `name` or ID to remove.", 0xEF4444), ephemeral=True)
-            ok = db.delete_discord_managed_app(name, platform_user_id=p_uid, discord_user_id=d_uid)
-            if not ok:
-                return _reply(_embed("Not Found", f"No application named `{name}` found in your list.", 0xEF4444), ephemeral=True)
-            return _reply(_embed("Application Removed", f"Removed `{name}` from your Discord Bot application list.", 0xEF233C), ephemeral=True)
-
-        # list fallback
-        cmd = "apps"
-
-    # ── /apps ──
-    if cmd == "apps":
-        apps = db.list_discord_managed_apps(platform_user_id=p_uid, discord_user_id=d_uid, guild_id=g_id)
+    # ── /applications ──
+    if cmd == "applications":
+        apps = db.list_discord_managed_apps(guild_id=g_id)
         if not apps:
-            return _reply(_embed(
-                "No Linked Applications",
-                "Run `/manage-app action:add name:<CustomName> seller_key:<YourSellerAPIKey>` or add applications from the Website Dashboard -> **Discord Bot**.",
-                0xF59E0B,
-            ), ephemeral=True)
-        fields = [
-            {
-                "name": f"{a['custom_name']} (#{a['id']})",
+            return _reply(_embed("No Applications Added", "Run `/add_application name:<Name> seller_key:<Key>` first.", 0xF59E0B), ephemeral=True)
+        active_id = int(db.get_discord_guild_settings(g_id).get("active_managed_app_id") or 0)
+        fields = []
+        for a in apps[:20]:
+            is_act = int(a["id"]) == active_id
+            fields.append({
+                "name": f"{'✅ ' if is_act else ''}{a['custom_name']} (#{a['id']}){' — ACTIVE' if is_act else ''}",
                 "value": f"Platform App: **{a.get('app_name') or 'App'}** · Key: `{a['seller_api_key_masked']}`",
                 "inline": False,
-            }
-            for a in apps[:20]
-        ]
-        return _reply(_embed(f"Linked Applications ({len(apps)})", "Select any of these names in `/genkey` or user commands:", 0x22C55E, fields=fields), ephemeral=True)
+            })
+        return _reply(_embed(f"Server Applications ({len(apps)})", "Run `/select_application` to switch active app.", 0x22C55E, fields=fields), ephemeral=True)
 
-    # ── Commands requiring selected Seller API Application ──
+    # ── /select_application ──
+    if cmd == "select_application":
+        app_query = str(opts.get("app") or "").strip()
+        ok_app, err_app, resolved = db.resolve_discord_managed_app_for_exec(app_query, guild_id=g_id)
+        if not ok_app or not resolved:
+            return _reply(_embed("Application Not Found", err_app, 0xEF4444), ephemeral=True)
+        db.set_discord_guild_active_app(g_id, int(resolved["entry_id"]), actor_discord_id=d_uid)
+        return _reply(_embed(
+            "Active Application Selected",
+            f"All key & user commands in this server now target **`{resolved['custom_name']}`** ({resolved['app_name']}).",
+            0x22C55E,
+        ))
+
+    # ── Resolve active or specified application in THIS guild ──
     app_query = str(opts.get("app") or "").strip()
-    ok_app, err_app, resolved = db.resolve_discord_managed_app_for_exec(
-        app_query,
-        platform_user_id=p_uid,
-        discord_user_id=d_uid,
-        guild_id=g_id,
-    )
+    ok_app, err_app, resolved = db.resolve_discord_managed_app_for_exec(app_query, guild_id=g_id)
     if not ok_app or not resolved:
-        return _reply(_embed("Application Selection Failed", err_app, 0xEF4444), ephemeral=True)
+        return _reply(_embed("Application Error", err_app, 0xEF4444), ephemeral=True)
 
     app_id = int(resolved["application_id"])
     app_owner_id = int(resolved["owner_user_id"])
@@ -511,12 +598,44 @@ def handle_official_interaction(payload: dict) -> dict:
     if cmd == "genkey":
         days = max(1, min(3650, int(opts.get("days") or 30)))
         count = max(1, min(25, int(opts.get("count") or 1)))
+        username = str(opts.get("username") or "").strip()
+        password = str(opts.get("password") or "").strip()
+        hwid_lock = bool(opts.get("hwid_lock") if opts.get("hwid_lock") is not None else True)
+
+        if username:
+            if not password:
+                password = secrets.token_urlsafe(8)
+            if db.get_credential_by_username(app_id, username):
+                return _reply(_embed("Already Exists", f"User `{username}` already exists in `{display_app}`.", 0xF59E0B), ephemeral=True)
+            initial_hw = "single" if hwid_lock else "unlocked"
+            db.create_auth_credential(
+                owner_user_id=app_owner_id,
+                application_id=app_id,
+                username=username,
+                password=password,
+                days=days,
+                hwid=initial_hw,
+                notes=f"Created via Discord Bot ({d_name})",
+            )
+            return _reply(_embed(
+                "User Account Generated",
+                f"Created in **{display_app}**",
+                0x22C55E,
+                fields=[
+                    {"name": "Username", "value": f"`{username}`", "inline": True},
+                    {"name": "Password", "value": f"`{password}`", "inline": True},
+                    {"name": "Duration", "value": f"`{days} Days`", "inline": True},
+                    {"name": "HWID Lock", "value": "`ON (Locks First PC)`" if hwid_lock else "`OFF (Multi-PC)`", "inline": True},
+                ],
+            ))
+
         created_keys = [
             db.create_license_key(
                 owner_user_id=app_owner_id,
                 application_id=app_id,
                 days=days,
-                notes=f"Generated via Official Discord Bot ({d_name})",
+                notes=f"Generated via Discord Bot ({d_name})",
+                hwid_lock=(1 if hwid_lock else 0),
             )["key_value"]
             for _ in range(count)
         ]
@@ -526,79 +645,99 @@ def handle_official_interaction(payload: dict) -> dict:
             f"```\n{key_block}\n```",
             0x22C55E,
             fields=[
-                {"name": "Selected App", "value": f"`{display_app}`", "inline": True},
+                {"name": "Application", "value": f"`{display_app}`", "inline": True},
                 {"name": "Duration", "value": f"`{days} Days`", "inline": True},
+                {"name": "HWID Lock", "value": "`ON`" if hwid_lock else "`OFF (Multi-PC)`", "inline": True},
             ],
         ))
-
-    # ── /extendkey ──
-    if cmd == "extendkey":
-        kval = str(opts.get("key") or "").strip()
-        days = max(1, min(3650, int(opts.get("days") or 30)))
-        krow = db.get_license_key_by_value(kval, app_owner_id)
-        if not krow or int(krow.get("application_id") or 0) != app_id:
-            return _reply(_embed("Key Not Found", f"License key `{kval}` was not found in `{display_app}`.", 0xEF4444), ephemeral=True)
-        db.extend_license_key(int(krow["id"]), app_owner_id, "admin", days)
-        return _reply(_embed("License Key Extended", f"Key `{kval}` extended by **+{days} days**.", 0x22C55E))
 
     # ── /delkey ──
     if cmd == "delkey":
-        kval = str(opts.get("key") or "").strip()
-        krow = db.get_license_key_by_value(kval, app_owner_id)
-        if not krow or int(krow.get("application_id") or 0) != app_id:
-            return _reply(_embed("Key Not Found", f"License key `{kval}` was not found in `{display_app}`.", 0xEF4444), ephemeral=True)
-        db.delete_license_key(int(krow["id"]))
-        return _reply(_embed("License Key Deleted", f"Key `{kval}` permanently deleted from `{display_app}`.", 0xEF233C))
+        target = str(opts.get("target") or "").strip()
+        krow = db.get_license_key_by_value(target, app_owner_id)
+        if krow and int(krow.get("application_id") or 0) == app_id:
+            db.delete_license_key(int(krow["id"]))
+            return _reply(_embed("License Key Deleted", f"Key `{target}` deleted from `{display_app}`.", 0xEF233C))
+        cred = db.get_credential_by_username(app_id, target)
+        if cred:
+            db.delete_auth_credential(int(cred["id"]), app_owner_id, "admin")
+            return _reply(_embed("User Account Deleted", f"User `{target}` deleted from `{display_app}`.", 0xEF233C))
+        return _reply(_embed("Not Found", f"No key or user `{target}` found in `{display_app}`.", 0xEF4444), ephemeral=True)
 
-    # ── /createuser ──
-    if cmd == "createuser":
-        username = str(opts.get("username") or "").strip()
-        password = str(opts.get("password") or "").strip()
+    # ── /pausekey ──
+    if cmd == "pausekey":
+        target = str(opts.get("target") or "").strip()
+        action = str(opts.get("action") or "pause").strip().lower()
+        want_pause = action == "pause"
+        krow = db.get_license_key_by_value(target, app_owner_id)
+        if krow and int(krow.get("application_id") or 0) == app_id:
+            db.set_license_key_paused(int(krow["id"]), 1 if want_pause else 0)
+            cred_linked = db.get_credential_by_username(app_id, target)
+            if cred_linked:
+                db.set_auth_credential_active(int(cred_linked["id"]), 0 if want_pause else 1)
+            return _reply(_embed(
+                f"Key {'Paused' if want_pause else 'Unpaused'}",
+                f"License key `{target}` is now **{'PAUSED' if want_pause else 'ACTIVE'}**.",
+                0xF59E0B if want_pause else 0x22C55E,
+            ))
+        cred = db.get_credential_by_username(app_id, target)
+        if cred:
+            db.set_auth_credential_active(int(cred["id"]), 0 if want_pause else 1)
+            return _reply(_embed(
+                f"User {'Paused' if want_pause else 'Resumed'}",
+                f"User `{target}` is now **{'PAUSED' if want_pause else 'ACTIVE'}**.",
+                0xF59E0B if want_pause else 0x22C55E,
+            ))
+        return _reply(_embed("Not Found", f"No key or user `{target}` found in `{display_app}`.", 0xEF4444), ephemeral=True)
+
+    # ── /extendkey ──
+    if cmd == "extendkey":
+        target = str(opts.get("target") or "").strip()
         days = max(1, min(3650, int(opts.get("days") or 30)))
-        if not username or not password:
-            return _reply(_embed("Invalid Input", "Username and password are required.", 0xEF4444), ephemeral=True)
-        if db.get_credential_by_username(app_id, username):
-            return _reply(_embed("Already Exists", f"User `{username}` already exists in `{display_app}`.", 0xF59E0B), ephemeral=True)
-        db.create_auth_credential(
-            owner_user_id=app_owner_id,
-            application_id=app_id,
-            username=username,
-            password=password,
-            days=days,
-            hwid="none",
-            notes=f"Created via Discord Bot ({d_name})",
-        )
-        return _reply(_embed(
-            "User Account Created",
-            f"Account `{username}` created in `{display_app}`.",
-            0x22C55E,
-            fields=[
-                {"name": "Username", "value": f"`{username}`", "inline": True},
-                {"name": "Password", "value": f"`{password}`", "inline": True},
-                {"name": "Duration", "value": f"`{days} Days`", "inline": True},
-            ],
-        ))
+        krow = db.get_license_key_by_value(target, app_owner_id)
+        if krow and int(krow.get("application_id") or 0) == app_id:
+            db.extend_license_key(int(krow["id"]), app_owner_id, "admin", days)
+            cred_linked = db.get_credential_by_username(app_id, target)
+            if cred_linked:
+                db.extend_auth_credential(int(cred_linked["id"]), app_owner_id, "admin", days)
+            return _reply(_embed("License Key Extended", f"Added **+{days} days** to key `{target}`.", 0x22C55E))
+        cred = db.get_credential_by_username(app_id, target)
+        if cred:
+            db.extend_auth_credential(int(cred["id"]), app_owner_id, "admin", days)
+            return _reply(_embed("Subscription Extended", f"Added **+{days} days** to `{target}`.", 0x22C55E))
+        return _reply(_embed("Not Found", f"No key or user `{target}` found in `{display_app}`.", 0xEF4444), ephemeral=True)
 
-    # ── Credential lookup within selected app ──
+    # ── User-only commands ──
     username = str(opts.get("username") or "").strip()
     cred = db.get_credential_by_username(app_id, username) if username else None
     if not cred:
-        return _reply(_embed("User Not Found", f"User `{username}` not found in `{display_app}`.", 0xEF4444), ephemeral=True)
+        return _reply(_embed("User Not Found", f"No user named `{username}` found in `{display_app}`.", 0xEF4444), ephemeral=True)
 
     if cmd == "resethwid":
         if "anti-crack" in str(cred.get("banned") or "").lower():
             return _reply(_embed("Owner Protected", "Cannot reset HWID on a Security Blacklisted user.", 0xEF4444), ephemeral=True)
-        db.update_credential_hwid(int(cred["id"]), "none")
-        return _reply(_embed("HWID Reset", f"HWID reset & unlocked for `{cred['username']}` in `{display_app}`.", 0x22C55E))
+        db.update_credential_hwid(int(cred["id"]), "single")
+        return _reply(_embed("HWID Reset", f"HWID unlocked & ready to bind next login for `{cred['username']}`.", 0x22C55E))
 
-    if cmd == "extenduser":
-        days = max(1, min(3650, int(opts.get("days") or 30)))
-        db.extend_auth_credential(int(cred["id"]), app_owner_id, "admin", days)
-        return _reply(_embed("Subscription Extended", f"Added **+{days} days** to `{cred['username']}`.", 0x22C55E))
+    if cmd == "banuser":
+        action = str(opts.get("action") or "ban").strip().lower()
+        reason = str(opts.get("reason") or "Banned via Discord Bot").strip()
+        is_banned_now = bool(cred.get("banned"))
+        if action == "ban" and not is_banned_now:
+            db.ban_auth_credential(int(cred["id"]), app_owner_id, "admin", reason=reason)
+            return _reply(_embed("User Banned", f"`{cred['username']}` banned.\nReason: `{reason}`", 0xEF233C))
+        if action == "unban" and is_banned_now:
+            if "anti-crack" in str(cred.get("banned") or "").lower():
+                return _reply(_embed("Owner Protected", "Security Blacklisted users can only be unbanned by Main Owner.", 0xEF4444), ephemeral=True)
+            db.ban_auth_credential(int(cred["id"]), app_owner_id, "admin")
+            return _reply(_embed("User Unbanned", f"`{cred['username']}` has been unbanned and reactivated.", 0x22C55E))
+        return _reply(_embed("No Change", f"User `{cred['username']}` is already {'banned' if is_banned_now else 'unbanned'}.", 0xF59E0B), ephemeral=True)
 
     if cmd == "userinfo":
         is_sec_ban = "anti-crack" in str(cred.get("banned") or "").lower()
-        status_str = "BLACKLISTED" if is_sec_ban else ("Banned" if cred.get("banned") else ("Active" if cred.get("active") else "Paused"))
+        status_str = "BLACKLISTED" if is_sec_ban else (f"Banned ({cred.get('banned')})" if cred.get("banned") else ("Active" if cred.get("active") else "Paused"))
+        hw = cred.get("hwid") or "none"
+        hw_mode = "HWID Lock OFF (Multi-PC)" if hw in ("unlocked", "multi") else hw
         return _reply(_embed(
             f"User Info — {cred['username']}",
             f"Application: **{display_app}**",
@@ -606,17 +745,12 @@ def handle_official_interaction(payload: dict) -> dict:
             fields=[
                 {"name": "Status", "value": f"`{status_str}`", "inline": True},
                 {"name": "Expires At", "value": f"`{cred.get('expires_at') or 'Never'}`", "inline": True},
-                {"name": "HWID", "value": f"`{cred.get('hwid') or 'none'}`", "inline": False},
+                {"name": "HWID", "value": f"`{hw_mode}`", "inline": False},
             ],
         ))
-
-    if cmd == "deluser":
-        db.delete_auth_credential(int(cred["id"]), app_owner_id, "admin")
-        return _reply(_embed("User Deleted", f"Account `{cred['username']}` deleted from `{display_app}`.", 0xEF233C))
 
     return _reply(_embed("Unknown Command", f"Command `/{cmd}` is not recognized. Run `/help`.", 0xF59E0B), ephemeral=True)
 
 
 def handle_interaction(owner_user_id: Optional[int], payload: dict) -> dict:
-    """Route interaction to Official Bot handler."""
     return handle_official_interaction(payload)

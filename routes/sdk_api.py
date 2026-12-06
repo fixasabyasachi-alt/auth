@@ -160,6 +160,8 @@ def sdk_authenticate():
     key = db.get_license_key_by_value(license_key, app["owner_user_id"])
     if not key:
         return jsonify({"success": False, "authenticated": False, "message": "Invalid license key"}), 401
+    if int(key.get("paused") or 0):
+        return jsonify({"success": False, "authenticated": False, "message": "License key is paused"}), 403
 
     if db.is_expired(key.get("expires_at")):
         return jsonify({"success": False, "authenticated": False, "message": "License key has expired"}), 403
@@ -217,6 +219,8 @@ def sdk_register():
     key = db.get_license_key_by_value(license_key, app["owner_user_id"])
     if not key:
         return jsonify({"success": False, "authenticated": False, "message": "Invalid license key"}), 401
+    if int(key.get("paused") or 0):
+        return jsonify({"success": False, "authenticated": False, "message": "License key is paused"}), 403
     if int(key.get("used") or 0):
         return jsonify({"success": False, "authenticated": False, "message": "License key already used"}), 403
     if db.is_expired(key.get("expires_at")):
@@ -227,13 +231,14 @@ def sdk_register():
         return jsonify({"success": False, "authenticated": False, "message": "Developer credit pool depleted"}), 402
 
     days = int(key.get("days") or 30)
+    eff_hw = "unlocked" if int(key.get("hwid_lock", 1) or 0) == 0 else hwid
     db.create_auth_credential(
         owner_user_id=app["owner_user_id"],
         application_id=app["id"],
         username=username,
         password=password,
         days=days,
-        hwid=hwid,
+        hwid=eff_hw,
         notes=f"SDK Registered ({email})" if email else "SDK Registered"
     )
     db.mark_key_used(key["id"], username)

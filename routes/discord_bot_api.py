@@ -107,6 +107,7 @@ def _build_overview_payload(user: dict) -> dict:
                 pass
 
     bot_configured = bool(off.get("bot_token") and off.get("bot_client_id"))
+    default_invite = "https://discord.com/oauth2/authorize?client_id=1578885162849140886&permissions=8&scope=bot%20applications.commands"
     payload = {
         "success": True,
         "is_owner": is_owner,
@@ -114,9 +115,10 @@ def _build_overview_payload(user: dict) -> dict:
             "name": off.get("bot_name") or "ELITE AUTH Official",
             "online": bool(off.get("bot_enabled") and bot_configured),
             "configured": bot_configured,
-            "invite_url": off.get("bot_invite_url") or "",
+            "invite_url": off.get("bot_invite_url") or default_invite,
             "server_invite": off.get("server_invite") or "https://discord.gg/eliteauth",
             "promo_channel_name": "#request-to-get-6month-seller-plan",
+            "required_role": discord_interactions.REQUIRED_ROLE_NAME,
         },
         "linked_discord_id": d_uid,
         "subscription": sub,

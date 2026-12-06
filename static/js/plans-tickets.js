@@ -1368,9 +1368,14 @@
       <div class="ap-card" style="padding:38px 26px; text-align:center; border:1px solid rgba(239,35,60,0.42); max-width:640px; margin:24px auto;">
         <div style="font-size:19px; font-weight:800; color:#fff; margin-bottom:8px;">${apEsc(title)}</div>
         <p style="font-size:13.5px; color:var(--ap-muted); margin:0 auto 20px; max-width:500px; line-height:1.55;">${apEsc(message)}</p>
-        <button type="button" class="ap-btn ap-btn-primary" onclick="apNav('tickets', document.getElementById('ap-nav-tickets')); setTimeout(()=>window.apOpenCreateTicketModal && apOpenCreateTicketModal('${apAttr(targetPlan || 'Developer')}'), 200);">
-          Upgrade to ${apEsc(targetPlan || 'Developer')} Plan →
-        </button>
+        <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+          <button type="button" class="ap-btn ap-btn-primary" onclick="apNav('plans', document.getElementById('ap-nav-plans'))">
+            Buy ${apEsc(targetPlan || 'Developer')} Plan →
+          </button>
+          <button type="button" class="ap-btn ap-btn-ghost" onclick="apNav('tickets', document.getElementById('ap-nav-tickets')); setTimeout(()=>window.apOpenCreateTicketModal && apOpenCreateTicketModal('${apAttr(targetPlan || 'Developer')}'), 200);">
+            Open Buy Ticket
+          </button>
+        </div>
       </div>
     `;
   }
