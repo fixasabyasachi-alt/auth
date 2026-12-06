@@ -2302,10 +2302,13 @@ def resolve_discord_managed_app_for_exec(
             active_id = int(get_discord_guild_settings(g_id).get("active_managed_app_id") or 0)
             if active_id:
                 chosen = next((dict(r) for r in rows if int(r["id"]) == active_id), None)
-        if not chosen and len(rows) == 1:
-            chosen = dict(rows[0])
-        if not chosen:
-            return False, "Multiple applications found. Run `/select_application` first or pass `app`.", None
+            if not chosen:
+                return False, "Select an application first using `/select_application` or pass `app`.", None
+        else:
+            if len(rows) == 1:
+                chosen = dict(rows[0])
+            if not chosen:
+                return False, "Multiple applications found. Run `/select_application` first or pass `app`.", None
     else:
         for r in rows:
             if str(r["id"]) == q or str(r["custom_name"]).strip().lower() == q or str(r["application_id"]) == q:

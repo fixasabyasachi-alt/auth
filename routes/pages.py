@@ -101,6 +101,67 @@ def dashboard_page(subpath=""):
         apps = db.list_applications(user["id"], user["role"])
         initial_tickets = db.list_tickets(user["id"], user["role"])
     initial_owner_policy = None
+    initial_dash = {}
+    if not is_team:
+        role_l = (user.get("role") or "free_user").lower()
+        try:
+            from services.sdk_generator import list_languages
+            initial_dash["sdk_languages"] = {"success": True, "data": list_languages()}
+        except Exception:
+            pass
+        try:
+            if role_l != "superadmin" and (sub_info.get("is_expired") or not sub_info.get("variables_active")):
+                initial_dash["variables"] = {
+                    "success": True,
+                    "variables_locked": True,
+                    "data": [],
+                    "message": "Variables Management requires Developer Plan (₹150/30d) or Seller Plan (₹399/30d).",
+                }
+            else:
+                initial_dash["variables"] = {
+                    "success": True,
+                    "variables_locked": False,
+                    "data": db.list_app_variables(user["id"], user["role"]),
+                }
+        except Exception:
+            pass
+        try:
+            if role_l != "superadmin" and (sub_info.get("is_expired") or not sub_info.get("blacklists_active")):
+                initial_dash["security_rules"] = {
+                    "success": True,
+                    "rules_locked": True,
+                    "data": [],
+                    "message": "Blacklists & Whitelists require Developer Plan (₹150/30d) or Seller Plan (₹399/30d).",
+                }
+            else:
+                rules = db.list_access_rules(user["id"], user["role"])
+                for r in rules:
+                    rsn = str(r.get("reason") or "")
+                    is_sys = "anti-crack" in rsn.lower()
+                    r["is_system_protected"] = is_sys
+                    if is_sys and role_l != "superadmin":
+                        r["reason"] = "Security Blacklist (Owner Protected)"
+                initial_dash["security_rules"] = {"success": True, "rules_locked": False, "data": rules}
+        except Exception:
+            pass
+        try:
+            if role_l != "superadmin" and (sub_info.get("is_expired") or not sub_info.get("file_management_active")):
+                initial_dash["files"] = {
+                    "success": True,
+                    "files_locked": True,
+                    "files": [],
+                    "message": "File Management is not included in Free Trial. Upgrade to Developer Plan (₹150/30d) or Seller Plan (₹399/30d) to unlock Files.",
+                }
+            else:
+                from routes.files_api import _enrich_file
+                raw_files = db.list_user_files(user["id"], user["role"])
+                initial_dash["files"] = {
+                    "success": True,
+                    "files_locked": False,
+                    "files": [_enrich_file(dict(f)) for f in raw_files],
+                }
+        except Exception:
+            pass
     if not is_team and (user.get("role") or "").lower() == "superadmin":
         try:
             pol = db.get_owner_control_state()
@@ -123,6 +184,31 @@ def dashboard_page(subpath=""):
             }
         except Exception:
             initial_owner_policy = None
+        try:
+            from services import anti_crack
+            ac_apps = []
+            for a in apps:
+                cfg = anti_crack.get_app_anti_crack_config(a)
+                ac_apps.append({
+                    "id": a["id"],
+                    "name": a["name"],
+                    "app_id": a.get("app_id", ""),
+                    "owner_username": a.get("owner_username") or "Owner",
+                    "anti_crack_enabled": cfg["enabled"],
+                    "anti_crack_auto_ban": cfg["auto_ban"],
+                    "anti_crack_custom_tools": cfg["custom_tools"],
+                    "total_signatures": len(cfg["signatures"]),
+                })
+            initial_dash["anti_crack"] = {
+                "success": True,
+                "apps": ac_apps,
+                "global_custom_tools": db.get_setting("global_anti_crack_custom_tools", ""),
+                "categories": anti_crack.DEFAULT_SIGNATURE_CATEGORIES,
+                "total_default_signatures": len(anti_crack.DEFAULT_CRACKER_SIGNATURES),
+                "logs": db.list_anti_crack_logs(user["id"], user["role"], limit=200),
+            }
+        except Exception:
+            pass
     return render_template(
         "dashboard.html",
         user=user_dict,
@@ -130,6 +216,7 @@ def dashboard_page(subpath=""):
         initial_plans=list(db.PLAN_CATALOG.values()),
         initial_tickets=initial_tickets,
         initial_owner_policy=initial_owner_policy,
+        initial_dash=initial_dash,
         server_base_url=_server_base_url(),
         tab_nonce=tab_nonce,
         is_fresh_login=is_fresh_login,

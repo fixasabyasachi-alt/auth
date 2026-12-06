@@ -66,14 +66,10 @@ OPT_CHANNEL = 7
 
 SLASH_COMMANDS: list[dict[str, Any]] = [
     {
-        "name": "help",
-        "description": "Show ELITE AUTH Official Discord Bot setup & commands",
-    },
-    {
-        "name": "set_channel",
-        "description": "Lock bot commands in this server to a specific admin channel",
+        "name": "select_application",
+        "description": "Select the active application for key generation & user commands",
         "options": [
-            {"name": "channel", "description": "Channel to allow commands in (defaults to current channel)", "type": OPT_CHANNEL, "required": False},
+            {"name": "app", "description": "Application to activate", "type": OPT_STRING, "required": True, "autocomplete": True},
         ],
     },
     {
@@ -82,24 +78,6 @@ SLASH_COMMANDS: list[dict[str, Any]] = [
         "options": [
             {"name": "name", "description": "Custom display name for this application", "type": OPT_STRING, "required": True},
             {"name": "seller_key", "description": "Your ELITE AUTH Seller API key", "type": OPT_STRING, "required": True},
-        ],
-    },
-    {
-        "name": "remove_application",
-        "description": "Remove an added application from this server",
-        "options": [
-            {"name": "app", "description": "Select application to remove", "type": OPT_STRING, "required": True, "autocomplete": True},
-        ],
-    },
-    {
-        "name": "applications",
-        "description": "List all Seller API applications registered in this server",
-    },
-    {
-        "name": "select_application",
-        "description": "Select the active application for key generation & user commands",
-        "options": [
-            {"name": "app", "description": "Application to activate", "type": OPT_STRING, "required": True, "autocomplete": True},
         ],
     },
     {
@@ -113,6 +91,55 @@ SLASH_COMMANDS: list[dict[str, Any]] = [
             {"name": "hwid_lock", "description": "Enable HWID Lock (True = ON, False = OFF/Multi-PC)", "type": OPT_BOOLEAN, "required": False},
             {"name": "app", "description": "Optional app override (defaults to /select_application)", "type": OPT_STRING, "required": False, "autocomplete": True},
         ],
+    },
+    {
+        "name": "resethwid",
+        "description": "Reset & unlock HWID for a user account",
+        "options": [
+            {"name": "username", "description": "Username to reset HWID for", "type": OPT_STRING, "required": True},
+            {"name": "app", "description": "Optional app override", "type": OPT_STRING, "required": False, "autocomplete": True},
+        ],
+    },
+    {
+        "name": "banuser",
+        "description": "Ban or unban a user account in your selected application",
+        "options": [
+            {"name": "username", "description": "Username to ban/unban", "type": OPT_STRING, "required": True},
+            {
+                "name": "action",
+                "description": "Ban or Unban",
+                "type": OPT_STRING,
+                "required": True,
+                "choices": [
+                    {"name": "Ban User", "value": "ban"},
+                    {"name": "Unban User", "value": "unban"},
+                ],
+            },
+            {"name": "reason", "description": "Optional ban reason", "type": OPT_STRING, "required": False},
+            {"name": "app", "description": "Optional app override", "type": OPT_STRING, "required": False, "autocomplete": True},
+        ],
+    },
+    {
+        "name": "help",
+        "description": "Show ELITE AUTH Official Discord Bot setup & commands",
+    },
+    {
+        "name": "set_channel",
+        "description": "Lock bot commands in this server to a specific admin channel",
+        "options": [
+            {"name": "channel", "description": "Channel to allow commands in (defaults to current channel)", "type": OPT_CHANNEL, "required": False},
+        ],
+    },
+    {
+        "name": "remove_application",
+        "description": "Remove an added application from this server",
+        "options": [
+            {"name": "app", "description": "Select application to remove", "type": OPT_STRING, "required": True, "autocomplete": True},
+        ],
+    },
+    {
+        "name": "applications",
+        "description": "List all Seller API applications registered in this server",
     },
     {
         "name": "delkey",
@@ -146,33 +173,6 @@ SLASH_COMMANDS: list[dict[str, Any]] = [
         "options": [
             {"name": "target", "description": "License key or username", "type": OPT_STRING, "required": True},
             {"name": "days", "description": "Extra days to add", "type": OPT_INTEGER, "required": True, "min_value": 1, "max_value": 3650},
-            {"name": "app", "description": "Optional app override", "type": OPT_STRING, "required": False, "autocomplete": True},
-        ],
-    },
-    {
-        "name": "resethwid",
-        "description": "Reset & unlock HWID for a user account",
-        "options": [
-            {"name": "username", "description": "Username to reset HWID for", "type": OPT_STRING, "required": True},
-            {"name": "app", "description": "Optional app override", "type": OPT_STRING, "required": False, "autocomplete": True},
-        ],
-    },
-    {
-        "name": "banuser",
-        "description": "Ban or unban a user account in your selected application",
-        "options": [
-            {"name": "username", "description": "Username to ban/unban", "type": OPT_STRING, "required": True},
-            {
-                "name": "action",
-                "description": "Ban or Unban",
-                "type": OPT_STRING,
-                "required": True,
-                "choices": [
-                    {"name": "Ban User", "value": "ban"},
-                    {"name": "Unban User", "value": "unban"},
-                ],
-            },
-            {"name": "reason", "description": "Optional ban reason", "type": OPT_STRING, "required": False},
             {"name": "app", "description": "Optional app override", "type": OPT_STRING, "required": False, "autocomplete": True},
         ],
     },
@@ -694,6 +694,10 @@ def handle_official_interaction(payload: dict) -> dict:
     app_owner_id = int(resolved["owner_user_id"])
     display_app = f"{resolved['custom_name']} ({resolved['app_name']})"
 
+    def _clear_active_app():
+        if g_id:
+            db.set_discord_guild_active_app(g_id, 0, actor_discord_id=d_uid)
+
     # ── /genkey ──
     if cmd == "genkey":
         days = max(1, min(3650, int(opts.get("days") or 30)))
@@ -717,9 +721,10 @@ def handle_official_interaction(payload: dict) -> dict:
                 hwid=initial_hw,
                 notes=f"Created via Discord Bot ({d_name})",
             )
+            _clear_active_app()
             return _reply(_embed(
                 "User Account Generated",
-                f"Created in **{display_app}**",
+                f"Created in **{display_app}**\n*Active app cleared — run `/select_application` before your next command.*",
                 0x22C55E,
                 fields=[
                     {"name": "Username", "value": f"`{username}`", "inline": True},
@@ -739,10 +744,11 @@ def handle_official_interaction(payload: dict) -> dict:
             )["key_value"]
             for _ in range(count)
         ]
+        _clear_active_app()
         key_block = "\n".join(created_keys)
         return _reply(_embed(
             f"Generated {len(created_keys)} License Key(s)",
-            f"```\n{key_block}\n```",
+            f"```\n{key_block}\n```\n*Active app cleared — run `/select_application` before your next command.*",
             0x22C55E,
             fields=[
                 {"name": "Application", "value": f"`{display_app}`", "inline": True},
@@ -757,10 +763,12 @@ def handle_official_interaction(payload: dict) -> dict:
         krow = db.get_license_key_by_value(target, app_owner_id)
         if krow and int(krow.get("application_id") or 0) == app_id:
             db.delete_license_key(int(krow["id"]))
+            _clear_active_app()
             return _reply(_embed("License Key Deleted", f"Key `{target}` deleted from `{display_app}`.", 0xEF233C))
         cred = db.get_credential_by_username(app_id, target)
         if cred:
             db.delete_auth_credential(int(cred["id"]), app_owner_id, "admin")
+            _clear_active_app()
             return _reply(_embed("User Account Deleted", f"User `{target}` deleted from `{display_app}`.", 0xEF233C))
         return _reply(_embed("Not Found", f"No key or user `{target}` found in `{display_app}`.", 0xEF4444), ephemeral=True)
 
@@ -775,6 +783,7 @@ def handle_official_interaction(payload: dict) -> dict:
             cred_linked = db.get_credential_by_username(app_id, target)
             if cred_linked:
                 db.set_auth_credential_active(int(cred_linked["id"]), 0 if want_pause else 1)
+            _clear_active_app()
             return _reply(_embed(
                 f"Key {'Paused' if want_pause else 'Unpaused'}",
                 f"License key `{target}` is now **{'PAUSED' if want_pause else 'ACTIVE'}**.",
@@ -783,6 +792,7 @@ def handle_official_interaction(payload: dict) -> dict:
         cred = db.get_credential_by_username(app_id, target)
         if cred:
             db.set_auth_credential_active(int(cred["id"]), 0 if want_pause else 1)
+            _clear_active_app()
             return _reply(_embed(
                 f"User {'Paused' if want_pause else 'Resumed'}",
                 f"User `{target}` is now **{'PAUSED' if want_pause else 'ACTIVE'}**.",
@@ -800,10 +810,12 @@ def handle_official_interaction(payload: dict) -> dict:
             cred_linked = db.get_credential_by_username(app_id, target)
             if cred_linked:
                 db.extend_auth_credential(int(cred_linked["id"]), app_owner_id, "admin", days)
+            _clear_active_app()
             return _reply(_embed("License Key Extended", f"Added **+{days} days** to key `{target}`.", 0x22C55E))
         cred = db.get_credential_by_username(app_id, target)
         if cred:
             db.extend_auth_credential(int(cred["id"]), app_owner_id, "admin", days)
+            _clear_active_app()
             return _reply(_embed("Subscription Extended", f"Added **+{days} days** to `{target}`.", 0x22C55E))
         return _reply(_embed("Not Found", f"No key or user `{target}` found in `{display_app}`.", 0xEF4444), ephemeral=True)
 
@@ -817,6 +829,7 @@ def handle_official_interaction(payload: dict) -> dict:
         if "anti-crack" in str(cred.get("banned") or "").lower():
             return _reply(_embed("Owner Protected", "Cannot reset HWID on a Security Blacklisted user.", 0xEF4444), ephemeral=True)
         db.update_credential_hwid(int(cred["id"]), "single")
+        _clear_active_app()
         return _reply(_embed("HWID Reset", f"HWID unlocked & ready to bind next login for `{cred['username']}`.", 0x22C55E))
 
     if cmd == "banuser":
@@ -825,11 +838,13 @@ def handle_official_interaction(payload: dict) -> dict:
         is_banned_now = bool(cred.get("banned"))
         if action == "ban" and not is_banned_now:
             db.ban_auth_credential(int(cred["id"]), app_owner_id, "admin", reason=reason)
+            _clear_active_app()
             return _reply(_embed("User Banned", f"`{cred['username']}` banned.\nReason: `{reason}`", 0xEF233C))
         if action == "unban" and is_banned_now:
             if "anti-crack" in str(cred.get("banned") or "").lower():
                 return _reply(_embed("Owner Protected", "Security Blacklisted users can only be unbanned by Main Owner.", 0xEF4444), ephemeral=True)
             db.ban_auth_credential(int(cred["id"]), app_owner_id, "admin")
+            _clear_active_app()
             return _reply(_embed("User Unbanned", f"`{cred['username']}` has been unbanned and reactivated.", 0x22C55E))
         return _reply(_embed("No Change", f"User `{cred['username']}` is already {'banned' if is_banned_now else 'unbanned'}.", 0xF59E0B), ephemeral=True)
 

@@ -127,7 +127,7 @@ async def on_ready():
     try:
         await client.change_presence(
             status=discord.Status.online,
-            activity=discord.Activity(type=discord.ActivityType.watching, name="ELITE AUTH | eliteauth.online"),
+            activity=discord.Activity(type=discord.ActivityType.competing, name="ELITEAUTH.online"),
         )
     except Exception:
         pass

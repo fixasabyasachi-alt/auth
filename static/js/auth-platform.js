@@ -8,7 +8,7 @@ let apAppSearchQuery = '';
 let apActiveIntegrationTab = 'csharp';
 const AP = '/api/auth-platform';
 const _apGetCache = new Map();
-const _AP_CACHE_TTL_MS = 30000;
+const _AP_CACHE_TTL_MS = 180000;
 window.apClearApiCache = function () { _apGetCache.clear(); };
 // Pre-warm GET cache from server-injected initial payload for 0ms instant navigation
 try {
@@ -25,6 +25,14 @@ try {
   }
   if (window.INITIAL_OWNER_POLICY && typeof window.INITIAL_OWNER_POLICY === 'object') {
     _apGetCache.set('/owner-controls', { ts: _nowTs, data: { success: true, policy: window.INITIAL_OWNER_POLICY } });
+  }
+  if (window.INITIAL_DASH && typeof window.INITIAL_DASH === 'object') {
+    const _d = window.INITIAL_DASH;
+    if (_d.sdk_languages) _apGetCache.set('/sdk/languages', { ts: _nowTs, data: _d.sdk_languages });
+    if (_d.variables) _apGetCache.set('/variables', { ts: _nowTs, data: _d.variables });
+    if (_d.security_rules) _apGetCache.set('/security-rules', { ts: _nowTs, data: _d.security_rules });
+    if (_d.files) _apGetCache.set('/files', { ts: _nowTs, data: _d.files });
+    if (_d.anti_crack) _apGetCache.set('/anti-crack', { ts: _nowTs, data: _d.anti_crack });
   }
 } catch (_) {}
 
@@ -323,7 +331,7 @@ async function apRenderPage(page) {
   const c = document.getElementById('ap-content');
   if (!c) return;
   const myToken = ++_apRenderToken;
-  const instantPages = new Set(['applications', 'plans', 'tickets', 'ticket-history', 'examples', 'ap-integration', 'settings', 'owner-controls']);
+  const instantPages = new Set(['applications', 'plans', 'tickets', 'ticket-history', 'examples', 'ap-integration', 'settings', 'owner-controls', 'variables', 'security-rules', 'sdk', 'files', 'anti-crack']);
   let spinnerTimer = null;
   if (!instantPages.has(page)) {
     spinnerTimer = setTimeout(() => {
@@ -1093,7 +1101,7 @@ async function apOpenApp(appId, tab = 'overview') {
 
         ${canSettings ? `
           <div class="app-ws-tab ${tab === 'settings' ? 'active' : ''}" data-tab="settings" onclick="apSwitchAppTab('settings', this)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             Settings
           </div>
         ` : ''}
@@ -1247,7 +1255,7 @@ async function apRenderAppOverview(app) {
         <div class="app-ql-card" onclick="apSwitchAppTab('settings');">
           <div>
             <div class="app-ql-icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="28" height="28"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="28" height="28"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             </div>
             <div class="app-ql-title">App Settings</div>
             <div class="app-ql-desc">Configure application security, HWID lock policies, and app details.</div>
@@ -1847,12 +1855,16 @@ let apGlobalFilesApps = [];
 async function apFilesPage() {
   const c = document.getElementById('ap-content');
   if (!c) return;
-  c.innerHTML = `<div class="ap-loading"><div class="ap-spinner"></div></div>`;
 
   const [filesRes, appsRes] = await Promise.all([
     apFetch('/files'),
     apFetch('/applications')
   ]);
+
+  if (!filesRes || (filesRes.success === false && !filesRes.files_locked)) {
+    c.innerHTML = `<div class="ap-card" style="padding:24px;text-align:center;max-width:540px;margin:24px auto;"><div class="ap-card-title" style="color:var(--ap-red);margin-bottom:6px;">Files Unavailable</div><div class="ap-card-sub" style="margin-bottom:14px;">${apEsc((filesRes && filesRes.message) || 'Failed to load files.')}</div><button type="button" class="ap-btn ap-btn-primary" onclick="apClearApiCache(); apFilesPage()">Retry</button></div>`;
+    return;
+  }
 
   if (filesRes && filesRes.files_locked) {
     c.innerHTML = `
@@ -4809,10 +4821,12 @@ async function apSdkAppChanged(appId) {
 
 async function apSdk() {
   const [langsRes, appsRes] = await Promise.all([apFetch('/sdk/languages'), apFetch('/applications')]);
-  let langs = langsRes.data || [];
+  let langs = Array.isArray(langsRes.data) && langsRes.data.length > 0
+    ? langsRes.data
+    : ['cpp', 'python', 'csharp', 'java', 'lua', 'powershell'];
   const apps  = appsRes.data || [];
   if (apps.length > 0) apAppsList = apps;
-  
+
   const langInfo = {
     all:        { icon: '📦', label: 'All SDKs',   ext: 'zip' },
     python:     { icon: '🐍', label: 'Python',     ext: 'py' },
@@ -8338,7 +8352,6 @@ let _apBotLogsTimer = null;
 async function apDiscordBotPage() {
   const c = document.getElementById('ap-content');
   if (!c) return;
-  c.innerHTML = `<div class="ap-loading"><div class="ap-spinner"></div></div>`;
 
   if (_apBotLogsTimer) {
     clearInterval(_apBotLogsTimer);
@@ -8350,6 +8363,11 @@ async function apDiscordBotPage() {
     data = (await apFetch('/discord-bot')) || {};
   } catch (e) {
     console.error('Failed to load Discord bot overview:', e);
+    data = { success: false, message: (e && e.message) || 'Network timeout loading Discord Bot.' };
+  }
+  if (!data || data.success === false) {
+    c.innerHTML = `<div class="ap-card" style="padding:24px;text-align:center;max-width:540px;margin:24px auto;"><div class="ap-card-title" style="color:var(--ap-red);margin-bottom:6px;">Discord Bot Unavailable</div><div class="ap-card-sub" style="margin-bottom:14px;">${apEsc((data && data.message) || 'Failed to load Discord Bot settings.')}</div><button type="button" class="ap-btn ap-btn-primary" onclick="apClearApiCache(); apDiscordBotPage()">Retry</button></div>`;
+    return;
   }
 
   const bot = data.official_bot || {};
