@@ -8341,7 +8341,7 @@ async function apDiscordBotPage() {
   const logs = data.logs || [];
   const canUseBot = Boolean(data.is_owner || sub.seller_api_active);
   const inviteUrl = bot.invite_url || 'https://discord.com/oauth2/authorize?client_id=1578885162849140886&permissions=8&integration_type=0&scope=bot%20applications.commands';
-  const serverInvite = bot.server_invite || 'https://discord.gg/eliteauth';
+  const serverInvite = bot.server_invite || 'https://discord.gg/FaGsjCRHfZ';
 
   // Free / Non-Seller User View: Join Discord Server + Buy Seller Plan + Free 6-Month Seller Plan Requirements
   if (!canUseBot) {
@@ -8413,7 +8413,7 @@ async function apDiscordBotPage() {
     return;
   }
 
-  // Seller Plan & Main Owner View: Add Bot in Server + ELITE_AUTH Role + /set_channel + /add_application + Slash Commands
+  // Seller Plan & Main Owner View: Add Bot in Server + ELITE AUTH Role + /set_channel + /add_application + Slash Commands
   const isOnline = Boolean(bot.online);
   const statusBadge = isOnline
     ? `<span class="ap-badge ap-badge-green" style="padding:5px 12px; font-size:12px; font-weight:700;">🟢 Official Bot Live (${apEsc(bot.name || 'ELITE AUTH')})</span>`
@@ -8465,8 +8465,8 @@ async function apDiscordBotPage() {
                 <div style="color:#94a3b8; margin-top:3px;">Click <strong>Add Bot in Server</strong> above and authorize ELITE AUTH Bot in your Discord server.</div>
               </div>
               <div style="padding:10px 12px; border-radius:10px; background:rgba(0,0,0,0.32); border:1px solid rgba(255,255,255,0.07);">
-                <strong style="color:#ff4d6d;">Step 2: Create <code>ELITE_AUTH</code> Role (Exact Uppercase)</strong>
-                <div style="color:#94a3b8; margin-top:3px;">In your Discord Server Settings → Roles, create a role named exactly <code>ELITE_AUTH</code> and assign it to yourself. Only <code>ELITE_AUTH</code> role members can execute bot commands!</div>
+                <strong style="color:#ff4d6d;">Step 2: Create <code>ELITE AUTH</code> Role (Exact Uppercase)</strong>
+                <div style="color:#94a3b8; margin-top:3px;">In your Discord Server Settings → Roles, create a role named exactly <code>ELITE AUTH</code> and assign it to yourself. Only <code>ELITE AUTH</code> role members can execute bot commands!</div>
               </div>
               <div style="padding:10px 12px; border-radius:10px; background:rgba(0,0,0,0.32); border:1px solid rgba(255,255,255,0.07);">
                 <strong style="color:#22c55e;">Step 3: Lock Admin Channel (<code>/set_channel</code>)</strong>
@@ -8575,7 +8575,7 @@ function apRenderOwnerDiscordConfigCard(ownerConf, logs) {
         </div>
         <div>
           <label style="display:block; font-size:12px; font-weight:700; color:#f1f5f9; margin-bottom:5px;">Official ELITE AUTH Server Invite URL</label>
-          <input type="text" id="owner-server-invite" class="ap-input" value="${apAttr(ownerConf.server_invite || 'https://discord.gg/eliteauth')}" placeholder="https://discord.gg/your-invite"/>
+          <input type="text" id="owner-server-invite" class="ap-input" value="${apAttr(ownerConf.server_invite || 'https://discord.gg/FaGsjCRHfZ')}" placeholder="https://discord.gg/your-invite"/>
         </div>
         <div>
           <label style="display:block; font-size:12px; font-weight:700; color:#f1f5f9; margin-bottom:5px;">Official Server (Guild) ID</label>

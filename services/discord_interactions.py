@@ -22,7 +22,7 @@ import requests
 from database import db
 
 DISCORD_API = "https://discord.com/api/v10"
-REQUIRED_ROLE_NAME = "ELITE_AUTH"
+REQUIRED_ROLE_NAME = "ELITE AUTH"
 
 _OWNER_BOT_LOGS: dict[int, list[dict[str, str]]] = {}
 _MAX_OWNER_LOGS = 60
@@ -243,11 +243,11 @@ def _get_guild_roles_map(guild_id: str, bot_token: str, force_refresh: bool = Fa
         resp = requests.get(
             f"{DISCORD_API}/guilds/{guild_id}/roles",
             headers={"Authorization": f"Bot {bot_token}"},
-            timeout=6,
+            timeout=1.8,
         )
         if resp.status_code == 200 and isinstance(resp.json(), list):
             rmap = {str(r["id"]): str(r.get("name") or "") for r in resp.json() if r.get("id")}
-            _GUILD_ROLES_CACHE[guild_id] = (now + 60.0, rmap)
+            _GUILD_ROLES_CACHE[guild_id] = (now + 300.0, rmap)
             return rmap
     except Exception:
         pass
@@ -325,6 +325,7 @@ def sync_official_slash_commands() -> tuple[bool, str, dict]:
             "bot_enabled": True,
         })
 
+        # Register ONLY Global slash commands (prevents duplicate commands in Official Guild)
         synced_targets = []
         r_glob = requests.put(
             f"{DISCORD_API}/applications/{app_id}/commands",
@@ -335,16 +336,18 @@ def sync_official_slash_commands() -> tuple[bool, str, dict]:
         if r_glob.status_code in (200, 201):
             synced_targets.append("Global")
 
+        # Clear any legacy guild-scoped commands so commands never appear twice
         guild_id = (updated.get("guild_id") or "").strip()
         if guild_id:
-            r_guild = requests.put(
-                f"{DISCORD_API}/applications/{app_id}/guilds/{guild_id}/commands",
-                headers=headers,
-                json=SLASH_COMMANDS,
-                timeout=12,
-            )
-            if r_guild.status_code in (200, 201):
-                synced_targets.append(f"Official Server {guild_id}")
+            try:
+                requests.put(
+                    f"{DISCORD_API}/applications/{app_id}/guilds/{guild_id}/commands",
+                    headers=headers,
+                    json=[],
+                    timeout=8,
+                )
+            except Exception:
+                pass
 
         if not synced_targets:
             add_owner_log(1, "error", f"Official slash command sync failed ({r_glob.status_code})")

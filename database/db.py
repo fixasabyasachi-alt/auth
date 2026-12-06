@@ -1813,7 +1813,7 @@ def get_official_discord_settings() -> dict:
         worker_secret = secrets.token_urlsafe(32)
         set_setting("official_discord_worker_secret", worker_secret)
     return {
-        "server_invite": (_SETTINGS_CACHE.get("official_discord_server_invite") or "https://discord.gg/eliteauth").strip(),
+        "server_invite": (_SETTINGS_CACHE.get("official_discord_server_invite") or "https://discord.gg/FaGsjCRHfZ").strip(),
         "bot_token": (_SETTINGS_CACHE.get("official_discord_bot_token") or "").strip(),
         "bot_client_id": client_id,
         "bot_public_key": (_SETTINGS_CACHE.get("official_discord_bot_public_key") or "").strip(),
@@ -1831,7 +1831,7 @@ def save_official_discord_settings(data: dict) -> dict:
     """Persist Owner-only Official ELITE AUTH Discord Bot settings."""
     curr = get_official_discord_settings()
     if "server_invite" in data:
-        set_setting("official_discord_server_invite", (data.get("server_invite") or "https://discord.gg/eliteauth").strip())
+        set_setting("official_discord_server_invite", (data.get("server_invite") or "https://discord.gg/FaGsjCRHfZ").strip())
     if "bot_token" in data:
         tok = (data.get("bot_token") or "").strip()
         if tok and "••" not in tok:

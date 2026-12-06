@@ -116,7 +116,7 @@ def _build_overview_payload(user: dict) -> dict:
             "online": bool(off.get("bot_enabled") and bot_configured),
             "configured": bot_configured,
             "invite_url": off.get("bot_invite_url") or default_invite,
-            "server_invite": off.get("server_invite") or "https://discord.gg/eliteauth",
+            "server_invite": off.get("server_invite") or "https://discord.gg/FaGsjCRHfZ",
             "promo_channel_name": "#request-to-get-6month-seller-plan",
             "required_role": discord_interactions.REQUIRED_ROLE_NAME,
         },
@@ -137,7 +137,7 @@ def _build_overview_payload(user: dict) -> dict:
             "bot_public_key": off.get("bot_public_key") or "",
             "bot_name": off.get("bot_name") or "ELITE AUTH Official",
             "bot_invite_url": off.get("bot_invite_url") or "",
-            "server_invite": off.get("server_invite") or "https://discord.gg/eliteauth",
+            "server_invite": off.get("server_invite") or "https://discord.gg/FaGsjCRHfZ",
             "guild_id": off.get("guild_id") or "",
             "promo_channel_id": off.get("promo_channel_id") or "",
             "bot_enabled": bool(off.get("bot_enabled")),
@@ -459,15 +459,10 @@ def discord_interactions_endpoint(owner_id=None):
     if int(payload.get("type") or 0) == discord_interactions.INTERACTION_PING:
         return jsonify({"type": discord_interactions.CALLBACK_PONG}), 200
 
-    # For slash commands on Vercel, refresh DB from MongoDB if stale so guild configs & Seller keys are fresh
-    if os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
-        try:
-            from services import mongo_persistence
-            if mongo_persistence.refresh_from_mongo_if_newer(15.0):
-                db.invalidate_settings_cache()
-        except Exception:
-            pass
-
     result = discord_interactions.handle_official_interaction(payload)
-    _sync_db_async()
+    # Only mark dirty/sync if a mutation occurred (read-only commands stay <0.4s)
+    itype = int(payload.get("type") or 0)
+    cmd_name = str((payload.get("data") or {}).get("name") or "").strip().lower()
+    if itype == discord_interactions.INTERACTION_APPLICATION_COMMAND and cmd_name not in ("help", "applications", "userinfo"):
+        _sync_db_async()
     return jsonify(result), 200
