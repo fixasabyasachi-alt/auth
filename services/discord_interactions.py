@@ -371,14 +371,34 @@ def extract_email_candidate(text: str) -> str:
 def add_discord_reaction(bot_token: str, channel_id: str, message_id: str, emoji: str) -> bool:
     if not (bot_token and channel_id and message_id and emoji):
         return False
-    encoded = quote(emoji, safe="")
+    clean = emoji.strip()
+    is_custom = False
+    if clean.startswith("<") and clean.endswith(">"):
+        inner = clean[1:-1]
+        if inner.startswith("a:"):
+            inner = inner[2:]
+        elif inner.startswith(":"):
+            inner = inner[1:]
+        clean = inner
+        is_custom = True
+    encoded = quote(clean, safe=":" if is_custom else "")
     try:
         r = requests.put(
             f"{DISCORD_API}/channels/{channel_id}/messages/{message_id}/reactions/{encoded}/@me",
             headers={"Authorization": f"Bot {bot_token}"},
             timeout=8,
         )
-        return r.status_code in (200, 204)
+        if r.status_code in (200, 204):
+            return True
+        if is_custom:
+            fallback = "✅" if ("rocket" in clean.lower() or "1579085600647151726" in clean) else "❌"
+            r2 = requests.put(
+                f"{DISCORD_API}/channels/{channel_id}/messages/{message_id}/reactions/{quote(fallback, safe='')}/@me",
+                headers={"Authorization": f"Bot {bot_token}"},
+                timeout=8,
+            )
+            return r2.status_code in (200, 204)
+        return False
     except Exception:
         return False
 
@@ -480,7 +500,13 @@ def poll_official_promo_channel() -> dict:
             continue
 
         reactions = msg.get("reactions") or []
-        already_reacted = any(r.get("me") and (r.get("emoji") or {}).get("name") in ("✅", "❌") for r in reactions)
+        already_reacted = any(
+            r.get("me") and (
+                (r.get("emoji") or {}).get("name") in ("✅", "❌", "Rocket", "ban")
+                or str((r.get("emoji") or {}).get("id") or "") in ("1579085600647151726", "1579086092760784960")
+            )
+            for r in reactions
+        )
         if already_reacted:
             continue
 

@@ -2282,6 +2282,10 @@ def delete_discord_managed_app(
     return True
 
 
+DISCORD_PROMO_OK_EMOJI = "<a:Rocket:1579085600647151726>"
+DISCORD_PROMO_FAIL_EMOJI = "<a:ban:1579086092760784960>"
+
+
 def claim_discord_free_seller_plan(
     *,
     discord_user_id: str,
@@ -2304,9 +2308,9 @@ def claim_discord_free_seller_plan(
     d_avatar = (discord_avatar or "").strip()[:300]
     em = (gmail or "").strip().lower()
     if not d_uid:
-        return {"ok": False, "reaction": "❌", "code": "missing_discord_user", "message": "Discord User ID missing.", "gmail": em}
+        return {"ok": False, "reaction": DISCORD_PROMO_FAIL_EMOJI, "code": "missing_discord_user", "message": "Discord User ID missing.", "gmail": em}
     if not re.fullmatch(r"[a-z0-9._%+\-]+@(gmail\.com|googlemail\.com)", em):
-        return {"ok": False, "reaction": "❌", "code": "invalid_gmail", "message": "Only valid @gmail.com addresses are eligible.", "gmail": em}
+        return {"ok": False, "reaction": DISCORD_PROMO_FAIL_EMOJI, "code": "invalid_gmail", "message": "Only valid @gmail.com addresses are eligible.", "gmail": em}
 
     is_whitelisted = d_uid in set(get_promo_whitelist_ids())
     grant_days = max(1, int(days or 180))
@@ -2327,7 +2331,7 @@ def claim_discord_free_seller_plan(
                     conn.execute("ROLLBACK")
                     return {
                         "ok": False,
-                        "reaction": "❌",
+                        "reaction": DISCORD_PROMO_FAIL_EMOJI,
                         "code": "discord_already_claimed",
                         "message": "This Discord account has already claimed the 6-month Seller Plan.",
                         "gmail": em,
@@ -2342,7 +2346,7 @@ def claim_discord_free_seller_plan(
                 conn.execute("ROLLBACK")
                 return {
                     "ok": False,
-                    "reaction": "❌",
+                    "reaction": DISCORD_PROMO_FAIL_EMOJI,
                     "code": "gmail_not_registered",
                     "message": "Gmail is not registered on ELITE AUTH website.",
                     "gmail": em,
@@ -2358,7 +2362,7 @@ def claim_discord_free_seller_plan(
                 conn.execute("ROLLBACK")
                 return {
                     "ok": False,
-                    "reaction": "❌",
+                    "reaction": DISCORD_PROMO_FAIL_EMOJI,
                     "code": "gmail_already_claimed",
                     "message": "This Gmail / account has already claimed the 6-month Seller Plan.",
                     "gmail": em,
@@ -2376,7 +2380,7 @@ def claim_discord_free_seller_plan(
                 conn.execute("ROLLBACK")
                 return {
                     "ok": False,
-                    "reaction": "❌",
+                    "reaction": DISCORD_PROMO_FAIL_EMOJI,
                     "code": "already_has_plan",
                     "message": f"Account already has an active {u['plan']} plan.",
                     "gmail": em,
@@ -2404,7 +2408,7 @@ def claim_discord_free_seller_plan(
                 pass
             return {
                 "ok": False,
-                "reaction": "❌",
+                "reaction": DISCORD_PROMO_FAIL_EMOJI,
                 "code": "duplicate_claim",
                 "message": "This Discord account or Gmail has already claimed the promo.",
                 "gmail": em,
@@ -2416,7 +2420,7 @@ def claim_discord_free_seller_plan(
                 pass
             return {
                 "ok": False,
-                "reaction": "❌",
+                "reaction": DISCORD_PROMO_FAIL_EMOJI,
                 "code": "error",
                 "message": f"Claim failed: {exc}",
                 "gmail": em,
@@ -2424,7 +2428,7 @@ def claim_discord_free_seller_plan(
     notify_db_write()
     return {
         "ok": True,
-        "reaction": "✅",
+        "reaction": DISCORD_PROMO_OK_EMOJI,
         "code": "granted",
         "message": f"6-Month Free Seller Plan activated for {em} until {new_exp}.",
         "gmail": em,

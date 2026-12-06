@@ -75,15 +75,21 @@ async def on_message(message: discord.Message):
             timeout=12,
         )
         data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
-        reaction = data.get("reaction") or "❌"
-        await message.add_reaction(reaction)
+        reaction = data.get("reaction") or ("<a:Rocket:1579085600647151726>" if data.get("ok") else "<a:ban:1579086092760784960>")
+        try:
+            await message.add_reaction(reaction)
+        except Exception:
+            await message.add_reaction("✅" if data.get("ok") else "❌")
         print(f"[Promo] {message.author} ({payload['discord_user_id']}) -> {reaction} ({data.get('code')}: {data.get('message')})")
     except Exception as exc:
         print(f"[Promo Error] {exc}")
         try:
-            await message.add_reaction("❌")
+            await message.add_reaction("<a:ban:1579086092760784960>")
         except Exception:
-            pass
+            try:
+                await message.add_reaction("❌")
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":
